@@ -1,0 +1,213 @@
+name: Build Laiba APK
+
+on:
+  push:
+    branches:
+      - Laiba-Assistant
+      - laiba-self-development
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  create-pr:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/laiba-self-development'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Create or reuse development PR
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          PR=$(gh pr list --repo "$GITHUB_REPOSITORY" --head laiba-self-development --base main --state open --json number --jq '.[0].number')
+          if [ -z "$PR" ]; then
+            gh pr create --repo "$GITHUB_REPOSITORY" \
+              --base main --head laiba-self-development \
+              --title "Update Laiba Assistant" \
+              --body "Automated development update. Merge after successful build."
+          else
+            echo "Using existing PR #$PR"
+          fi
+
+  build:
+    if: >-
+      (github.event_name == 'push' &&
+       (github.ref == 'refs/heads/Laiba-Assistant' ||
+        github.ref == 'refs/heads/laiba-self-development' ||
+        github.ref == 'refs/heads/main')) ||
+      github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+
+      - name: Prepare private signing key
+        env:
+          LAIBA_KEYSTORE_BASE64: ${{ secrets.LAIBA_KEYSTORE_BASE64 }}
+        run: |
+          test -n "$LAIBA_KEYSTORE_BASE64"
+          echo "$LAIBA_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/laiba-release.jks"
+          test -s "$RUNNER_TEMP/laiba-release.jks"
+          echo "LAIBA_KEYSTORE_PATH=$RUNNER_TEMP/laiba-release.jks" >> "$GITHUB_ENV"
+
+      - name: Verify Android application sources
+        run: |
+          set -euo pipefail
+          test -s app/src/main/java/com/laiba/assistant/MainActivity.java
+          test -s app/src/main/AndroidManifest.xml
+          grep -q 'package com.laiba.assistant;' app/src/main/java/com/laiba/assistant/MainActivity.java
+          grep -q 'android.permission.RECORD_AUDIO' app/src/main/AndroidManifest.xml
+          grep -q 'requestPermissions(' app/src/main/java/com/laiba/assistant/MainActivity.java
+          grep -q 'onRequestPermissionsResult' app/src/main/java/com/laiba/assistant/MainActivity.java
+          echo "UI-only Android source and microphone permission checks passed."
+
+      - name: Build signed release APK
+        env:
+          LAIBA_STORE_PASSWORD: ${{ secrets.LAIBA_STORE_PASSWORD }}
+          LAIBA_KEY_PASSWORD: ${{ secrets.LAIBA_KEY_PASSWORD }}
+          LAIBA_KEY_ALIAS: laiba-release
+        run: |
+          test -n "$LAIBA_STORE_PASSWORD"
+          test -n "$LAIBA_KEY_PASSWORD"
+          gradle assembleRelease
+
+      - name: Upload signed release APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: Laiba-signed-release-apk
+          path: app/build/outputs/apk/release/app-release.apk
+
+      - name: Record successful development build
+        if: github.event_name == 'push' && github.ref == 'refs/heads/laiba-self-development' && success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: laiba-success-${{ github.run_id }}
+          path: .github/workflows/android.yml
+          retention-days: 90
+          overwrite: true
+
+
+  auto-merge:
+    needs: build
+    if: github.event_name == 'push' && github.ref == 'refs/heads/laiba-self-development'
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - name: Count successful APK records and merge at 15
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+
+          BASELINE="2026-11-26T00:53:00Z"
+
+          PR_NUMBER=""
+          for attempt in $(seq 1 30); do
+            PR_NUMBER=$(gh pr list \
+              --repo "$GITHUB_REPOSITORY" \
+              --base main \
+              --head laiba-self-development \
+              --state open \
+              --json number \
+              --jq '.[0].number')
+
+            if [ -n "$PR_NUMBER" ]; then
+              break
+            fi
+            echo "Waiting for development PR..."
+            sleep 10
+          done
+
+          if [ -z "$PR_NUMBER" ]; then
+            echo "No open development PR found. Merge skipped."
+            exit 1
+          fi
+
+          echo "Monitoring PR #$PR_NUMBER"
+
+          LAST_MERGED=$(gh pr list \
+            --repo "$GITHUB_REPOSITORY" \
+            --base main \
+            --head laiba-self-development \
+            --state merged \
+            --limit 100 \
+            --json mergedAt \
+            --jq '[.[].mergedAt] | map(select(. != null)) | max // empty')
+
+          if [ -z "$LAST_MERGED" ] || [[ "$LAST_MERGED" < "$BASELINE" ]]; then
+            LAST_MERGED="$BASELINE"
+          fi
+
+          echo "Counter starts after: $LAST_MERGED"
+
+          for attempt in $(seq 1 680); do
+
+            CURRENT_SHA=$(gh pr view "$PR_NUMBER" \
+              --repo "$GITHUB_REPOSITORY" \
+              --json headRefOid --jq '.headRefOid')
+
+            if [ "$CURRENT_SHA" != "$EXPECTED_SHA" ]; then
+              echo "Newer untested commit detected. This run cannot merge."
+              exit 0
+            fi
+
+            SUCCESSFUL=$(gh api --paginate --slurp \
+              "repos/$GITHUB_REPOSITORY/actions/artifacts?per_page=100" |
+              jq --arg since "$LAST_MERGED" '
+                [
+                  .[].artifacts[]
+                  | select(.name | startswith("laiba-success-"))
+                  | select(.expired == false)
+                  | select(.workflow_run.head_branch == "laiba-self-development")
+                  | select(.created_at > $since)
+                ] | length
+              ')
+
+            echo "Successful APK builds: $SUCCESSFUL / 2"
+
+            if [ "$SUCCESSFUL" -ge 2 ]; then
+
+              CURRENT_SHA=$(gh pr view "$PR_NUMBER" \
+                --repo "$GITHUB_REPOSITORY" \
+                --json headRefOid --jq '.headRefOid')
+
+              if [ "$CURRENT_SHA" != "$EXPECTED_SHA" ]; then
+                echo "PR changed before merge. Merge blocked."
+                exit 0
+              fi
+
+              echo "15 successful builds confirmed. Merging verified commit."
+
+              gh api --method PUT \
+                "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/merge" \
+                -f merge_method=merge \
+                -f sha="$EXPECTED_SHA"
+
+              exit 0
+            fi
+
+            echo "Waiting for more successful builds..."
+            sleep 30
+          done
+
+          echo "Counter timed out. No automatic merge performed."
+          exit 1

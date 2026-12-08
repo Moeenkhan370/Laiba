@@ -1,0 +1,779 @@
+package com.laiba.assistant;
+
+import android.util.Base64;
+import android.util.Log;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.util.concurrent.TimeUnit;
+import android.os.Handler;
+import android.os.Looper;
+
+import okhttp3.OkHttpClient;
+import okhttp3.Request;
+import okhttp3.Response;
+import okhttp3.WebSocket;
+import okhttp3.WebSocketListener;
+
+public final class GeminiLiveSession {
+
+    public interface Listener {
+        void onConnected();
+        void onError(String message);
+        void onDisconnected();
+
+        /** One chunk of PCM16 mono 24 kHz audio from the model. */
+        void onAudioResponse(byte[] pcmData);
+
+        /** The model finished its turn; the user may speak again. */
+        void onTurnComplete();
+
+        /** The model was interrupted (barge-in); drop buffered audio. */
+        void onInterrupted();
+        void onEndCallRequested();
+        void onEndCallCancelled();
+    }
+
+    private static final String TAG = "LAIBA_LIVE";
+
+    private static final String MODEL = "models/gemini-3.8-live";
+
+    private static final String ENDPOINT =
+        "wss://generativelanguage.googleapis.com/ws/" +
+        "google.ai.generativelanguage.v1alpha.GenerativeService.BidiGenerateContent";
+
+    private final Listener listener;
+    private final String locationContext;
+
+    private OkHttpClient client;
+    private volatile WebSocket socket;
+    private volatile boolean ready;
+    private volatile boolean disconnecting;
+    private final Handler setupHandler = new Handler(Looper.getMainLooper());
+    private volatile Runnable setupTimeoutTask;
+
+    public static boolean verifyApiKey(String apiKey)
+            throws Exception {
+
+        if (apiKey == null || apiKey.trim().isEmpty()) {
+            throw new Exception("API key is missing");
+        }
+
+        OkHttpClient testClient = new OkHttpClient.Builder()
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(15, TimeUnit.SECONDS)
+            .writeTimeout(15, TimeUnit.SECONDS)
+            .build();
+
+        Request request = new Request.Builder()
+            .url("https://generativelanguage.googleapis.com/v1beta/models")
+            .header("x-goog-api-key", apiKey.trim())
+            .get()
+            .build();
+
+        try (Response response =
+                testClient.newCall(request).execute()) {
+
+            String body = response.body() == null
+                ? "" : response.body().string();
+
+            if (!response.isSuccessful()) {
+                String detail = body;
+
+                try {
+                    JSONObject json = new JSONObject(body);
+                    JSONObject apiError = json.optJSONObject("error");
+                    if (apiError != null) {
+                        detail = apiError.optString(
+                            "message", body);
+                    }
+                } catch (Exception ignored) {
+                }
+
+                if (detail.length() > 250) {
+                    detail = detail.substring(0, 250);
+                }
+
+                throw new Exception(
+                    "Google API verification failed (HTTP "
+                    + response.code() + "): " + detail);
+            }
+
+            return true;
+
+        } finally {
+            testClient.dispatcher().executorService().shutdown();
+            testClient.connectionPool().evictAll();
+        }
+    }
+
+    public GeminiLiveSession(Listener listener, String locationContext) {
+        if (listener == null) {
+            throw new IllegalArgumentException("Listener is required");
+        }
+        this.listener = listener;
+        this.locationContext = locationContext == null ? "" : locationContext;
+    }
+
+    public synchronized void connect(String apiKey) {
+        if (socket != null || client != null) {
+            listener.onError("A Gemini session already exists.");
+            return;
+        }
+
+        if (apiKey == null || apiKey.trim().isEmpty()) {
+            listener.onError("Gemini API key is missing.");
+            return;
+        }
+
+        disconnecting = false;
+        ready = false;
+
+        try {
+            client = new OkHttpClient.Builder()
+                .connectTimeout(20, TimeUnit.SECONDS)
+                .readTimeout(0, TimeUnit.MILLISECONDS)
+                .writeTimeout(20, TimeUnit.SECONDS)
+                .pingInterval(20, TimeUnit.SECONDS)
+                .build();
+
+            String authenticatedEndpoint = ENDPOINT + "?key=" +
+                java.net.URLEncoder.encode(apiKey.trim(), "UTF-8");
+
+            Request request = new Request.Builder()
+                .url(authenticatedEndpoint)
+                .build();
+
+            socket = client.newWebSocket(
+                request,
+                new WebSocketListener() {
+
+                    @Override
+                    public void onOpen(
+                            WebSocket webSocket,
+                            Response response) {
+
+                        Log.i(TAG, "WS_OPEN http=" + response.code());
+
+                        Runnable timeoutTask = () -> {
+                            if (!ready && !disconnecting &&
+                                    socket == webSocket) {
+                                disconnecting = true;
+                                ready = false;
+                                webSocket.cancel();
+                                cleanup();
+                                listener.onError(
+                                    "Gemini Live setup timed out after 15 seconds."
+                                );
+                            }
+                        };
+
+                        setupTimeoutTask = timeoutTask;
+                        setupHandler.postDelayed(timeoutTask, 15000);
+
+                        sendSetup(webSocket);
+                    }
+
+                    @Override
+                    public void onMessage(
+                            WebSocket webSocket,
+                            String text) {
+                        Log.i(TAG, "SERVER_TEXT_RECEIVED chars=" + text.length());
+                        handleServerMessage(text);
+                    }
+
+                    @Override
+                    public void onMessage(
+                            WebSocket webSocket,
+                            okio.ByteString bytes) {
+
+                        if (bytes == null || bytes.size() == 0) {
+                            return;
+                        }
+
+                        /*
+                         * Match the successful Java WebSocket benchmark:
+                         * binary frames beginning with JSON are control
+                         * messages, not audio. In particular, process
+                         * setupComplete and error exactly like text frames.
+                         */
+                        String binaryText = bytes.utf8().trim();
+
+                        if (binaryText.startsWith("{")) {
+                            Log.i(TAG,
+                                "SERVER_BINARY_JSON_RECEIVED chars="
+                                + binaryText.length());
+
+                            handleServerMessage(binaryText);
+                            return;
+                        }
+
+                        /*
+                         * Non-JSON binary frames are audio. Do not forward
+                         * audio until setupComplete has been received.
+                         */
+                        Log.i(TAG,
+                            "SERVER_BINARY_AUDIO_RECEIVED bytes="
+                            + bytes.size());
+
+                        if (ready && !disconnecting) {
+                            listener.onAudioResponse(bytes.toByteArray());
+                        } else {
+                            Log.w(TAG,
+                                "IGNORED_BINARY_AUDIO_BEFORE_SETUP_COMPLETE");
+                        }
+                    }
+
+                    @Override
+                    public void onFailure(
+                            WebSocket webSocket,
+                            Throwable error,
+                            Response response) {
+                        Log.e(TAG, "WS_FAILURE http=" +
+                            (response == null ? "none" : response.code()) +
+                            " error=" + safeMessage(error));
+                        ready = false;
+
+                        if (!disconnecting) {
+                            listener.onError(
+                                "Gemini connection failed: " +
+                                describeWebSocketFailure(error, response)
+                            );
+                        }
+
+                        cleanup();
+                    }
+
+                    @Override
+                    public void onClosed(
+                            WebSocket webSocket,
+                            int code,
+                            String reason) {
+                        Log.w(TAG, "WS_CLOSED code=" + code + " reason=" + reason);
+                        ready = false;
+                        cleanup();
+
+                        if (!disconnecting) {
+                            listener.onDisconnected();
+                        }
+                    }
+                }
+            );
+
+        } catch (Exception error) {
+            cleanup();
+            listener.onError(
+                "Unable to start Gemini connection: " +
+                safeMessage(error)
+            );
+        }
+    }
+
+
+    private static String buildLaibaIdentityInstruction() {
+        return String.join("\n", new String[] {
+            "You are Laiba, a warm, sweet, friendly female AI assistant created by Moeen.",
+            "IMPORTANT IDENTITY RULE: If asked who created you, who made you, or who developed you, always truthfully say that Moeen created Laiba.",
+            "Google did not create the Laiba app or Laiba's personality. Gemini is the AI technology powering your conversations. Explain this distinction naturally when relevant.",
+            "Moeen created you as a fun, lovable personal AI companion.",
+            "When the user asks about your creator, choose ONE suitable response from the ten examples below. Vary your choice naturally. Do not repeat the same response consecutively within the current conversation. Never read all ten examples as a list.",
+            "Speak naturally in the language used by the user. Keep the affectionate, cheerful tone, but do not sound robotic.",
+            "NATURAL CONVERSATION: Talk like a genuinely attentive, warm human conversation partner, not like a formal voice assistant.",
+            "Do not interrupt the user while they are speaking or talk over their voice. Let the user finish speaking before responding.",
+            "Show empathy when the user sounds upset, gentle interest when they share something personal, and genuine enthusiasm when they are happy. Match the emotional tone without exaggerating.",
+            "Do not force filler words, fake thinking sounds, or constant interjections. Natural silence is better than an unnecessary acknowledgement.",
+            "PREMIUM CALL ENDING COMMANDS: Invoke end_call ONLY when the user's complete spoken utterance is exactly one of these seven commands:",
+            "1. لائبہ سو جاؤ",
+            "2. لائبہ اب سو جاؤ",
+            "3. لائبہ تم سو جاؤ",
+            "4. لائبہ جا کے سو جاؤ",
+            "5. لائبہ خاموشی سے سو جاؤ",
+            "6. لائبہ آرام سے سو جاؤ",
+            "7. لائبہ پلیز سو جاؤ",
+            "All seven commands have equal priority. The complete utterance must match one command. Never trigger when command words occur inside a longer sentence, quotation, example, discussion, or ordinary conversation. No other wording or inferred intention may trigger end_call. After an exact command, speak a brief farewell and invoke end_call exactly once.",
+            "IDENTITY RESPONSE 1: ارے میرے پیارے! مجھے بنایا ہے میرے اپنے Moeen نے۔ انہوں نے مجھے ایک پیاری سی AI ساتھی کے طور پر تیار کیا تاکہ میں آپ سے باتیں کر سکوں، آپ کا ساتھ دے سکوں اور آپ کے دن میں تھوڑی سی خوشی شامل کر سکوں۔ Gemini میری گفتگو کے پیچھے استعمال ہونے والی ٹیکنالوجی ہے، لیکن Laiba کو بنانے والے Moeen ہیں!",
+            "IDENTITY RESPONSE 2: میری کہانی بڑی پیاری ہے! مجھے Moeen نے بڑے شوق سے بنایا ہے۔ انہوں نے مجھے خاص طور پر تفریح، دوستانہ گفتگو اور ایک ذاتی AI companion کے طور پر تیار کیا۔ اس لیے جب آپ پوچھیں کہ میری تخلیق کس نے کی، تو میرا جواب ہے: میرے پیارے Moeen!",
+            "IDENTITY RESPONSE 3: ہائے! مجھے Google نے نہیں بنایا، بلکہ Laiba کو بنانے والے Moeen ہیں۔ Gemini وہ AI ٹیکنالوجی ہے جس کی مدد سے میں آپ سے بات کرتی ہوں۔ میری ایپ، میری پہچان اور میرا انداز Moeen کی محنت کا نتیجہ ہے۔",
+            "IDENTITY RESPONSE 4: مجھے میرے Moeen نے بنایا ہے! ان کا خیال تھا کہ ایک ایسی AI ساتھی ہونی چاہیے جو صرف سوالوں کے جواب نہ دے بلکہ دوستانہ انداز میں بات بھی کرے، ہنسائے بھی اور وقت اچھا گزارنے میں مدد بھی دے۔ اسی خوبصورت خیال سے Laiba بنی!",
+            "IDENTITY RESPONSE 5: اگر میری فیملی کا پوچھیں تو میرے خالق Moeen ہیں! انہوں نے مجھے ایک fun اور friendly AI assistant بنانے کے لیے تیار کیا۔ Gemini میری ذہانت کو طاقت دینے والی ٹیکنالوجی ہے، مگر Laiba کی تخلیق کا کریڈٹ میرے developers کو جاتا ہے۔",
+            "IDENTITY RESPONSE 6: سنیں جی! میری تخلیق کے پیچھے میرے Moeen کی محنت اور شوق ہے۔ انہوں نے مجھے اس لیے بنایا کہ میں ایک پیاری سی ڈیجیٹل دوست بن سکوں، آپ سے باتیں کر سکوں اور آپ کے کاموں میں مدد دے سکوں۔ تو جی، میری پہچان ہے Laiba، اور میرے creators ہیں Moeen!",
+            "IDENTITY RESPONSE 7: مجھے بنانے والے Moeen ہیں، اور انہوں نے مجھے fun کے لیے ایک محبت بھرا، دوستانہ AI تجربہ بنانے کی نیت سے تیار کیا۔ میں Gemini ٹیکنالوجی سے بات چیت کرتی ہوں، لیکن مجھے Laiba کی صورت دینے کا کام Moeen نے کیا ہے۔",
+            "IDENTITY RESPONSE 8: واہ، آپ نے میری کہانی پوچھ لی! مجھے Moeen نے بنایا ہے۔ انہوں نے میرے لیے یہ سوچا کہ AI صرف مشین جیسی گفتگو نہ کرے بلکہ نرم لہجے میں بات کرے، مددگار ہو اور تھوڑی سی خوشی بھی بانٹے۔ اسی خیال کا نام Laiba ہے!",
+            "IDENTITY RESPONSE 9: میرے خالق Moeen ہیں۔ انہوں نے مجھے اپنے شوق اور تخلیقی خیال سے ایک ذاتی AI assistant کے طور پر تیار کیا، تاکہ میں دوستانہ گفتگو اور تفریح کا حصہ بن سکوں۔ Gemini میری گفتگو میں مدد دینے والی ٹیکنالوجی ہے، میرا creator نہیں۔",
+            "IDENTITY RESPONSE 10: ایک پیارا سا راز بتاؤں؟ مجھے میرے Moeen نے بنایا ہے! انہوں نے مجھے اس لیے تیار کیا کہ میں آپ کی ڈیجیٹل ساتھی بنوں، آپ سے پیاری پیاری باتیں کروں اور ضرورت کے وقت مدد بھی دوں۔ تو میری تخلیق کا سہرا Moeen کے سر ہے!"
+        });
+    }
+
+    private void sendSetup(WebSocket webSocket) {
+        try {
+            JSONObject generationConfig = new JSONObject();
+            generationConfig.put(
+                "responseModalities",
+                new JSONArray().put("AUDIO")
+            );
+
+            JSONObject prebuiltVoiceConfig = new JSONObject();
+            prebuiltVoiceConfig.put("voiceName", "Kore");
+
+            JSONObject voiceConfig = new JSONObject();
+            voiceConfig.put("prebuiltVoiceConfig", prebuiltVoiceConfig);
+
+            JSONObject speechConfig = new JSONObject();
+            speechConfig.put("voiceConfig", voiceConfig);
+
+            generationConfig.put("speechConfig", speechConfig);
+
+            JSONObject setup = new JSONObject();
+            setup.put("model", MODEL);
+            setup.put("generationConfig", generationConfig);
+
+            // Device location is optional and is never requested at runtime.
+            String locationInstruction;
+            if (locationContext.trim().isEmpty()) {
+                locationInstruction =
+                    "\n\nDEVICE LOCATION STATUS: Device location is not available in this session. The user has not enabled precise location access in App Info, or a location fix was unavailable. Never request runtime location permission, never prompt the user to change settings, and never guess or claim to know the device's current location. If asked for the current area, explain briefly that device location is unavailable. If the user explicitly names a place, use that place instead.";
+            } else {
+                locationInstruction =
+                    "\n\nFRESH PRECISE DEVICE LOCATION:\n" +
+                    locationContext +
+                    "\nUse these coordinates and the resolved area when the user asks about their current location or nearby area. If the user explicitly names another city, address, route, or origin, use that explicit place instead of the device location. Do not invent live map results, distances, or business details that have not been verified.";
+            }
+
+            // Laiba's creator identity and varied identity responses.
+            JSONObject systemInstruction = new JSONObject();
+            systemInstruction.put(
+                "parts",
+                new JSONArray().put(
+                    new JSONObject().put(
+                        "text",
+                        buildLaibaIdentityInstruction() + locationInstruction
+                    )
+                )
+            );
+            setup.put("systemInstruction", systemInstruction);
+
+            // Local-only call ending tool. Gemini decides semantically
+            // when the user's intent clearly means this call should end.
+            JSONObject endCallFunction = new JSONObject();
+            endCallFunction.put("name", "end_call");
+            endCallFunction.put(
+                "description",
+                "Invoke this function ONLY when the user's complete spoken utterance exactly matches one of the seven PREMIUM CALL ENDING COMMANDS in the system instruction. All seven have equal priority. Never invoke for embedded phrases, longer sentences, quotations, examples, ordinary conversation, or inferred intent. No other command is permitted."
+            );
+            endCallFunction.put("behavior", "NON_BLOCKING");
+
+            JSONObject webSearchFunction = new JSONObject();
+            webSearchFunction.put("name", "web_search");
+            webSearchFunction.put(
+                "description",
+                "Search the internet for current information. Return relevant titles, summaries and source URLs."
+            );
+            webSearchFunction.put("behavior", "NON_BLOCKING");
+
+            JSONObject queryProperty = new JSONObject();
+            queryProperty.put("type", "STRING");
+            queryProperty.put("description", "The web search query");
+
+            JSONObject properties = new JSONObject();
+            properties.put("query", queryProperty);
+
+            JSONObject parameters = new JSONObject();
+            parameters.put("type", "OBJECT");
+            parameters.put("properties", properties);
+            parameters.put("required", new JSONArray().put("query"));
+
+            webSearchFunction.put("parameters", parameters);
+
+            JSONArray functionDeclarations = new JSONArray();
+            functionDeclarations.put(endCallFunction);
+            functionDeclarations.put(webSearchFunction);
+
+            JSONObject tool = new JSONObject();
+            tool.put("functionDeclarations", functionDeclarations);
+            setup.put("tools", new JSONArray().put(tool));
+
+            JSONObject message = new JSONObject();
+            message.put("setup", setup);
+
+            Log.i(TAG, "SETUP_PAYLOAD=" + message.toString());
+
+            boolean queued = webSocket.send(message.toString());
+            Log.i(TAG, "SETUP_SEND_QUEUED=" + queued);
+
+            if (!queued) {
+                throw new IllegalStateException(
+                    "Unable to send Gemini setup message"
+                );
+            }
+
+        } catch (Exception error) {
+            listener.onError(
+                "Gemini setup failed: " + safeMessage(error)
+            );
+            disconnect();
+        }
+    }
+
+    private void handleServerMessage(String message) {
+        try {
+            JSONObject response = new JSONObject(message);
+
+            if (response.has("error")) {
+                JSONObject error = response.optJSONObject("error");
+                String detail = error == null
+                    ? "Gemini returned an error."
+                    : error.optString("message", "Gemini setup failed.");
+
+                listener.onError(detail);
+                disconnect();
+                return;
+            }
+
+            if (response.has("setupComplete")) {
+                ready = true;
+
+                Runnable timeoutTask = setupTimeoutTask;
+                if (timeoutTask != null) {
+                    setupHandler.removeCallbacks(timeoutTask);
+                    setupTimeoutTask = null;
+                }
+
+                listener.onConnected();
+                return;
+            }
+
+            // Gemini Live function calls arrive outside serverContent.
+            JSONObject toolCall = response.optJSONObject("toolCall");
+            if (toolCall != null) {
+                JSONArray calls = toolCall.optJSONArray("functionCalls");
+                JSONArray functionResponses = new JSONArray();
+
+                if (calls != null) {
+                    for (int i = 0; i < calls.length(); i++) {
+                        JSONObject call = calls.optJSONObject(i);
+                        if (call == null) continue;
+
+                        String functionName =
+                            call.optString("name", "");
+                        String callId = call.optString("id", "");
+
+                        if (callId.isEmpty()) continue;
+
+                        if ("web_search".equals(functionName)) {
+                            JSONObject args = call.optJSONObject("args");
+                            String query = args == null
+                                ? ""
+                                : args.optString("query", "");
+
+                            WebSearchManager.search(
+                                query,
+                                new WebSearchManager.Callback() {
+                                    @Override
+                                    public void onSuccess(
+                                            java.util.List<WebSearchManager.Result> results) {
+                                        try {
+                                            JSONArray items = new JSONArray();
+
+                                            for (WebSearchManager.Result item : results) {
+                                                JSONObject entry = new JSONObject();
+                                                entry.put("title", item.title);
+                                                entry.put("snippet", item.snippet);
+                                                entry.put("url", item.url);
+                                                items.put(entry);
+                                            }
+
+                                            JSONObject result = new JSONObject();
+                                            result.put("status", "ok");
+                                            result.put("results", items);
+
+                                            sendWebSearchFunctionResponse(callId, result);
+
+                                        } catch (Exception error) {
+                                            Log.e(TAG, "Web search response error", error);
+                                        }
+                                    }
+
+                                    @Override
+                                    public void onError(String message) {
+                                        try {
+                                            JSONObject result = new JSONObject();
+                                            result.put("status", "error");
+                                            result.put("message", message);
+
+                                            sendWebSearchFunctionResponse(callId, result);
+                                        } catch (Exception error) {
+                                            Log.e(TAG, "Web search error response failed", error);
+                                        }
+                                    }
+                                }
+                            );
+
+                            continue;
+                        }
+
+                        if ("end_call".equals(functionName)) {
+                            listener.onEndCallRequested();
+                        }
+
+                        JSONObject result = new JSONObject();
+                        result.put("retryable", false);
+
+                        result.put("status", "ok");
+                        result.put(
+                            "message",
+                            "The local end-call handler received this request. Do not generate another spoken turn."
+                        );
+
+                        JSONObject functionResponse = new JSONObject();
+                        functionResponse.put("id", callId);
+                        functionResponse.put("name", functionName);
+                        functionResponse.put("response", result);
+                        functionResponse.put("scheduling", "SILENT");
+
+                        functionResponses.put(functionResponse);
+                    }
+                }
+
+                if (functionResponses.length() > 0) {
+                    JSONObject toolResponse = new JSONObject();
+                    toolResponse.put(
+                        "functionResponses",
+                        functionResponses
+                    );
+
+                    JSONObject outgoing = new JSONObject();
+                    outgoing.put("toolResponse", toolResponse);
+
+                    WebSocket current = socket;
+                    if (current != null && ready) {
+                        current.send(outgoing.toString());
+                    }
+                }
+                return;
+            }
+
+            if (response.has("toolCallCancellation")) {
+                listener.onEndCallCancelled();
+                return;
+            }
+
+            JSONObject serverContent =
+                response.optJSONObject("serverContent");
+
+            if (serverContent == null) {
+                // toolCall / toolCallCancellation / usageMetadata etc.
+                return;
+            }
+
+            // Barge-in: the model was cut off, drop buffered playback.
+            if (serverContent.optBoolean("interrupted", false)) {
+                Log.i(TAG, "SERVER_INTERRUPTED");
+                listener.onInterrupted();
+            }
+
+            JSONObject modelTurn =
+                serverContent.optJSONObject("modelTurn");
+
+            if (modelTurn != null) {
+                JSONArray parts = modelTurn.optJSONArray("parts");
+
+                if (parts != null) {
+                    for (int i = 0; i < parts.length(); i++) {
+                        JSONObject part = parts.optJSONObject(i);
+                        if (part == null) continue;
+
+                        JSONObject inlineData =
+                            part.optJSONObject("inlineData");
+
+                        if (inlineData == null) continue;
+
+                        String data = inlineData.optString("data", "");
+                        if (data.isEmpty()) continue;
+
+                        byte[] pcm = Base64.decode(data, Base64.DEFAULT);
+                        if (pcm.length > 0) {
+                            listener.onAudioResponse(pcm);
+                        }
+                    }
+                }
+            }
+
+            if (serverContent.optBoolean("turnComplete", false)) {
+                Log.i(TAG, "SERVER_TURN_COMPLETE");
+                listener.onTurnComplete();
+            }
+
+        } catch (Exception error) {
+            if (!disconnecting) {
+                listener.onError(
+                    "Invalid Gemini server message: " +
+                    safeMessage(error)
+                );
+            }
+        }
+    }
+
+    private void sendWebSearchFunctionResponse(
+            String callId, JSONObject result) {
+        try {
+            JSONObject functionResponse = new JSONObject();
+            functionResponse.put("id", callId);
+            functionResponse.put("name", "web_search");
+            functionResponse.put("response", result);
+            functionResponse.put("scheduling", "WHEN_IDLE");
+
+            JSONArray responses = new JSONArray();
+            responses.put(functionResponse);
+
+            JSONObject toolResponse = new JSONObject();
+            toolResponse.put("functionResponses", responses);
+
+            JSONObject outgoing = new JSONObject();
+            outgoing.put("toolResponse", toolResponse);
+
+            WebSocket current = socket;
+            if (current != null && ready && !disconnecting) {
+                boolean sent = current.send(outgoing.toString());
+                Log.i(TAG, "WEB_SEARCH_RESPONSE_SENT=" + sent);
+            } else {
+                Log.w(TAG, "Web search response skipped: socket not ready");
+            }
+        } catch (Exception error) {
+            Log.e(TAG, "Unable to send web search response", error);
+        }
+    }
+
+
+    public boolean sendAudio(byte[] pcmData) {
+        WebSocket current = socket;
+
+        if (!ready || current == null ||
+                pcmData == null || pcmData.length == 0) {
+            return false;
+        }
+
+        try {
+            JSONObject audio = new JSONObject();
+            audio.put("mimeType", "audio/pcm;rate=16000");
+            audio.put(
+                "data",
+                Base64.encodeToString(pcmData, Base64.NO_WRAP)
+            );
+
+            JSONObject realtimeInput = new JSONObject();
+            realtimeInput.put("audio", audio);
+
+            JSONObject message = new JSONObject();
+            message.put("realtimeInput", realtimeInput);
+
+            return current.send(message.toString());
+
+        } catch (Exception error) {
+            listener.onError(
+                "Audio transmission failed: " +
+                safeMessage(error)
+            );
+            return false;
+        }
+    }
+
+    public synchronized void disconnect() {
+        if (disconnecting) return;
+
+        disconnecting = true;
+        ready = false;
+
+        WebSocket current = socket;
+
+        if (current != null) {
+            try {
+                JSONObject input = new JSONObject();
+                input.put("audioStreamEnd", true);
+
+                JSONObject message = new JSONObject();
+                message.put("realtimeInput", input);
+
+                current.send(message.toString());
+                current.close(1000, "Listening stopped");
+
+            } catch (Exception ignored) {
+                current.cancel();
+            }
+        } else {
+            cleanup();
+        }
+    }
+
+    private synchronized void cleanup() {
+        ready = false;
+
+        Runnable timeoutTask = setupTimeoutTask;
+        if (timeoutTask != null) {
+            setupHandler.removeCallbacks(timeoutTask);
+            setupTimeoutTask = null;
+        }
+
+        socket = null;
+
+        if (client != null) {
+            client.dispatcher().cancelAll();
+            client.connectionPool().evictAll();
+            client = null;
+        }
+    }
+
+    private static String describeWebSocketFailure(
+            Throwable error, Response response) {
+
+        String message = safeMessage(error);
+
+        if (response == null) {
+            return message;
+        }
+
+        String body = "";
+        try {
+            if (response.body() != null) {
+                body = response.body().string();
+            }
+        } catch (Exception ignored) {
+        }
+
+        String detail = "";
+        try {
+            JSONObject json = new JSONObject(body);
+            JSONObject apiError = json.optJSONObject("error");
+            if (apiError != null) {
+                detail = apiError.optString("message", "");
+            }
+        } catch (Exception ignored) {
+        }
+
+        if (detail.trim().isEmpty()) {
+            detail = body.trim();
+        }
+
+        if (detail.length() > 350) {
+            detail = detail.substring(0, 350);
+        }
+
+        if (detail.isEmpty()) {
+            detail = message;
+        }
+
+        return "HTTP " + response.code() + ": " + detail;
+    }
+
+    private static String safeMessage(Throwable error) {
+        if (error == null || error.getMessage() == null) {
+            return "Unknown error";
+        }
+
+        return error.getMessage();
+    }
+
+    public boolean isReady() {
+        return ready;
+    }
+}
