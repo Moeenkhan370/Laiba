@@ -1022,6 +1022,15 @@ public class MainActivity extends Activity {
 
         locationFetchInProgress = true;
 
+        // Give immediate visual feedback while the existing location flow runs.
+        if (goButton != null) {
+            goButton.setText("...");
+            goButton.setContentDescription("Preparing call");
+        }
+        if (callStatusText != null) {
+            callStatusText.setText("Getting location...");
+        }
+
         requestPreciseLocation(location -> runOnUiThread(() -> {
             if (!locationFetchInProgress || isFinishing()) return;
 
@@ -1228,6 +1237,10 @@ public class MainActivity extends Activity {
         if (listening) return;
 
         if (geminiApiKey == null || geminiApiKey.trim().isEmpty()) {
+            if (goButton != null) {
+                goButton.setText("GO");
+                goButton.setContentDescription("Start listening");
+            }
             if (callStatusText != null) {
                 callStatusText.setText("Gemini API key is unavailable");
             }
@@ -1235,6 +1248,10 @@ public class MainActivity extends Activity {
         }
 
         if (!hasInternetConnection()) {
+            if (goButton != null) {
+                goButton.setText("GO");
+                goButton.setContentDescription("Start listening");
+            }
             if (callStatusText != null) {
                 callStatusText.setText("Internet connection required");
             }
