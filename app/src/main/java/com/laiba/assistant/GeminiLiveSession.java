@@ -332,12 +332,12 @@ public final class GeminiLiveSession {
             String locationInstruction;
             if (locationContext.trim().isEmpty()) {
                 locationInstruction =
-                    "\n\nDEVICE LOCATION STATUS: Device location is not available in this session. The user has not enabled precise location access in App Info, or a location fix was unavailable. Never request runtime location permission, never prompt the user to change settings, and never guess or claim to know the device's current location. If asked for the current area, explain briefly that device location is unavailable. If the user explicitly names a place, use that place instead.";
+                    "\n\nDEVICE LOCATION STATUS: Device location is unavailable in this session. Never request runtime location permission, prompt the user to change settings, or guess their location. For location-dependent questions, ask for a city or place only when the user has not provided one. If the user explicitly names a place, use it.";
             } else {
                 locationInstruction =
                     "\n\nFRESH PRECISE DEVICE LOCATION:\n" +
                     locationContext +
-                    "\nUse these coordinates and the resolved area when the user asks about their current location or nearby area. If the user explicitly names another city, address, route, or origin, use that explicit place instead of the device location. Do not invent live map results, distances, or business details that have not been verified.";
+                    "\nLOCATION-AWARE WEB SEARCH: For any question whose answer depends on the user's location, automatically use the resolved current city/area from this context as the default location. This includes weather, nearby places, local services, local events, traffic, routes, and local availability. When using web_search for these questions, include the resolved city/area in the search query so results are location-specific; do not send GPS coordinates or the full street address to the search engine. Do not ask the user to name their city when this current location is available. If the user explicitly names another city, country, place, or route origin/destination, that explicit place overrides the device location for that request. For current or changing information, use web_search rather than guessing. Never invent live results, distances, or business details that have not been verified.";
             }
 
             // Laiba's creator identity and varied identity responses.
@@ -367,13 +367,13 @@ public final class GeminiLiveSession {
             webSearchFunction.put("name", "web_search");
             webSearchFunction.put(
                 "description",
-                "Search the internet for current information. Return relevant titles, summaries and source URLs."
+                "Search the internet for current information. For location-dependent questions, include the user's resolved current city/area in the query unless the user explicitly named another place. Never include GPS coordinates or a full street address. Return relevant titles, summaries and source URLs."
             );
             webSearchFunction.put("behavior", "NON_BLOCKING");
 
             JSONObject queryProperty = new JSONObject();
             queryProperty.put("type", "STRING");
-            queryProperty.put("description", "The web search query");
+            queryProperty.put("description", "Search query. For weather, nearby places, local services, events, traffic, routes or other location-dependent information, include the current resolved city/area unless the user explicitly named another place. Do not include GPS coordinates or a full street address.");
 
             JSONObject properties = new JSONObject();
             properties.put("query", queryProperty);
