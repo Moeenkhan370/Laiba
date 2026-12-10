@@ -50,6 +50,7 @@ public final class AudioOutputManager {
         new LinkedBlockingQueue<>();
 
     private volatile long playbackGeneration;
+    private volatile long playbackFramesWritten;
 
     private volatile boolean running;
     private volatile boolean speaking;
@@ -80,6 +81,7 @@ public final class AudioOutputManager {
         this.listener = listener;
         running = true;
         speaking = false;
+        playbackFramesWritten = 0;
         queue.clear();
 
         writerThread = new Thread(this::playbackLoop, "Laiba-AudioOutput");
@@ -129,11 +131,24 @@ public final class AudioOutputManager {
                 if (!running) break;
 
                 if (chunk == null) {
-                    // Nothing queued: if we were speaking, the turn drained.
                     if (speaking) {
+                        long writtenFrames = playbackFramesWritten;
+                        long playedFrames =
+                            ((long) localTrack.getPlaybackHeadPosition())
+                            & 0xffffffffL;
+
+                        // The queue may be empty while AudioTrack is
+                        // still playing its internal buffer.
+                        if (playedFrames < writtenFrames) {
+                            Thread.sleep(10);
+                            continue;
+                        }
+
                         speaking = false;
                         Listener current = listener;
-                        if (current != null) current.onPlaybackDrained();
+                        if (current != null) {
+                            current.onPlaybackDrained();
+                        }
                     }
                     continue;
                 }
@@ -165,6 +180,10 @@ public final class AudioOutputManager {
                             writeLength,
                             AudioTrack.WRITE_NON_BLOCKING
                         );
+
+                        if (written > 0) {
+                            playbackFramesWritten += written / 2L;
+                        }
                     }
 
                     if (written < 0) {
@@ -258,6 +277,9 @@ public final class AudioOutputManager {
                         current.pause();
                     }
                     current.flush();
+                    playbackFramesWritten =
+                        ((long) current.getPlaybackHeadPosition())
+                        & 0xffffffffL;
                     if (running) {
                         current.play();
                     }

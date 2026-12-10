@@ -3,6 +3,7 @@ package com.laiba.assistant;
 import android.media.AudioFormat;
 import android.media.AudioRecord;
 import android.media.MediaRecorder;
+import android.media.audiofx.AcousticEchoCanceler;
 import android.util.Log;
 
 import java.util.Arrays;
@@ -64,6 +65,7 @@ public final class AudioInputManager {
 
     private void captureAudio(Listener listener) {
         AudioRecord localRecorder = null;
+        AcousticEchoCanceler echoCanceler = null;
 
         try {
             int minimumBuffer = AudioRecord.getMinBufferSize(
@@ -114,6 +116,27 @@ public final class AudioInputManager {
                 throw new IllegalStateException(
                     "Microphone initialization failed"
                 );
+            }
+
+            // Explicitly enable AEC instead of relying only on the
+            // VOICE_COMMUNICATION audio source's implicit processing.
+            try {
+                if (AcousticEchoCanceler.isAvailable()) {
+                    echoCanceler = AcousticEchoCanceler.create(
+                        localRecorder.getAudioSessionId()
+                    );
+
+                    if (echoCanceler != null) {
+                        int aecStatus = echoCanceler.setEnabled(true);
+                        Log.i(TAG, "AEC setEnabled status=" + aecStatus);
+                    } else {
+                        Log.w(TAG, "AEC unavailable for this audio session");
+                    }
+                } else {
+                    Log.w(TAG, "Device does not provide AcousticEchoCanceler");
+                }
+            } catch (Exception aecError) {
+                Log.w(TAG, "Unable to enable AEC", aecError);
             }
 
             recorder = localRecorder;
@@ -170,6 +193,18 @@ public final class AudioInputManager {
 
         } finally {
             running = false;
+
+            if (echoCanceler != null) {
+                try {
+                    echoCanceler.setEnabled(false);
+                } catch (Exception ignored) {
+                }
+
+                try {
+                    echoCanceler.release();
+                } catch (Exception ignored) {
+                }
+            }
 
             if (localRecorder != null) {
                 try {
