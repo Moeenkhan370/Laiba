@@ -6,7 +6,7 @@ import android.media.AudioManager;
 import android.media.AudioTrack;
 import android.util.Log;
 
-import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -14,7 +14,7 @@ import java.util.concurrent.TimeUnit;
  *
  * Gemini Live returns 16-bit mono PCM at 24 kHz, base64 encoded inside
  * serverContent.modelTurn.parts[].inlineData. This class owns a single
- * AudioTrack in streaming mode plus a bounded queue, so the WebSocket
+ * AudioTrack in streaming mode plus a FIFO queue, so the WebSocket
  * reader thread never blocks on the audio device.
  *
  * Barge-in is handled by flush(): the queue is dropped and the AudioTrack
@@ -35,9 +35,6 @@ public final class AudioOutputManager {
     private static final int CHANNEL = AudioFormat.CHANNEL_OUT_MONO;
     private static final int ENCODING = AudioFormat.ENCODING_PCM_16BIT;
 
-    /** ~64 chunks of 100 ms each = ~6.4 s of buffered audio. */
-    private static final int QUEUE_CHUNKS = 64;
-
     private static final class AudioChunk {
         final byte[] data;
         final long generation;
@@ -49,8 +46,8 @@ public final class AudioOutputManager {
     }
 
     private final Object lock = new Object();
-    private final ArrayBlockingQueue<AudioChunk> queue =
-        new ArrayBlockingQueue<>(QUEUE_CHUNKS);
+    private final LinkedBlockingQueue<AudioChunk> queue =
+        new LinkedBlockingQueue<>();
 
     private volatile long playbackGeneration;
 
@@ -102,7 +99,7 @@ public final class AudioOutputManager {
             }
 
             // Two seconds of headroom keeps playback smooth on slow devices.
-            int bufferSize = Math.max(minimumBuffer * 2, SAMPLE_RATE * 2);
+            int bufferSize = Math.max(minimumBuffer * 2, SAMPLE_RATE * 4);
 
             localTrack = new AudioTrack.Builder()
                 .setAudioAttributes(new AudioAttributes.Builder()
@@ -228,9 +225,8 @@ public final class AudioOutputManager {
     }
 
     /**
-     * Queues one PCM16 chunk for playback. Never blocks the caller.
-     * If the queue is full the oldest chunk is dropped so latency cannot
-     * grow without bound.
+     * Queues one PCM16 chunk without blocking the WebSocket reader.
+     * The FIFO queue preserves every chunk in arrival order.
      */
     public void enqueue(byte[] pcmData) {
         if (pcmData == null || pcmData.length == 0) return;
@@ -241,12 +237,7 @@ public final class AudioOutputManager {
             AudioChunk chunk = new AudioChunk(
                 pcmData, playbackGeneration);
 
-            if (!queue.offer(chunk)) {
-                queue.poll();
-                if (!queue.offer(chunk)) {
-                    Log.w(TAG, "Dropped audio chunk: queue saturated");
-                }
-            }
+            queue.offer(chunk);
         }
     }
 
