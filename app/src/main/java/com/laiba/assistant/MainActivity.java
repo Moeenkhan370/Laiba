@@ -713,9 +713,7 @@ public class MainActivity extends Activity {
             try {
                 String key = loadApiKeySecurely();
 
-                if (key == null || key.trim().isEmpty()
-                        || !hasInternetConnection()
-                        || !verifyGoogleApiKey(key)) {
+                if (key == null || key.trim().isEmpty()) {
                     runOnUiThread(this::showVerification);
                     return;
                 }
