@@ -331,7 +331,7 @@ public final class GeminiLiveSession {
             );
 
             JSONObject prebuiltVoiceConfig = new JSONObject();
-            prebuiltVoiceConfig.put("voiceName", "Kore");
+            prebuiltVoiceConfig.put("voiceName", "Leda");
 
             JSONObject voiceConfig = new JSONObject();
             voiceConfig.put("prebuiltVoiceConfig", prebuiltVoiceConfig);
