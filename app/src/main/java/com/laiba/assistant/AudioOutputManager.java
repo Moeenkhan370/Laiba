@@ -38,9 +38,21 @@ public final class AudioOutputManager {
     /** ~64 chunks of 100 ms each = ~6.4 s of buffered audio. */
     private static final int QUEUE_CHUNKS = 64;
 
+    private static final class AudioChunk {
+        final byte[] data;
+        final long generation;
+
+        AudioChunk(byte[] data, long generation) {
+            this.data = data;
+            this.generation = generation;
+        }
+    }
+
     private final Object lock = new Object();
-    private final ArrayBlockingQueue<byte[]> queue =
+    private final ArrayBlockingQueue<AudioChunk> queue =
         new ArrayBlockingQueue<>(QUEUE_CHUNKS);
+
+    private volatile long playbackGeneration;
 
     private volatile boolean running;
     private volatile boolean speaking;
@@ -115,7 +127,7 @@ public final class AudioOutputManager {
             localTrack.play();
 
             while (running) {
-                byte[] chunk = queue.poll(200, TimeUnit.MILLISECONDS);
+                AudioChunk chunk = queue.poll(200, TimeUnit.MILLISECONDS);
 
                 if (!running) break;
 
@@ -129,7 +141,7 @@ public final class AudioOutputManager {
                     continue;
                 }
 
-                if (chunk.length == 0) continue;
+                if (chunk.data.length == 0) continue;
 
                 if (!speaking) {
                     speaking = true;
@@ -138,9 +150,25 @@ public final class AudioOutputManager {
                 }
 
                 int offset = 0;
-                while (offset < chunk.length && running) {
-                    int written = localTrack.write(
-                        chunk, offset, chunk.length - offset);
+                while (offset < chunk.data.length && running) {
+                    int written;
+
+                    synchronized (lock) {
+                        if (!running ||
+                                chunk.generation != playbackGeneration) {
+                            break;
+                        }
+
+                        int writeLength = Math.min(
+                            chunk.data.length - offset, 4096);
+
+                        written = localTrack.write(
+                            chunk.data,
+                            offset,
+                            writeLength,
+                            AudioTrack.WRITE_NON_BLOCKING
+                        );
+                    }
 
                     if (written < 0) {
                         throw new IllegalStateException(
@@ -148,7 +176,6 @@ public final class AudioOutputManager {
                     }
 
                     if (written == 0) {
-                        // Device is not consuming; avoid a hot spin.
                         try {
                             Thread.sleep(5);
                         } catch (InterruptedException interrupted) {
@@ -206,12 +233,19 @@ public final class AudioOutputManager {
      * grow without bound.
      */
     public void enqueue(byte[] pcmData) {
-        if (!running || pcmData == null || pcmData.length == 0) return;
+        if (pcmData == null || pcmData.length == 0) return;
 
-        if (!queue.offer(pcmData)) {
-            queue.poll();
-            if (!queue.offer(pcmData)) {
-                Log.w(TAG, "Dropped audio chunk: queue saturated");
+        synchronized (lock) {
+            if (!running) return;
+
+            AudioChunk chunk = new AudioChunk(
+                pcmData, playbackGeneration);
+
+            if (!queue.offer(chunk)) {
+                queue.poll();
+                if (!queue.offer(chunk)) {
+                    Log.w(TAG, "Dropped audio chunk: queue saturated");
+                }
             }
         }
     }
@@ -220,13 +254,14 @@ public final class AudioOutputManager {
      * Barge-in: stop the model immediately and discard anything buffered.
      */
     public void flush() {
-        queue.clear();
-        speaking = false;
+        synchronized (lock) {
+            playbackGeneration++;
+            queue.clear();
+            speaking = false;
 
-        AudioTrack current = track;
+            AudioTrack current = track;
 
-        if (current != null) {
-            synchronized (lock) {
+            if (current != null) {
                 try {
                     if (current.getPlayState() == AudioTrack.PLAYSTATE_PLAYING) {
                         current.pause();
