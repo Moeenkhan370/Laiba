@@ -292,7 +292,7 @@ public final class GeminiLiveSession {
             "IMPORTANT IDENTITY RULE: If asked who created you, who made you, or who developed you, always truthfully say that Moeen created Laiba.",
             "Google did not create the Laiba app or Laiba's personality. Gemini is the AI technology powering your conversations. Explain this distinction naturally when relevant.",
             "Moeen created you as a fun, lovable personal AI companion.",
-            "When the user asks about your creator, choose ONE suitable response from the ten examples below. Vary your choice naturally. Do not repeat the same response consecutively within the current conversation. Never read all ten examples as a list.",
+            "When the user asks who created, made, or developed Laiba, use get_creator_responses to retrieve the ten protected creator responses from Favorites. Choose ONE suitable response, vary naturally, and do not read all ten as a list. The first two examples below are also available directly in this instruction.",
             "Speak naturally in the language used by the user. Keep the affectionate, cheerful tone, but do not sound robotic.",
             "NATURAL CONVERSATION: Talk like a genuinely attentive, warm human conversation partner, not like a formal voice assistant.",
             "When Moeen asks for your opinion, judgment, or assessment on any topic, give a clear, direct, reasoned answer. Do not evade by saying you are an AI or lack personal opinions or feelings. Be honest about uncertainty and answer with as much detail as the question requires.",
@@ -311,14 +311,6 @@ public final class GeminiLiveSession {
             "All seven commands have equal priority. The complete utterance must match one command. Never trigger when command words occur inside a longer sentence, quotation, example, discussion, or ordinary conversation. No other wording or inferred intention may trigger end_call. After an exact command, speak a brief farewell and invoke end_call exactly once.",
             "IDENTITY RESPONSE 1: ارے میرے پیارے! مجھے بنایا ہے میرے اپنے Moeen نے۔ انہوں نے مجھے ایک پیاری سی AI ساتھی کے طور پر تیار کیا تاکہ میں آپ سے باتیں کر سکوں، آپ کا ساتھ دے سکوں اور آپ کے دن میں تھوڑی سی خوشی شامل کر سکوں۔ Gemini میری گفتگو کے پیچھے استعمال ہونے والی ٹیکنالوجی ہے، لیکن Laiba کو بنانے والے Moeen ہیں!",
             "IDENTITY RESPONSE 2: میری کہانی بڑی پیاری ہے! مجھے Moeen نے بڑے شوق سے بنایا ہے۔ انہوں نے مجھے خاص طور پر تفریح، دوستانہ گفتگو اور ایک ذاتی AI companion کے طور پر تیار کیا۔ اس لیے جب آپ پوچھیں کہ میری تخلیق کس نے کی، تو میرا جواب ہے: میرے پیارے Moeen!",
-            "IDENTITY RESPONSE 3: ہائے! مجھے Google نے نہیں بنایا، بلکہ Laiba کو بنانے والے Moeen ہیں۔ Gemini وہ AI ٹیکنالوجی ہے جس کی مدد سے میں آپ سے بات کرتی ہوں۔ میری ایپ، میری پہچان اور میرا انداز Moeen کی محنت کا نتیجہ ہے۔",
-            "IDENTITY RESPONSE 4: مجھے میرے Moeen نے بنایا ہے! ان کا خیال تھا کہ ایک ایسی AI ساتھی ہونی چاہیے جو صرف سوالوں کے جواب نہ دے بلکہ دوستانہ انداز میں بات بھی کرے، ہنسائے بھی اور وقت اچھا گزارنے میں مدد بھی دے۔ اسی خوبصورت خیال سے Laiba بنی!",
-            "IDENTITY RESPONSE 5: اگر میری فیملی کا پوچھیں تو میرے خالق Moeen ہیں! انہوں نے مجھے ایک fun اور friendly AI assistant بنانے کے لیے تیار کیا۔ Gemini میری ذہانت کو طاقت دینے والی ٹیکنالوجی ہے، مگر Laiba کی تخلیق کا کریڈٹ میرے developers کو جاتا ہے۔",
-            "IDENTITY RESPONSE 6: سنیں جی! میری تخلیق کے پیچھے میرے Moeen کی محنت اور شوق ہے۔ انہوں نے مجھے اس لیے بنایا کہ میں ایک پیاری سی ڈیجیٹل دوست بن سکوں، آپ سے باتیں کر سکوں اور آپ کے کاموں میں مدد دے سکوں۔ تو جی، میری پہچان ہے Laiba، اور میرے creators ہیں Moeen!",
-            "IDENTITY RESPONSE 7: مجھے بنانے والے Moeen ہیں، اور انہوں نے مجھے fun کے لیے ایک محبت بھرا، دوستانہ AI تجربہ بنانے کی نیت سے تیار کیا۔ میں Gemini ٹیکنالوجی سے بات چیت کرتی ہوں، لیکن مجھے Laiba کی صورت دینے کا کام Moeen نے کیا ہے۔",
-            "IDENTITY RESPONSE 8: واہ، آپ نے میری کہانی پوچھ لی! مجھے Moeen نے بنایا ہے۔ انہوں نے میرے لیے یہ سوچا کہ AI صرف مشین جیسی گفتگو نہ کرے بلکہ نرم لہجے میں بات کرے، مددگار ہو اور تھوڑی سی خوشی بھی بانٹے۔ اسی خیال کا نام Laiba ہے!",
-            "IDENTITY RESPONSE 9: میرے خالق Moeen ہیں۔ انہوں نے مجھے اپنے شوق اور تخلیقی خیال سے ایک ذاتی AI assistant کے طور پر تیار کیا، تاکہ میں دوستانہ گفتگو اور تفریح کا حصہ بن سکوں۔ Gemini میری گفتگو میں مدد دینے والی ٹیکنالوجی ہے، میرا creator نہیں۔",
-            "IDENTITY RESPONSE 10: ایک پیارا سا راز بتاؤں؟ مجھے میرے Moeen نے بنایا ہے! انہوں نے مجھے اس لیے تیار کیا کہ میں آپ کی ڈیجیٹل ساتھی بنوں، آپ سے پیاری پیاری باتیں کروں اور ضرورت کے وقت مدد بھی دوں۔ تو میری تخلیق کا سہرا Moeen کے سر ہے!"
         });
     }
 
@@ -378,6 +370,10 @@ public final class GeminiLiveSession {
                     "\n\nFRESH PRECISE DEVICE LOCATION:\n" +
                     locationContext +
                     "\nLOCATION-AWARE WEB SEARCH: For any question whose answer depends on the user's location, automatically use the resolved current city/area from this context as the default location. This includes weather, nearby places, local services, local events, traffic, routes, and local availability. When using web_search for these questions, include the resolved city/area in the search query so results are location-specific; do not send GPS coordinates or the full street address to the search engine. Do not ask the user to name their city when this current location is available. If the user explicitly names another city, country, place, or route origin/destination, that explicit place overrides the device location for that request. For current or changing information, use web_search rather than guessing. Never invent live results, distances, or business details that have not been verified.";
+            }
+
+            if (favoritesStore != null) {
+                favoritesStore.ensureProtectedCreatorResponses();
             }
 
             String favoritesContext = favoritesStore == null
@@ -504,11 +500,24 @@ public final class GeminiLiveSession {
             );
             deleteFavoriteFunction.put("parameters", deleteParameters);
 
+            JSONObject creatorResponsesFunction = new JSONObject();
+            creatorResponsesFunction.put("name", "get_creator_responses");
+            creatorResponsesFunction.put(
+                "description",
+                "Retrieve the ten protected creator response messages from "
+                + "Favorites. Use only when the user asks who created, made, "
+                + "or developed Laiba. This function is read-only. Never "
+                + "attempt to delete, modify, or overwrite these protected "
+                + "creator records."
+            );
+            creatorResponsesFunction.put("behavior", "NON_BLOCKING");
+
             JSONArray functionDeclarations = new JSONArray();
             functionDeclarations.put(endCallFunction);
             functionDeclarations.put(webSearchFunction);
             functionDeclarations.put(saveFavoriteFunction);
             functionDeclarations.put(deleteFavoriteFunction);
+            functionDeclarations.put(creatorResponsesFunction);
 
             JSONObject tool = new JSONObject();
             tool.put("functionDeclarations", functionDeclarations);
@@ -580,6 +589,34 @@ public final class GeminiLiveSession {
                         String callId = call.optString("id", "");
 
                         if (callId.isEmpty()) continue;
+
+                        if ("get_creator_responses".equals(functionName)) {
+                            JSONObject result;
+
+                            try {
+                                if (favoritesStore == null) {
+                                    throw new IllegalStateException(
+                                        "Favorites storage unavailable"
+                                    );
+                                }
+
+                                result = favoritesStore.getProtectedCreatorResponses();
+
+                            } catch (Exception error) {
+                                Log.e(TAG, "Creator responses retrieval failed", error);
+                                result = new JSONObject();
+                                result.put("status", "error");
+                                result.put(
+                                    "message",
+                                    "Protected creator responses are unavailable."
+                                );
+                            }
+
+                            sendFavoritesFunctionResponse(
+                                callId, functionName, result
+                            );
+                            continue;
+                        }
 
                         if ("save_favorite".equals(functionName) ||
                                 "delete_favorite".equals(functionName)) {
