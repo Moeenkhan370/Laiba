@@ -2,7 +2,6 @@ package com.laiba.assistant;
 
 import android.media.AudioAttributes;
 import android.media.AudioFormat;
-import android.media.AudioManager;
 import android.media.AudioTrack;
 import android.util.Log;
 
@@ -12,13 +11,11 @@ import java.util.concurrent.TimeUnit;
 /**
  * Plays the PCM audio that Gemini Live streams back.
  *
- * Gemini Live returns 16-bit mono PCM at 24 kHz, base64 encoded inside
- * serverContent.modelTurn.parts[].inlineData. This class owns a single
- * AudioTrack in streaming mode plus a bounded queue, so the WebSocket
- * reader thread never blocks on the audio device.
+ * Gemini Live returns 16-bit mono PCM at 24 kHz.
+ * This class owns a streaming AudioTrack and a bounded queue.
  *
- * Barge-in is handled by flush(): the queue is dropped and the AudioTrack
- * is paused/flushed so the model stops talking immediately.
+ * Barge-in is handled by flush(): queued audio is discarded,
+ * the playback generation changes, and AudioTrack is flushed.
  */
 public final class AudioOutputManager {
 
@@ -30,23 +27,43 @@ public final class AudioOutputManager {
 
     private static final String TAG = "LAIBA_AUDIO_OUT";
 
-    /** Gemini Live output format: 24 kHz, mono, PCM16. */
     private static final int SAMPLE_RATE = 24000;
     private static final int CHANNEL = AudioFormat.CHANNEL_OUT_MONO;
     private static final int ENCODING = AudioFormat.ENCODING_PCM_16BIT;
 
-    /** ~64 chunks of 100 ms each = ~6.4 s of buffered audio. */
     private static final int QUEUE_CHUNKS = 64;
 
+    // Approximately 200 ms of PCM16 mono audio.
+    private static final int TARGET_BUFFER_BYTES =
+        SAMPLE_RATE * 2 / 5;
+
+    private static final class AudioChunk {
+        final byte[] data;
+        final long generation;
+
+        AudioChunk(byte[] data, long generation) {
+            this.data = data;
+            this.generation = generation;
+        }
+    }
+
     private final Object lock = new Object();
-    private final ArrayBlockingQueue<byte[]> queue =
+
+    private final ArrayBlockingQueue<AudioChunk> queue =
         new ArrayBlockingQueue<>(QUEUE_CHUNKS);
 
     private volatile boolean running;
     private volatile boolean speaking;
     private volatile AudioTrack track;
+
     private Thread writerThread;
     private Listener listener;
+
+    // All playback counters below are protected by lock.
+    private long playbackGeneration;
+    private long framesWritten;
+    private long framesPlayed;
+    private long lastPlaybackHead;
 
     public synchronized boolean isRunning() {
         return running;
@@ -56,25 +73,40 @@ public final class AudioOutputManager {
         return speaking;
     }
 
-    /** True when no queued PCM remains and playback is inactive. */
     public boolean isIdle() {
-        return !speaking && queue.isEmpty();
+        synchronized (lock) {
+            return !speaking && queue.isEmpty();
+        }
     }
 
     public synchronized void start(Listener listener) {
         if (running) return;
 
         if (listener == null) {
-            throw new IllegalArgumentException("Listener is required");
+            throw new IllegalArgumentException(
+                "Listener is required");
         }
 
-        this.listener = listener;
-        running = true;
-        speaking = false;
-        queue.clear();
+        synchronized (lock) {
+            this.listener = listener;
 
-        writerThread = new Thread(this::playbackLoop, "Laiba-AudioOutput");
-        writerThread.start();
+            running = true;
+            speaking = false;
+
+            playbackGeneration++;
+            framesWritten = 0;
+            framesPlayed = 0;
+            lastPlaybackHead = 0;
+
+            queue.clear();
+
+            writerThread = new Thread(
+                this::playbackLoop,
+                "Laiba-AudioOutput"
+            );
+
+            writerThread.start();
+        }
     }
 
     private void playbackLoop() {
@@ -82,81 +114,145 @@ public final class AudioOutputManager {
 
         try {
             int minimumBuffer = AudioTrack.getMinBufferSize(
-                SAMPLE_RATE, CHANNEL, ENCODING);
+                SAMPLE_RATE,
+                CHANNEL,
+                ENCODING
+            );
 
             if (minimumBuffer <= 0) {
                 throw new IllegalStateException(
                     "Unsupported speaker audio configuration");
             }
 
-            // Two seconds of headroom keeps playback smooth on slow devices.
-            int bufferSize = Math.max(minimumBuffer * 2, SAMPLE_RATE * 2);
+            int bufferSize = Math.max(
+                minimumBuffer * 2,
+                TARGET_BUFFER_BYTES
+            );
 
             localTrack = new AudioTrack.Builder()
-                .setAudioAttributes(new AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                    .build())
-                .setAudioFormat(new AudioFormat.Builder()
-                    .setEncoding(ENCODING)
-                    .setSampleRate(SAMPLE_RATE)
-                    .setChannelMask(CHANNEL)
-                    .build())
+                .setAudioAttributes(
+                    new AudioAttributes.Builder()
+                        .setUsage(
+                            AudioAttributes.USAGE_VOICE_COMMUNICATION)
+                        .setContentType(
+                            AudioAttributes.CONTENT_TYPE_SPEECH)
+                        .build()
+                )
+                .setAudioFormat(
+                    new AudioFormat.Builder()
+                        .setEncoding(ENCODING)
+                        .setSampleRate(SAMPLE_RATE)
+                        .setChannelMask(CHANNEL)
+                        .build()
+                )
                 .setBufferSizeInBytes(bufferSize)
                 .setTransferMode(AudioTrack.MODE_STREAM)
                 .build();
 
-            if (localTrack.getState() != AudioTrack.STATE_INITIALIZED) {
+            if (localTrack.getState()
+                    != AudioTrack.STATE_INITIALIZED) {
                 throw new IllegalStateException(
                     "Speaker initialization failed");
             }
 
-            track = localTrack;
-            localTrack.play();
+            synchronized (lock) {
+                if (!running) return;
+
+                track = localTrack;
+                localTrack.play();
+
+                lastPlaybackHead =
+                    ((long) localTrack.getPlaybackHeadPosition())
+                    & 0xFFFFFFFFL;
+            }
 
             while (running) {
-                byte[] chunk = queue.poll(200, TimeUnit.MILLISECONDS);
+                AudioChunk chunk = queue.poll(
+                    50,
+                    TimeUnit.MILLISECONDS
+                );
 
                 if (!running) break;
 
-                if (chunk == null) {
-                    // Nothing queued: if we were speaking, the turn drained.
-                    if (speaking) {
-                        speaking = false;
-                        Listener current = listener;
-                        if (current != null) current.onPlaybackDrained();
+                if (chunk != null) {
+                    if (chunk.data.length == 0) continue;
+
+                    synchronized (lock) {
+                        if (!running
+                                || chunk.generation
+                                != playbackGeneration) {
+                            continue;
+                        }
+
+                        if (!speaking) {
+                            speaking = true;
+
+                            Listener current = listener;
+                            if (current != null) {
+                                current.onPlaybackStarted();
+                            }
+                        }
                     }
+
+                    int offset = 0;
+
+                    while (offset < chunk.data.length && running) {
+                        int written;
+
+                        synchronized (lock) {
+                            if (!running
+                                    || chunk.generation
+                                    != playbackGeneration) {
+                                break;
+                            }
+
+                            // The lock prevents a stale write from
+                            // continuing after flush() completes.
+                            written = localTrack.write(
+                                chunk.data,
+                                offset,
+                                chunk.data.length - offset
+                            );
+
+                            if (written > 0) {
+                                framesWritten += written / 2;
+                            }
+                        }
+
+                        if (written < 0) {
+                            throw new IllegalStateException(
+                                "Speaker write failed: " + written);
+                        }
+
+                        if (written == 0) {
+                            try {
+                                Thread.sleep(5);
+                            } catch (InterruptedException interrupted) {
+                                Thread.currentThread().interrupt();
+                                break;
+                            }
+                        } else {
+                            offset += written;
+                        }
+                    }
+
                     continue;
                 }
 
-                if (chunk.length == 0) continue;
+                // Queue empty does not necessarily mean that
+                // AudioTrack has finished playing its buffered audio.
+                synchronized (lock) {
+                    if (running && speaking && queue.isEmpty()) {
+                        updatePlaybackHeadLocked(localTrack);
 
-                if (!speaking) {
-                    speaking = true;
-                    Listener current = listener;
-                    if (current != null) current.onPlaybackStarted();
-                }
+                        if (framesWritten <= framesPlayed) {
+                            speaking = false;
 
-                int offset = 0;
-                while (offset < chunk.length && running) {
-                    int written = localTrack.write(
-                        chunk, offset, chunk.length - offset);
-
-                    if (written < 0) {
-                        throw new IllegalStateException(
-                            "Speaker write failed: " + written);
-                    }
-
-                    if (written == 0) {
-                        // Device is not consuming; avoid a hot spin.
-                        try {
-                            Thread.sleep(5);
-                        } catch (InterruptedException interrupted) {
-                            Thread.currentThread().interrupt();
-                            break;
+                            Listener current = listener;
+                            if (current != null) {
+                                current.onPlaybackDrained();
+                            }
                         }
-                    } else {
-                        offset += written;
                     }
                 }
             }
@@ -169,17 +265,27 @@ public final class AudioOutputManager {
                 Listener current = listener;
                 if (current != null) {
                     current.onError(
-                        "Audio playback failed: " + safeMessage(error));
+                        "Audio playback failed: "
+                        + safeMessage(error)
+                    );
                 }
             }
 
         } finally {
-            running = false;
-            speaking = false;
+            synchronized (lock) {
+                running = false;
+                speaking = false;
+                queue.clear();
+
+                if (track == localTrack) {
+                    track = null;
+                }
+            }
 
             if (localTrack != null) {
                 try {
-                    if (localTrack.getPlayState() == AudioTrack.PLAYSTATE_PLAYING) {
+                    if (localTrack.getPlayState()
+                            == AudioTrack.PLAYSTATE_PLAYING) {
                         localTrack.pause();
                     }
                 } catch (Exception ignored) {
@@ -195,71 +301,122 @@ public final class AudioOutputManager {
                 } catch (Exception ignored) {
                 }
             }
-
-            track = null;
         }
     }
 
+    private void updatePlaybackHeadLocked(AudioTrack localTrack) {
+        long currentHead =
+            ((long) localTrack.getPlaybackHeadPosition())
+            & 0xFFFFFFFFL;
+
+        // Unsigned subtraction also handles 32-bit counter wraparound.
+        long delta =
+            (currentHead - lastPlaybackHead) & 0xFFFFFFFFL;
+
+        framesPlayed += delta;
+        lastPlaybackHead = currentHead;
+    }
+
     /**
-     * Queues one PCM16 chunk for playback. Never blocks the caller.
-     * If the queue is full the oldest chunk is dropped so latency cannot
-     * grow without bound.
+     * Queues one PCM16 chunk without blocking the caller.
+     * Oldest queued audio is dropped if the queue is full.
      */
     public void enqueue(byte[] pcmData) {
-        if (!running || pcmData == null || pcmData.length == 0) return;
+        if (pcmData == null || pcmData.length == 0) return;
 
-        if (!queue.offer(pcmData)) {
-            queue.poll();
-            if (!queue.offer(pcmData)) {
-                Log.w(TAG, "Dropped audio chunk: queue saturated");
+        synchronized (lock) {
+            if (!running) return;
+
+            AudioChunk chunk = new AudioChunk(
+                pcmData,
+                playbackGeneration
+            );
+
+            if (!queue.offer(chunk)) {
+                queue.poll();
+
+                if (!queue.offer(chunk)) {
+                    Log.w(
+                        TAG,
+                        "Dropped audio chunk: queue saturated"
+                    );
+                }
             }
         }
     }
 
     /**
-     * Barge-in: stop the model immediately and discard anything buffered.
+     * Barge-in: invalidate old chunks and flush the speaker.
      */
     public void flush() {
-        queue.clear();
-        speaking = false;
+        synchronized (lock) {
+            playbackGeneration++;
+            queue.clear();
+            speaking = false;
 
-        AudioTrack current = track;
+            framesWritten = 0;
+            framesPlayed = 0;
 
-        if (current != null) {
-            synchronized (lock) {
-                try {
-                    if (current.getPlayState() == AudioTrack.PLAYSTATE_PLAYING) {
-                        current.pause();
-                    }
-                    current.flush();
-                    if (running) {
-                        current.play();
-                    }
-                } catch (Exception error) {
-                    Log.w(TAG, "Flush failed: " + safeMessage(error));
+            AudioTrack current = track;
+
+            if (current == null) {
+                lastPlaybackHead = 0;
+                return;
+            }
+
+            try {
+                if (current.getPlayState()
+                        == AudioTrack.PLAYSTATE_PLAYING) {
+                    current.pause();
                 }
+
+                current.flush();
+
+                lastPlaybackHead =
+                    ((long) current.getPlaybackHeadPosition())
+                    & 0xFFFFFFFFL;
+
+                if (running) {
+                    current.play();
+                }
+
+            } catch (Exception error) {
+                Log.w(
+                    TAG,
+                    "Flush failed: " + safeMessage(error)
+                );
             }
         }
     }
 
     public synchronized void stop() {
-        running = false;
-        speaking = false;
-        queue.clear();
+        Thread thread;
 
-        AudioTrack current = track;
+        synchronized (lock) {
+            running = false;
+            playbackGeneration++;
 
-        if (current != null) {
-            try {
-                if (current.getPlayState() == AudioTrack.PLAYSTATE_PLAYING) {
-                    current.pause();
+            speaking = false;
+            queue.clear();
+
+            framesWritten = 0;
+            framesPlayed = 0;
+
+            AudioTrack current = track;
+
+            if (current != null) {
+                try {
+                    if (current.getPlayState()
+                            == AudioTrack.PLAYSTATE_PLAYING) {
+                        current.pause();
+                    }
+                } catch (Exception ignored) {
                 }
-            } catch (Exception ignored) {
             }
-        }
 
-        Thread thread = writerThread;
-        writerThread = null;
+            thread = writerThread;
+            writerThread = null;
+        }
 
         if (thread != null && thread != Thread.currentThread()) {
             try {
@@ -274,6 +431,7 @@ public final class AudioOutputManager {
         if (error == null || error.getMessage() == null) {
             return "Unknown error";
         }
+
         return error.getMessage();
     }
 }
