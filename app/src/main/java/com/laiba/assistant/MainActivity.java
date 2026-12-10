@@ -65,6 +65,22 @@ public class MainActivity extends Activity {
     private String geminiApiKey;
     private volatile boolean listening;
 
+    // Conversation transcripts remain in RAM only.
+    private static final class ConversationTranscriptEntry {
+        final String speaker;
+        final String text;
+
+        ConversationTranscriptEntry(String speaker, String text) {
+            this.speaker = speaker;
+            this.text = text;
+        }
+    }
+
+    private final Object conversationTranscriptLock = new Object();
+
+    private final java.util.ArrayList<ConversationTranscriptEntry>
+        conversationTranscript = new java.util.ArrayList<>();
+
     // A fresh precise device location is acquired before Call Mode starts.
     private boolean locationFetchInProgress;
     private String liveLocationContext = "";
@@ -1259,6 +1275,11 @@ public class MainActivity extends Activity {
         }
 
         listening = true;
+
+        synchronized (conversationTranscriptLock) {
+            conversationTranscript.clear();
+        }
+
         modelGenerating = false;
         modelSpeaking = false;
         microphoneMuted = false;
@@ -1383,6 +1404,16 @@ public class MainActivity extends Activity {
                 }
 
                 @Override
+                public void onUserTranscription(String text) {
+                    addConversationTranscript("USER", text);
+                }
+
+                @Override
+                public void onLaibaTranscription(String text) {
+                    addConversationTranscript("LAIBA", text);
+                }
+
+                @Override
                 public void onAudioResponse(byte[] pcmData) {
                     AudioOutputManager output = audioOutputManager;
 
@@ -1502,6 +1533,25 @@ public class MainActivity extends Activity {
         }
     }
 
+
+    private void addConversationTranscript(
+            String speaker, String text) {
+
+        if (text == null || text.trim().isEmpty()) return;
+
+        String cleanText = text.trim();
+
+        synchronized (conversationTranscriptLock) {
+            conversationTranscript.add(
+                new ConversationTranscriptEntry(speaker, cleanText)
+            );
+        }
+
+        android.util.Log.i(
+            "LAIBA_TRANSCRIPT",
+            speaker + "_TRANSCRIPT_RECEIVED chars=" + cleanText.length()
+        );
+    }
 
     private void setConversationState(String state) {
         if (callStatusText != null) {

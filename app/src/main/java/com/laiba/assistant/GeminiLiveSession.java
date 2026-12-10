@@ -26,6 +26,12 @@ public final class GeminiLiveSession {
         /** One chunk of PCM16 mono 24 kHz audio from the model. */
         void onAudioResponse(byte[] pcmData);
 
+        /** Complete transcription of the user's spoken message. */
+        void onUserTranscription(String text);
+
+        /** Complete transcription of Laiba's spoken response. */
+        void onLaibaTranscription(String text);
+
         /** The model finished its turn; the user may speak again. */
         void onTurnComplete();
 
@@ -52,6 +58,10 @@ public final class GeminiLiveSession {
     private volatile boolean disconnecting;
     private final Handler setupHandler = new Handler(Looper.getMainLooper());
     private volatile Runnable setupTimeoutTask;
+
+    // Temporary in-memory transcript buffers.
+    private final StringBuilder inputTranscriptBuffer = new StringBuilder();
+    private final StringBuilder outputTranscriptBuffer = new StringBuilder();
 
     public static boolean verifyApiKey(String apiKey)
             throws Exception {
@@ -355,6 +365,11 @@ public final class GeminiLiveSession {
 
             setup.put("safetySettings", safetySettings);
 
+            // Keep AUDIO as the response modality.
+            // Gemini independently supplies text for both audio directions.
+            setup.put("inputAudioTranscription", new JSONObject());
+            setup.put("outputAudioTranscription", new JSONObject());
+
 
             // Device location is optional and is never requested at runtime.
             String locationInstruction;
@@ -594,8 +609,35 @@ public final class GeminiLiveSession {
                 return;
             }
 
-            // Barge-in: the model was cut off, drop buffered playback.
+            // Collect the user's finalized speech transcription.
+            JSONObject inputTranscription =
+                serverContent.optJSONObject("inputTranscription");
+
+            if (inputTranscription != null) {
+                appendTranscription(
+                    inputTranscription,
+                    inputTranscriptBuffer,
+                    true
+                );
+            }
+
+            // Collect Laiba's spoken-response transcription.
+            JSONObject outputTranscription =
+                serverContent.optJSONObject("outputTranscription");
+
+            if (outputTranscription != null) {
+                appendTranscription(
+                    outputTranscription,
+                    outputTranscriptBuffer,
+                    false
+                );
+            }
+
+            // Barge-in: discard unfinished transcript buffers.
             if (serverContent.optBoolean("interrupted", false)) {
+                inputTranscriptBuffer.setLength(0);
+                outputTranscriptBuffer.setLength(0);
+
                 Log.i(TAG, "SERVER_INTERRUPTED");
                 listener.onInterrupted();
             }
@@ -628,6 +670,9 @@ public final class GeminiLiveSession {
             }
 
             if (serverContent.optBoolean("turnComplete", false)) {
+                flushTranscription(inputTranscriptBuffer, true);
+                flushTranscription(outputTranscriptBuffer, false);
+
                 Log.i(TAG, "SERVER_TURN_COMPLETE");
                 listener.onTurnComplete();
             }
@@ -639,6 +684,38 @@ public final class GeminiLiveSession {
                     safeMessage(error)
                 );
             }
+        }
+    }
+
+    private void appendTranscription(
+            JSONObject transcription,
+            StringBuilder buffer,
+            boolean user) {
+
+        String text = transcription.optString("text", "");
+
+        if (!text.isEmpty()) {
+            buffer.append(text);
+        }
+
+        if (transcription.optBoolean("finished", false)) {
+            flushTranscription(buffer, user);
+        }
+    }
+
+    private void flushTranscription(
+            StringBuilder buffer,
+            boolean user) {
+
+        String completed = buffer.toString().trim();
+        buffer.setLength(0);
+
+        if (completed.isEmpty()) return;
+
+        if (user) {
+            listener.onUserTranscription(completed);
+        } else {
+            listener.onLaibaTranscription(completed);
         }
     }
 
