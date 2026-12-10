@@ -65,6 +65,7 @@ public class MainActivity extends Activity {
     private String geminiApiKey;
     private volatile boolean listening;
     private ConversationMemoryStore conversationMemoryStore;
+    private FavoritesMemoryStore favoritesMemoryStore;
 
     // Conversation transcripts remain in RAM only.
     private static final class ConversationTranscriptEntry {
@@ -113,6 +114,7 @@ public class MainActivity extends Activity {
     @Override public void onCreate(Bundle b) {
         super.onCreate(b);
         conversationMemoryStore = new ConversationMemoryStore(getFilesDir());
+        favoritesMemoryStore = new FavoritesMemoryStore(getFilesDir());
         getWindow().setStatusBarColor(bg);
         getWindow().setNavigationBarColor(bg);
 
@@ -1521,7 +1523,8 @@ public class MainActivity extends Activity {
                     showListeningError("Gemini Live disconnected");
                 }
             },
-            liveLocationContext
+            liveLocationContext,
+            favoritesMemoryStore
         );
 
         geminiLiveSession = sessionHolder[0];

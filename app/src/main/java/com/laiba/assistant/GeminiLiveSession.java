@@ -51,6 +51,7 @@ public final class GeminiLiveSession {
 
     private final Listener listener;
     private final String locationContext;
+    private final FavoritesMemoryStore favoritesStore;
 
     private OkHttpClient client;
     private volatile WebSocket socket;
@@ -118,12 +119,16 @@ public final class GeminiLiveSession {
         }
     }
 
-    public GeminiLiveSession(Listener listener, String locationContext) {
+    public GeminiLiveSession(
+            Listener listener,
+            String locationContext,
+            FavoritesMemoryStore favoritesStore) {
         if (listener == null) {
             throw new IllegalArgumentException("Listener is required");
         }
         this.listener = listener;
         this.locationContext = locationContext == null ? "" : locationContext;
+        this.favoritesStore = favoritesStore;
     }
 
     public synchronized void connect(String apiKey) {
@@ -383,6 +388,24 @@ public final class GeminiLiveSession {
                     "\nLOCATION-AWARE WEB SEARCH: For any question whose answer depends on the user's location, automatically use the resolved current city/area from this context as the default location. This includes weather, nearby places, local services, local events, traffic, routes, and local availability. When using web_search for these questions, include the resolved city/area in the search query so results are location-specific; do not send GPS coordinates or the full street address to the search engine. Do not ask the user to name their city when this current location is available. If the user explicitly names another city, country, place, or route origin/destination, that explicit place overrides the device location for that request. For current or changing information, use web_search rather than guessing. Never invent live results, distances, or business details that have not been verified.";
             }
 
+            String favoritesContext = favoritesStore == null
+                ? "" : favoritesStore.getContext();
+
+            String favoritesInstruction =
+                "\\n\\nUSER FAVORITES RULES: " +
+                "Use the following saved personal details and preferences " +
+                "when relevant. Respect the user's preferred name, age, " +
+                "communication style, tone and preferences. " +
+                "When the user explicitly asks to save a personal detail, " +
+                "save it using save_favorite. You may also save a clearly " +
+                "established durable personal preference or speaking style " +
+                "when relevant, but do not save temporary conversation details. " +
+                "Never delete or change a saved favorite without the user's " +
+                "clear command. Delete only the exact item requested. " +
+                "Never delete all favorites unless explicitly requested. " +
+                (favoritesContext.isEmpty() ? "" :
+                    "\\nSAVED USER FAVORITES:\\n" + favoritesContext);
+
             // Laiba's creator identity and varied identity responses.
             JSONObject systemInstruction = new JSONObject();
             systemInstruction.put(
@@ -390,7 +413,7 @@ public final class GeminiLiveSession {
                 new JSONArray().put(
                     new JSONObject().put(
                         "text",
-                        buildLaibaIdentityInstruction() + locationInstruction
+                        buildLaibaIdentityInstruction() + locationInstruction + favoritesInstruction
                     )
                 )
             );
@@ -428,9 +451,72 @@ public final class GeminiLiveSession {
 
             webSearchFunction.put("parameters", parameters);
 
+            JSONObject saveFavoriteFunction = new JSONObject();
+            saveFavoriteFunction.put("name", "save_favorite");
+            saveFavoriteFunction.put(
+                "description",
+                "Save a durable personal detail or preference for the user. " +
+                "Use when the user asks to save or remember something, or " +
+                "when a stable personal preference or communication style " +
+                "has clearly been established. Never save temporary details."
+            );
+            saveFavoriteFunction.put("behavior", "NON_BLOCKING");
+
+            JSONObject categoryProperty = new JSONObject();
+            categoryProperty.put("type", "STRING");
+            categoryProperty.put("description",
+                "Category: personal_detail, speaking_style, preference, " +
+                "location, favorite_phrase, or other.");
+
+            JSONObject textProperty = new JSONObject();
+            textProperty.put("type", "STRING");
+            textProperty.put("description",
+                "Exact personal information or preference to preserve.");
+
+            JSONObject saveProperties = new JSONObject();
+            saveProperties.put("category", categoryProperty);
+            saveProperties.put("text", textProperty);
+
+            JSONObject saveParameters = new JSONObject();
+            saveParameters.put("type", "OBJECT");
+            saveParameters.put("properties", saveProperties);
+            saveParameters.put(
+                "required",
+                new JSONArray().put("category").put("text")
+            );
+            saveFavoriteFunction.put("parameters", saveParameters);
+
+            JSONObject deleteFavoriteFunction = new JSONObject();
+            deleteFavoriteFunction.put("name", "delete_favorite");
+            deleteFavoriteFunction.put(
+                "description",
+                "Delete one exact saved favorite only when the user clearly " +
+                "asks to delete or forget that particular item. Never guess."
+            );
+            deleteFavoriteFunction.put("behavior", "NON_BLOCKING");
+
+            JSONObject deleteTextProperty = new JSONObject();
+            deleteTextProperty.put("type", "STRING");
+            deleteTextProperty.put("description",
+                "Exact saved text to delete.");
+
+            JSONObject deleteProperties = new JSONObject();
+            deleteProperties.put("text", deleteTextProperty);
+
+            JSONObject deleteParameters = new JSONObject();
+            deleteParameters.put("type", "OBJECT");
+            deleteParameters.put("properties", deleteProperties);
+            deleteParameters.put(
+                "required",
+                new JSONArray().put("text")
+            );
+            deleteFavoriteFunction.put("parameters", deleteParameters);
+
             JSONArray functionDeclarations = new JSONArray();
             functionDeclarations.put(endCallFunction);
             functionDeclarations.put(webSearchFunction);
+            functionDeclarations.put(saveFavoriteFunction);
+            functionDeclarations.put(deleteFavoriteFunction);
 
             JSONObject tool = new JSONObject();
             tool.put("functionDeclarations", functionDeclarations);
@@ -502,6 +588,41 @@ public final class GeminiLiveSession {
                         String callId = call.optString("id", "");
 
                         if (callId.isEmpty()) continue;
+
+                        if ("save_favorite".equals(functionName) ||
+                                "delete_favorite".equals(functionName)) {
+                            JSONObject args = call.optJSONObject("args");
+                            JSONObject result;
+
+                            try {
+                                if (favoritesStore == null || args == null) {
+                                    throw new IllegalStateException(
+                                        "Favorites storage unavailable"
+                                    );
+                                }
+
+                                if ("save_favorite".equals(functionName)) {
+                                    result = favoritesStore.save(
+                                        args.optString("category", ""),
+                                        args.optString("text", "")
+                                    );
+                                } else {
+                                    result = favoritesStore.delete(
+                                        args.optString("text", "")
+                                    );
+                                }
+                            } catch (Exception error) {
+                                Log.e(TAG, "Favorites operation failed", error);
+                                result = new JSONObject();
+                                result.put("status", "error");
+                                result.put("message", "Favorites operation failed.");
+                            }
+
+                            sendFavoritesFunctionResponse(
+                                callId, functionName, result
+                            );
+                            continue;
+                        }
 
                         if ("web_search".equals(functionName)) {
                             JSONObject args = call.optJSONObject("args");
@@ -716,6 +837,37 @@ public final class GeminiLiveSession {
             listener.onUserTranscription(completed);
         } else {
             listener.onLaibaTranscription(completed);
+        }
+    }
+
+    private void sendFavoritesFunctionResponse(
+            String callId,
+            String functionName,
+            JSONObject result) {
+        try {
+            JSONObject functionResponse = new JSONObject();
+            functionResponse.put("id", callId);
+            functionResponse.put("name", functionName);
+            functionResponse.put("response", result);
+            functionResponse.put("scheduling", "WHEN_IDLE");
+
+            JSONArray responses = new JSONArray();
+            responses.put(functionResponse);
+
+            JSONObject toolResponse = new JSONObject();
+            toolResponse.put("functionResponses", responses);
+
+            JSONObject outgoing = new JSONObject();
+            outgoing.put("toolResponse", toolResponse);
+
+            WebSocket current = socket;
+            if (current != null && ready && !disconnecting) {
+                current.send(outgoing.toString());
+            } else {
+                Log.w(TAG, "Favorites response skipped: socket unavailable");
+            }
+        } catch (Exception error) {
+            Log.e(TAG, "Favorites response failed", error);
         }
     }
 
