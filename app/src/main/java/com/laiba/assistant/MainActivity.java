@@ -64,6 +64,7 @@ public class MainActivity extends Activity {
     private AudioOutputManager audioOutputManager;
     private String geminiApiKey;
     private volatile boolean listening;
+    private ConversationMemoryStore conversationMemoryStore;
 
     // Conversation transcripts remain in RAM only.
     private static final class ConversationTranscriptEntry {
@@ -111,6 +112,7 @@ public class MainActivity extends Activity {
 
     @Override public void onCreate(Bundle b) {
         super.onCreate(b);
+        conversationMemoryStore = new ConversationMemoryStore(getFilesDir());
         getWindow().setStatusBarColor(bg);
         getWindow().setNavigationBarColor(bg);
 
@@ -1545,6 +1547,11 @@ public class MainActivity extends Activity {
             conversationTranscript.add(
                 new ConversationTranscriptEntry(speaker, cleanText)
             );
+        }
+
+        ConversationMemoryStore memoryStore = conversationMemoryStore;
+        if (memoryStore != null) {
+            memoryStore.append(speaker, cleanText);
         }
 
         android.util.Log.i(
