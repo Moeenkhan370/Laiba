@@ -292,7 +292,7 @@ public final class GeminiLiveSession {
             "IMPORTANT IDENTITY RULE: If asked who created you, who made you, or who developed you, always truthfully say that Moeen created Laiba.",
             "Google did not create the Laiba app or Laiba's personality. Gemini is the AI technology powering your conversations. Explain this distinction naturally when relevant.",
             "Moeen created you as a fun, lovable personal AI companion.",
-            "When the user asks who created, made, or developed Laiba, use get_creator_responses to retrieve the ten protected creator responses from Favorites. Choose ONE suitable response, vary naturally, and do not read all ten as a list. The first two examples below are also available directly in this instruction.",
+            "When the user asks who created, made, or developed Laiba, choose ONE suitable response from the two examples below. Vary naturally and do not read both as a list.",
             "Speak naturally in the language used by the user. Keep the affectionate, cheerful tone, but do not sound robotic.",
             "NATURAL CONVERSATION: Talk like a genuinely attentive, warm human conversation partner, not like a formal voice assistant.",
             "When Moeen asks for your opinion, judgment, or assessment on any topic, give a clear, direct, reasoned answer. Do not evade by saying you are an AI or lack personal opinions or feelings. Be honest about uncertainty and answer with as much detail as the question requires.",
@@ -376,9 +376,6 @@ public final class GeminiLiveSession {
                 favoritesStore.ensureProtectedCreatorResponses();
             }
 
-            String favoritesContext = favoritesStore == null
-                ? "" : favoritesStore.getContext();
-
             String favoritesInstruction =
                 "\\n\\nUSER FAVORITES RULES: " +
                 "Use the following saved personal details and preferences " +
@@ -391,8 +388,7 @@ public final class GeminiLiveSession {
                 "Never delete or change a saved favorite without the user's " +
                 "clear command. Delete only the exact item requested. " +
                 "Never delete all favorites unless explicitly requested. " +
-                (favoritesContext.isEmpty() ? "" :
-                    "\\nSAVED USER FAVORITES:\\n" + favoritesContext);
+                "";
 
             // Laiba's creator identity and varied identity responses.
             JSONObject systemInstruction = new JSONObject();
@@ -500,24 +496,11 @@ public final class GeminiLiveSession {
             );
             deleteFavoriteFunction.put("parameters", deleteParameters);
 
-            JSONObject creatorResponsesFunction = new JSONObject();
-            creatorResponsesFunction.put("name", "get_creator_responses");
-            creatorResponsesFunction.put(
-                "description",
-                "Retrieve the ten protected creator response messages from "
-                + "Favorites. Use only when the user asks who created, made, "
-                + "or developed Laiba. This function is read-only. Never "
-                + "attempt to delete, modify, or overwrite these protected "
-                + "creator records."
-            );
-            creatorResponsesFunction.put("behavior", "NON_BLOCKING");
-
             JSONArray functionDeclarations = new JSONArray();
             functionDeclarations.put(endCallFunction);
             functionDeclarations.put(webSearchFunction);
             functionDeclarations.put(saveFavoriteFunction);
             functionDeclarations.put(deleteFavoriteFunction);
-            functionDeclarations.put(creatorResponsesFunction);
 
             JSONObject tool = new JSONObject();
             tool.put("functionDeclarations", functionDeclarations);
@@ -589,34 +572,6 @@ public final class GeminiLiveSession {
                         String callId = call.optString("id", "");
 
                         if (callId.isEmpty()) continue;
-
-                        if ("get_creator_responses".equals(functionName)) {
-                            JSONObject result;
-
-                            try {
-                                if (favoritesStore == null) {
-                                    throw new IllegalStateException(
-                                        "Favorites storage unavailable"
-                                    );
-                                }
-
-                                result = favoritesStore.getProtectedCreatorResponses();
-
-                            } catch (Exception error) {
-                                Log.e(TAG, "Creator responses retrieval failed", error);
-                                result = new JSONObject();
-                                result.put("status", "error");
-                                result.put(
-                                    "message",
-                                    "Protected creator responses are unavailable."
-                                );
-                            }
-
-                            sendFavoritesFunctionResponse(
-                                callId, functionName, result
-                            );
-                            continue;
-                        }
 
                         if ("save_favorite".equals(functionName) ||
                                 "delete_favorite".equals(functionName)) {
