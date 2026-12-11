@@ -38,6 +38,7 @@ public final class MemoryAnalyzer {
             "کیا کب کہاں کون کیسے کیوں ہے ہیں تھا تھی تھے کا کی کے کو " +
             "میں سے پر اور یہ وہ آپ تم مجھے میرا میری میرے بتاؤ دکھاؤ " +
             "today yesterday last past previous week weeks month months day days " +
+            "night nights evening evenings رات راتیں شام شامیں रात रातें शाम शामें " +
             "minute minutes min mins second seconds sec secs hour hours hr hrs " +
             "ago earlier recently just now within before few couple one two three " +
             "four five six seven eight nine ten " +
@@ -95,7 +96,9 @@ public final class MemoryAnalyzer {
             "पता");
 
         addConcept("conversation",
-            "conversation", "chat", "talk", "discussion",
+            "conversation", "chat", "chats", "chatting", "chatted",
+            "talk", "talks", "talked", "talking",
+            "discussion", "discuss", "discussed", "discussing",
             "message", "reply", "response", "گفتگو",
             "بات", "باتیں", "پیغام", "جواب",
             "बातचीत", "बात", "संदेश", "जवाब");
@@ -213,6 +216,36 @@ public final class MemoryAnalyzer {
 
             start.add(Calendar.DAY_OF_YEAR, -(days - 1));
             return fullDayRange(start, end);
+        }
+
+        // Treat last night as the previous evening through early morning.
+        if (q.contains("last night") ||
+                q.contains("last evening") ||
+                q.contains("گزشتہ رات") ||
+                q.contains("پچھلی رات") ||
+                q.contains("کل رات") ||
+                q.contains("گزشتہ شام") ||
+                q.contains("کل شام") ||
+                q.contains("पिछली रात") ||
+                q.contains("कल रात")) {
+
+            Calendar nightStart = (Calendar) now.clone();
+            nightStart.add(Calendar.DAY_OF_YEAR, -1);
+            nightStart.set(Calendar.HOUR_OF_DAY, 18);
+            nightStart.set(Calendar.MINUTE, 0);
+            nightStart.set(Calendar.SECOND, 0);
+            nightStart.set(Calendar.MILLISECOND, 0);
+
+            Calendar nightEnd = (Calendar) now.clone();
+            nightEnd.set(Calendar.HOUR_OF_DAY, 6);
+            nightEnd.set(Calendar.MINUTE, 0);
+            nightEnd.set(Calendar.SECOND, 0);
+            nightEnd.set(Calendar.MILLISECOND, 0);
+
+            return new DateRange(
+                nightStart.getTimeInMillis(),
+                nightEnd.getTimeInMillis()
+            );
         }
 
         if (q.contains("yesterday") ||
@@ -499,7 +532,7 @@ public final class MemoryAnalyzer {
                 continue;
             }
 
-            if (word.length() >= 5 &&
+            if (word.length() >= 4 &&
                     hasFuzzyMatch(word, contentWords)) {
                 score += 1.0;
                 matched++;
