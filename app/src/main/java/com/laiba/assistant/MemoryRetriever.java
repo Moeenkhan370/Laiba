@@ -47,7 +47,13 @@ public final class MemoryRetriever {
 
             @Override public void onComplete(long recordsRead) {
                 try {
-                    callback.onResult(new MemorySearchEngine().search(records, query));
+                    JSONObject searchResult =
+                        new MemorySearchEngine().search(records, query);
+
+                    JSONObject compactContext =
+                        new MemoryContextBuilder().build(searchResult);
+
+                    callback.onResult(compactContext);
                 } catch (Exception error) {
                     Log.e(TAG, "Search processing failed", error);
                     callback.onResult(errorResult());

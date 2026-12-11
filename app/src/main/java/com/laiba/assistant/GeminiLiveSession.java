@@ -403,6 +403,25 @@ public final class GeminiLiveSession {
                 "Never delete all favorites unless explicitly requested. " +
                 "";
 
+            String dailyMemoryInstruction =
+                "\n\nDAILY MEMORY CONVERSATION RULES: " +
+                "When Moeen asks about a previous conversation, something " +
+                "he said, something Laiba answered, an earlier decision, " +
+                "plan, topic, or event, use search_daily_memory when relevant. " +
+                "Do not search for unrelated ordinary questions. " +
+                "Wait for the local memory function result before answering. " +
+                "Use only the returned memory context. Never invent, assume, " +
+                "or falsely claim a remembered detail. If no matching memory " +
+                "is returned, honestly say that the available daily memory " +
+                "does not contain it. If several results are ambiguous, ask " +
+                "Moeen which conversation or subject he means. Understand " +
+                "the retrieved context and explain it naturally in your own " +
+                "conversational style instead of reading a transcript. " +
+                "Connect older details only when the returned context " +
+                "supports the connection. Do not claim exact wording unless " +
+                "the returned memory contains it. Never use Favorites as " +
+                "a substitute for daily conversation memory.";
+
             // Laiba's creator identity and varied identity responses.
             JSONObject systemInstruction = new JSONObject();
             systemInstruction.put(
@@ -410,7 +429,7 @@ public final class GeminiLiveSession {
                 new JSONArray().put(
                     new JSONObject().put(
                         "text",
-                        buildLaibaIdentityInstruction() + locationInstruction + favoritesInstruction
+                        buildLaibaIdentityInstruction() + locationInstruction + favoritesInstruction + dailyMemoryInstruction
                     )
                 )
             );
