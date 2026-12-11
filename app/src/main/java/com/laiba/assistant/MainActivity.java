@@ -780,8 +780,17 @@ public class MainActivity extends Activity {
 
         gap(card, dp(15));
 
-        TextView continueButton = pill("Verify & Continue", blue);
-        card.addView(continueButton,
+        LinearLayout apiActions = row();
+
+        TextView connectButton = pill("Connect API Key", blue);
+        apiActions.addView(connectButton,
+            new LinearLayout.LayoutParams(0, -2, 1));
+
+        TextView getApiButton = pill("Get API Key", blue);
+        apiActions.addView(getApiButton,
+            new LinearLayout.LayoutParams(0, -2, 1));
+
+        card.addView(apiActions,
             new LinearLayout.LayoutParams(-1, -2));
 
         TextView status = text("", 12, 0xffaab8df, false);
@@ -793,7 +802,7 @@ public class MainActivity extends Activity {
         page.addView(text("Encrypted Android private storage",
             11, 0xff8296c2, false));
 
-        continueButton.setOnClickListener(v -> {
+        connectButton.setOnClickListener(v -> {
             String key = keyInput.getText().toString().trim();
 
             if (key.isEmpty() || key.length() < 20) {
@@ -808,14 +817,14 @@ public class MainActivity extends Activity {
                 return;
             }
 
-            continueButton.setEnabled(false);
+            connectButton.setEnabled(false);
             status.setText("Verifying with Google...");
 
             new Thread(() -> {
                 try {
                     if (!verifyGoogleApiKey(key)) {
                         runOnUiThread(() -> {
-                            continueButton.setEnabled(true);
+                            connectButton.setEnabled(true);
                             status.setText(
                                 "Google rejected this API key.");
                         });
@@ -839,7 +848,7 @@ public class MainActivity extends Activity {
 
                 } catch (Exception e) {
                     runOnUiThread(() -> {
-                        continueButton.setEnabled(true);
+                        connectButton.setEnabled(true);
                         String detail = e.getMessage();
                         if (detail == null || detail.trim().isEmpty()) {
                             detail = "Unknown error";
@@ -852,6 +861,26 @@ public class MainActivity extends Activity {
                 }
             }).start();
         });
+
+        getApiButton.setOnClickListener(v -> {
+            android.content.Intent intent =
+                new android.content.Intent(
+                    android.content.Intent.ACTION_VIEW,
+                    android.net.Uri.parse(
+                        "https://aistudio.google.com/app/apikey"
+                    )
+                );
+
+            intent.setPackage("com.android.chrome");
+
+            try {
+                startActivity(intent);
+            } catch (android.content.ActivityNotFoundException error) {
+                intent.setPackage(null);
+                startActivity(intent);
+            }
+        });
+
     }
 
 
