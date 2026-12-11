@@ -347,7 +347,15 @@ public final class GeminiLiveSession {
                 "HARM_CATEGORY_SEXUALLY_EXPLICIT"
             };
 
+            // Set true to reconnect this app-configured filter later.
+            final boolean enableSexuallyExplicitSafetyFilter = false;
+
             for (String category : safetyCategories) {
+                if (!enableSexuallyExplicitSafetyFilter
+                        && "HARM_CATEGORY_SEXUALLY_EXPLICIT".equals(category)) {
+                    continue;
+                }
+
                 JSONObject safetySetting = new JSONObject();
                 safetySetting.put("category", category);
                 safetySetting.put("threshold", "BLOCK_LOW_AND_ABOVE");
