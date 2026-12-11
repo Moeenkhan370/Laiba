@@ -404,26 +404,14 @@ public final class GeminiLiveSession {
                 "";
 
             String dailyMemoryInstruction =
-                "\n\nDAILY MEMORY CONVERSATION RULES: " +
-                "When Moeen asks about a previous conversation, something " +
-                "he said, something Laiba answered, an earlier decision, " +
-                "plan, topic, or event, use search_daily_memory when relevant. " +
-                "Even for vague recent recall such as 'just now' or 'a minute ago', " +
-                "call the function before saying you do not remember. Preserve " +
-                "relative-time wording in the search query. " +
-                "Do not search for unrelated ordinary questions. " +
-                "Wait for the local memory function result before answering. " +
-                "Use only the returned memory context. Never invent, assume, " +
-                "or falsely claim a remembered detail. If no matching memory " +
-                "is returned, honestly say that the available daily memory " +
-                "does not contain it. If several results are ambiguous, ask " +
-                "Moeen which conversation or subject he means. Understand " +
-                "the retrieved context and explain it naturally in your own " +
-                "conversational style instead of reading a transcript. " +
-                "Connect older details only when the returned context " +
-                "supports the connection. Do not claim exact wording unless " +
-                "the returned memory contains it. Never use Favorites as " +
-                "a substitute for daily conversation memory.";
+                "\n\nDAILY MEMORY RECALL: " +
+                "For every request to recall, check, find, or continue a past conversation, call search_daily_memory before answering. " +
+                "Use the user's request and available conversation context to create a clear, specific natural-language query. Include relevant topics, names, dates, and context when available. " +
+                "Preserve relative-time wording such as 'just now' or 'a minute ago' in the query. " +
+                "Do not guess or answer from assumptions; rely only on returned memory results. " +
+                "If the request remains genuinely ambiguous after considering available context, ask one brief clarifying question before searching. " +
+                "If no match is returned, say the available daily memory has no matching record. " +
+                "Do not call for unrelated ordinary questions. Never use Favorites as a substitute for daily conversation memory.";
 
             // Laiba's creator identity and varied identity responses.
             JSONObject systemInstruction = new JSONObject();
@@ -535,11 +523,9 @@ public final class GeminiLiveSession {
             memoryQueryFunction.put("name", "search_daily_memory");
             memoryQueryFunction.put(
                 "description",
-                "Search the user's locally stored last-30-day daily conversation memory " +
-                "when they ask what they said, what Laiba replied, or ask about a past " +
-                "date, topic, project, or conversation. Search locally first. Do not " +
-                "claim a memory unless the returned result supports it. If results are " +
-                "ambiguous, ask the user to choose. Never access Favorites through this tool."
+                "Search only the user's local last-30-day daily memory for past-conversation recall. " +
+                "Use for requests to recall, check, find, or continue an earlier conversation. " +
+                "Never access Favorites through this tool."
             );
             memoryQueryFunction.put("behavior", "NON_BLOCKING");
 
@@ -547,7 +533,7 @@ public final class GeminiLiveSession {
             memoryQueryProperty.put("type", "STRING");
             memoryQueryProperty.put(
                 "description",
-                "The user's natural-language question about their past conversation."
+                "A specific natural-language query derived from the user's request and available context. Include relevant topics, names, dates, and preserve relative-time wording."
             );
 
             JSONObject memoryProperties = new JSONObject();
