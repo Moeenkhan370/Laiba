@@ -562,23 +562,11 @@ public class MainActivity extends Activity {
 
         gap(card, 14);
 
-        LinearLayout apiActions = row();
-
         TextView api = text(
-            "Connect API Key", 15, 0xffe5f2ff, true);
+            "Use API Key", 15, 0xffe5f2ff, true);
         api.setPadding(dp(12), dp(14), dp(12), dp(14));
         api.setBackground(shape(bg, dp(18), 1, cyan));
-        apiActions.addView(api,
-            new LinearLayout.LayoutParams(0, -2, 1));
-
-        TextView getApi = text(
-            "Get API Key", 15, 0xffe5f2ff, true);
-        getApi.setPadding(dp(12), dp(14), dp(12), dp(14));
-        getApi.setBackground(shape(bg, dp(18), 1, cyan));
-        apiActions.addView(getApi,
-            new LinearLayout.LayoutParams(0, -2, 1));
-
-        card.addView(apiActions,
+        card.addView(api,
             new LinearLayout.LayoutParams(-1, -2));
 
         page.addView(card,
@@ -594,23 +582,6 @@ public class MainActivity extends Activity {
             new LinearLayout.LayoutParams(1, 0, 0.3f));
 
         api.setOnClickListener(v -> showApiKeyPage());
-
-        getApi.setOnClickListener(v -> {
-            android.content.Intent intent = new android.content.Intent(
-                android.content.Intent.ACTION_VIEW,
-                android.net.Uri.parse(
-                    "https://aistudio.google.com/app/apikey"
-                )
-            );
-            intent.setPackage("com.android.chrome");
-
-            try {
-                startActivity(intent);
-            } catch (android.content.ActivityNotFoundException error) {
-                intent.setPackage(null);
-                startActivity(intent);
-            }
-        });
 
     }
 
