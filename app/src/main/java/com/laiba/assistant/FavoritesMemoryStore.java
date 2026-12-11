@@ -57,7 +57,29 @@ public final class FavoritesMemoryStore {
             }
         }
 
+        StringBuilder topicBuilder = new StringBuilder();
+        String[] topicWords = cleanText
+            .replaceAll("[^\\p{L}\\p{N}\\s]", " ")
+            .trim().split("\\s+");
+
+        for (String word : topicWords) {
+            if (word.length() <= 1) continue;
+            if (topicBuilder.length() > 0) topicBuilder.append(" ");
+            topicBuilder.append(word);
+            if (topicBuilder.toString().split("\\s+").length >= 4) break;
+        }
+
+        String topic = topicBuilder.length() > 0
+            ? topicBuilder.toString()
+            : cleanCategory;
+
         JSONObject item = new JSONObject();
+        item.put("timestamp", new java.text.SimpleDateFormat(
+            "yyyy-MM-dd'T'HH:mm:ss.SSSZ",
+            java.util.Locale.US
+        ).format(new java.util.Date()));
+        item.put("role", "favorite");
+        item.put("topic", topic);
         item.put("category", cleanCategory);
         item.put("text", cleanText);
         item.put("savedAt", System.currentTimeMillis());

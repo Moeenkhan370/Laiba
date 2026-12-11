@@ -74,9 +74,26 @@ public final class ConversationMemoryStore {
                     Locale.US
                 ).format(new Date());
 
+                StringBuilder topicBuilder = new StringBuilder();
+                String[] topicWords = cleanText
+                    .replaceAll("[^\\p{L}\\p{N}\\s]", " ")
+                    .trim().split("\\s+");
+
+                for (String word : topicWords) {
+                    if (word.length() <= 1) continue;
+                    if (topicBuilder.length() > 0) topicBuilder.append(" ");
+                    topicBuilder.append(word);
+                    if (topicBuilder.toString().split("\\s+").length >= 4) break;
+                }
+
+                String topic = topicBuilder.length() > 0
+                    ? topicBuilder.toString()
+                    : "General conversation";
+
                 JSONObject entry = new JSONObject();
                 entry.put("timestamp", timestamp);
                 entry.put("role", role);
+                entry.put("topic", topic);
                 entry.put("text", cleanText);
 
                 File dailyFile = new File(
