@@ -348,7 +348,7 @@ public final class GeminiLiveSession {
             };
 
             // Set true to reconnect this app-configured filter later.
-            final boolean enableSexuallyExplicitSafetyFilter = false;
+            final boolean enableSexuallyExplicitSafetyFilter = true;
 
             for (String category : safetyCategories) {
                 if (!enableSexuallyExplicitSafetyFilter
