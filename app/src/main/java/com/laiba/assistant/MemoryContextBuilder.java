@@ -11,9 +11,11 @@ import org.json.JSONObject;
  */
 public final class MemoryContextBuilder {
 
-    private static final int MAX_RESULTS = 3;
-    private static final int MAX_ITEM_CHARS = 850;
-    private static final int MAX_TOTAL_CHARS = 3000;
+    // Only locally matched conversations are sent to Gemini.
+    // These are hard limits, not a full-memory export.
+    private static final int MAX_RESULTS = 12;
+    private static final int MAX_ITEM_CHARS = 2200;
+    private static final int MAX_TOTAL_CHARS = 16000;
 
     public JSONObject build(JSONObject searchResult) {
         JSONObject output = new JSONObject();
@@ -132,6 +134,12 @@ public final class MemoryContextBuilder {
                     JSONObject selected = new JSONObject();
                     selected.put("date", date);
                     selected.put("context", text);
+                    selected.put("topic", item.optString("topic", ""));
+                    selected.put("source", item.optString("source", ""));
+                    selected.put("user_message_count",
+                        item.optInt("user_message_count", 0));
+                    selected.put("assistant_message_count",
+                        item.optInt("assistant_message_count", 0));
 
                     if (item.has("relevance")) {
                         selected.put(
@@ -146,7 +154,15 @@ public final class MemoryContextBuilder {
                         context.append("\n\n");
                     }
 
-                    context.append(heading).append(text);
+                    context.append(heading)
+                        .append("Topic: ")
+                        .append(item.optString("topic", ""))
+                        .append("\\nUser messages: ")
+                        .append(item.optInt("user_message_count", 0))
+                        .append(", Laiba messages: ")
+                        .append(item.optInt("assistant_message_count", 0))
+                        .append("\\n")
+                        .append(text);
                 }
             }
 
@@ -156,12 +172,36 @@ public final class MemoryContextBuilder {
             output.put("choices", new JSONArray());
             output.put("memory_context", context.toString());
 
+            // Aggregate statistics describe only matching records.
+            String[] statisticKeys = {
+                "query_type",
+                "matched_conversations",
+                "user_message_count",
+                "assistant_message_count",
+                "total_message_count",
+                "first_discussion",
+                "last_discussion",
+                "has_more",
+                "detailed_query"
+            };
+
+            for (String key : statisticKeys) {
+                if (searchResult.has(key)) {
+                    output.put(key, searchResult.get(key));
+                }
+            }
+
             output.put(
                 "context_policy",
-                "Use only the supplied daily-memory context. " +
-                "Understand and paraphrase naturally. " +
-                "Never invent missing details. " +
-                "Ask for clarification when results are ambiguous."
+                "Use only the supplied matching daily-memory context. " +
+                "This is a selected subset, never the complete memory folder. " +
+                "Explain the discussion in chronological order when dates " +
+                "are available. Use the supplied conversation and message " +
+                "counts accurately. If has_more is true, explain that more " +
+                "matching conversations exist and ask whether the user " +
+                "wants another part. Never invent missing details. " +
+                "For a continuation request, identify the last recorded " +
+                "point and continue only from the available context."
             );
 
         } catch (Exception error) {

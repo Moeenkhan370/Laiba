@@ -28,6 +28,8 @@ public final class MemorySearchEngine {
         String source;
         String topic;
         double score;
+        int userMessageCount;
+        int assistantMessageCount;
     }
 
     public JSONObject search(
@@ -72,12 +74,20 @@ public final class MemorySearchEngine {
                 String role = first.getRole();
                 StringBuilder context = new StringBuilder();
                 boolean inRange = false;
+                int userMessageCount = 0;
+                int assistantMessageCount = 0;
 
                 context.append(role).append(": ");
 
                 while (i < records.size() &&
                         role.equals(records.get(i).getRole())) {
                     MemoryRecord record = records.get(i++);
+
+                    if ("user".equalsIgnoreCase(role)) {
+                        userMessageCount++;
+                    } else if ("assistant".equalsIgnoreCase(role)) {
+                        assistantMessageCount++;
+                    }
 
                     if (context.length() > role.length() + 2) {
                         context.append("\\n");
@@ -101,6 +111,7 @@ public final class MemorySearchEngine {
                             "assistant".equalsIgnoreCase(
                                 records.get(i).getRole())) {
                         MemoryRecord reply = records.get(i++);
+                        assistantMessageCount++;
 
                         if (!context.toString().endsWith("assistant: ")) {
                             context.append("\\n");
@@ -127,6 +138,9 @@ public final class MemorySearchEngine {
                         candidate.score = score;
                         candidate.topic = identifyTopic(
                             safeQuery, candidate.context);
+                        candidate.userMessageCount = userMessageCount;
+                        candidate.assistantMessageCount =
+                            assistantMessageCount;
                         candidates.add(candidate);
                     }
                 }
@@ -154,7 +168,7 @@ public final class MemorySearchEngine {
             Set<String> seen = new HashSet<>();
 
             for (Candidate candidate : candidates) {
-                if (results.length() >= 5) break;
+                if (results.length() >= 12) break;
 
                 String key = candidate.source + "|" +
                     candidate.context;
@@ -171,6 +185,10 @@ public final class MemorySearchEngine {
                 item.put("context", candidate.context);
                 item.put("source", candidate.source);
                 item.put("topic", candidate.topic);
+                item.put("user_message_count",
+                    candidate.userMessageCount);
+                item.put("assistant_message_count",
+                    candidate.assistantMessageCount);
 
                 item.put(
                     "relevance",
@@ -201,7 +219,10 @@ public final class MemorySearchEngine {
             double secondScore =
                 second == null ? 0 : second.optDouble("relevance", 0);
 
+            boolean detailedQuery = isDetailedQuery(safeQuery);
+
             boolean ambiguous =
+                !detailedQuery &&
                 second != null &&
                 firstScore > 0 &&
                 secondScore >= firstScore * 0.85;
@@ -247,6 +268,43 @@ public final class MemorySearchEngine {
             output.put("choices", choices);
             output.put("query_type", classifyQuery(safeQuery));
 
+            int totalUserMessages = 0;
+            int totalAssistantMessages = 0;
+
+            String firstTimestamp = null;
+            String lastTimestamp = null;
+
+            for (Candidate candidate : candidates) {
+                totalUserMessages += candidate.userMessageCount;
+                totalAssistantMessages += candidate.assistantMessageCount;
+
+                if (firstTimestamp == null ||
+                        candidate.timestamp.compareTo(firstTimestamp) < 0) {
+                    firstTimestamp = candidate.timestamp;
+                }
+
+                if (lastTimestamp == null ||
+                        candidate.timestamp.compareTo(lastTimestamp) > 0) {
+                    lastTimestamp = candidate.timestamp;
+                }
+            }
+
+            output.put("matched_conversations", candidates.size());
+            output.put("user_message_count", totalUserMessages);
+            output.put("assistant_message_count", totalAssistantMessages);
+            output.put("total_message_count",
+                totalUserMessages + totalAssistantMessages);
+            output.put("has_more", candidates.size() > 12);
+            output.put("detailed_query", detailedQuery);
+
+            output.put("first_discussion",
+                firstTimestamp == null ? "" :
+                MemoryAnalyzer.readableDate(firstTimestamp));
+
+            output.put("last_discussion",
+                lastTimestamp == null ? "" :
+                MemoryAnalyzer.readableDate(lastTimestamp));
+
         } catch (Exception error) {
             try {
                 output.put("status", "error");
@@ -261,6 +319,27 @@ public final class MemorySearchEngine {
         }
 
         return output;
+    }
+
+    private boolean isDetailedQuery(String query) {
+        String q = MemoryAnalyzer.normalize(query);
+
+        String[] markers = {
+            "detail", "details", "discussed", "discussion",
+            "what all", "how many", "how much",
+            "continue", "continuation", "everything about",
+            "कितनी", "कितने", "क्या क्या", "क्या-क्या",
+            "विस्तार", "पूरी बात", "आगे जारी",
+            "تفصیل", "کتنی", "کتنے", "کیا کیا",
+            "کیا بات", "ساری بات", "مکمل گفتگو",
+            "جاری رکھیں", "آگے چلیں"
+        };
+
+        for (String marker : markers) {
+            if (q.contains(marker)) return true;
+        }
+
+        return false;
     }
 
     private String classifyQuery(String query) {
