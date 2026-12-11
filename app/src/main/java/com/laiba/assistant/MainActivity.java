@@ -66,6 +66,7 @@ public class MainActivity extends Activity {
     private volatile boolean listening;
     private ConversationMemoryStore conversationMemoryStore;
     private FavoritesMemoryStore favoritesMemoryStore;
+    private MemoryRetriever memoryRetriever;
 
     // Conversation transcripts remain in RAM only.
     private static final class ConversationTranscriptEntry {
@@ -115,6 +116,7 @@ public class MainActivity extends Activity {
         super.onCreate(b);
         conversationMemoryStore = new ConversationMemoryStore(getFilesDir());
         favoritesMemoryStore = new FavoritesMemoryStore(getFilesDir());
+        memoryRetriever = new MemoryRetriever(getFilesDir());
         getWindow().setStatusBarColor(bg);
         getWindow().setNavigationBarColor(bg);
 
@@ -1522,7 +1524,8 @@ public class MainActivity extends Activity {
                 }
             },
             liveLocationContext,
-            favoritesMemoryStore
+            favoritesMemoryStore,
+            memoryRetriever
         );
 
         geminiLiveSession = sessionHolder[0];

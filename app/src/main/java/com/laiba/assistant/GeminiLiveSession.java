@@ -52,6 +52,7 @@ public final class GeminiLiveSession {
     private final Listener listener;
     private final String locationContext;
     private final FavoritesMemoryStore favoritesStore;
+    private final MemoryRetriever memoryRetriever;
 
     private OkHttpClient client;
     private volatile WebSocket socket;
@@ -122,13 +123,15 @@ public final class GeminiLiveSession {
     public GeminiLiveSession(
             Listener listener,
             String locationContext,
-            FavoritesMemoryStore favoritesStore) {
+            FavoritesMemoryStore favoritesStore,
+            MemoryRetriever memoryRetriever) {
         if (listener == null) {
             throw new IllegalArgumentException("Listener is required");
         }
         this.listener = listener;
         this.locationContext = locationContext == null ? "" : locationContext;
         this.favoritesStore = favoritesStore;
+        this.memoryRetriever = memoryRetriever;
     }
 
     public synchronized void connect(String apiKey) {
@@ -506,9 +509,38 @@ public final class GeminiLiveSession {
             );
             deleteFavoriteFunction.put("parameters", deleteParameters);
 
+            JSONObject memoryQueryFunction = new JSONObject();
+            memoryQueryFunction.put("name", "search_daily_memory");
+            memoryQueryFunction.put(
+                "description",
+                "Search the user's locally stored last-30-day daily conversation memory " +
+                "when they ask what they said, what Laiba replied, or ask about a past " +
+                "date, topic, project, or conversation. Search locally first. Do not " +
+                "claim a memory unless the returned result supports it. If results are " +
+                "ambiguous, ask the user to choose. Never access Favorites through this tool."
+            );
+            memoryQueryFunction.put("behavior", "NON_BLOCKING");
+
+            JSONObject memoryQueryProperty = new JSONObject();
+            memoryQueryProperty.put("type", "STRING");
+            memoryQueryProperty.put(
+                "description",
+                "The user's natural-language question about their past conversation."
+            );
+
+            JSONObject memoryProperties = new JSONObject();
+            memoryProperties.put("query", memoryQueryProperty);
+
+            JSONObject memoryParameters = new JSONObject();
+            memoryParameters.put("type", "OBJECT");
+            memoryParameters.put("properties", memoryProperties);
+            memoryParameters.put("required", new JSONArray().put("query"));
+            memoryQueryFunction.put("parameters", memoryParameters);
+
             JSONArray functionDeclarations = new JSONArray();
             functionDeclarations.put(endCallFunction);
             functionDeclarations.put(webSearchFunction);
+            functionDeclarations.put(memoryQueryFunction);
             functionDeclarations.put(saveFavoriteFunction);
             functionDeclarations.put(deleteFavoriteFunction);
 
@@ -615,6 +647,26 @@ public final class GeminiLiveSession {
                             sendFavoritesFunctionResponse(
                                 callId, functionName, result
                             );
+                            continue;
+                        }
+
+                        if ("search_daily_memory".equals(functionName)) {
+                            JSONObject args = call.optJSONObject("args");
+                            String query = args == null ? "" : args.optString("query", "");
+
+                            if (memoryRetriever == null || query.trim().isEmpty()) {
+                                JSONObject result = new JSONObject();
+                                result.put("status", "error");
+                                result.put("message", "Daily memory search is unavailable or the query is empty.");
+                                sendMemorySearchFunctionResponse(callId, result);
+                            } else {
+                                memoryRetriever.searchAsync(query,
+                                    new MemoryRetriever.Callback() {
+                                        @Override public void onResult(JSONObject result) {
+                                            sendMemorySearchFunctionResponse(callId, result);
+                                        }
+                                    });
+                            }
                             continue;
                         }
 
@@ -862,6 +914,35 @@ public final class GeminiLiveSession {
             }
         } catch (Exception error) {
             Log.e(TAG, "Favorites response failed", error);
+        }
+    }
+
+    private void sendMemorySearchFunctionResponse(
+            String callId, JSONObject result) {
+        try {
+            JSONObject functionResponse = new JSONObject();
+            functionResponse.put("id", callId);
+            functionResponse.put("name", "search_daily_memory");
+            functionResponse.put("response", result);
+            functionResponse.put("scheduling", "WHEN_IDLE");
+
+            JSONArray responses = new JSONArray();
+            responses.put(functionResponse);
+
+            JSONObject toolResponse = new JSONObject();
+            toolResponse.put("functionResponses", responses);
+
+            JSONObject outgoing = new JSONObject();
+            outgoing.put("toolResponse", toolResponse);
+
+            WebSocket current = socket;
+            if (current != null && ready && !disconnecting) {
+                current.send(outgoing.toString());
+            } else {
+                Log.w(TAG, "Memory search response skipped: socket not ready");
+            }
+        } catch (Exception error) {
+            Log.e(TAG, "Unable to send memory search response", error);
         }
     }
 
