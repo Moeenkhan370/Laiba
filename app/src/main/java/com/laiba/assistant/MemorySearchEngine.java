@@ -65,59 +65,71 @@ public final class MemorySearchEngine {
 
             List<Candidate> candidates = new ArrayList<>();
 
-            // Keep the User and Laiba turns together.
+            // Group consecutive messages by speaker.
+            // Attach the following assistant turn to the user turn.
             for (int i = 0; i < records.size();) {
                 MemoryRecord first = records.get(i);
-
-                MemoryRecord second =
-                    i + 1 < records.size()
-                    ? records.get(i + 1) : null;
-
+                String role = first.getRole();
                 StringBuilder context = new StringBuilder();
+                boolean inRange = false;
 
-                context.append(first.getRole())
-                    .append(": ")
-                    .append(first.getText());
+                context.append(role).append(": ");
 
-                if (second != null &&
-                        !first.getRole().equals(second.getRole())) {
+                while (i < records.size() &&
+                        role.equals(records.get(i).getRole())) {
+                    MemoryRecord record = records.get(i++);
 
-                    context.append("\n")
-                        .append(second.getRole())
-                        .append(": ")
-                        .append(second.getText());
+                    if (context.length() > role.length() + 2) {
+                        context.append("\\n");
+                    }
+                    context.append(record.getText());
 
-                } else {
-                    second = null;
+                    if (range == null ||
+                            range.includes(record.getTimestamp())) {
+                        inRange = true;
+                    }
                 }
 
-                boolean inRange =
-                    range == null ||
-                    range.includes(first.getTimestamp()) ||
-                    (second != null &&
-                        range.includes(second.getTimestamp()));
+                if ("user".equalsIgnoreCase(role) &&
+                        i < records.size() &&
+                        "assistant".equalsIgnoreCase(
+                            records.get(i).getRole())) {
+
+                    context.append("\\nassistant: ");
+
+                    while (i < records.size() &&
+                            "assistant".equalsIgnoreCase(
+                                records.get(i).getRole())) {
+                        MemoryRecord reply = records.get(i++);
+
+                        if (!context.toString().endsWith("assistant: ")) {
+                            context.append("\\n");
+                        }
+                        context.append(reply.getText());
+
+                        if (range == null ||
+                                range.includes(reply.getTimestamp())) {
+                            inRange = true;
+                        }
+                    }
+                }
 
                 if (inRange) {
                     double score = hasTerms
-                        ? analyzer.score(
-                            safeQuery, context.toString())
-                        : 1.0;
+                        ? analyzer.score(safeQuery, context.toString())
+                        : (range != null ? 1.0 : 0.0);
 
                     if (score > 0) {
                         Candidate candidate = new Candidate();
-
                         candidate.timestamp = first.getTimestamp();
                         candidate.context = context.toString();
                         candidate.source = first.getSourceFile();
                         candidate.score = score;
                         candidate.topic = identifyTopic(
                             safeQuery, candidate.context);
-
                         candidates.add(candidate);
                     }
                 }
-
-                i += second == null ? 1 : 2;
             }
 
             Collections.sort(

@@ -36,7 +36,10 @@ public final class MemoryAnalyzer {
             "hai hain tha thi the ho kya kab kahan ka ki ke ko se mein " +
             "mera meri mere mujhe aap tum aur hai hain tha thi ko ka ki " +
             "کیا کب کہاں کون کیسے کیوں ہے ہیں تھا تھی تھے کا کی کے کو " +
-            "میں سے پر اور یہ وہ آپ تم مجھے میرا میری میرے بتاؤ دکھاؤ";
+            "میں سے پر اور یہ وہ آپ تم مجھے میرا میری میرے بتاؤ دکھاؤ " +
+            "today yesterday last past previous week weeks month months day days " +
+            "آج گزشتہ روز دن ہفتہ ہفتے مہینہ مہینے " +
+            "आज पिछले पिछली पिछला सप्ताह हफ्ते हफ्ता महीने महीना दिन";
 
         for (String word : stopWords.split("\\s+")) {
             STOP.add(word);
@@ -125,7 +128,7 @@ public final class MemoryAnalyzer {
         }
     }
 
-    public String normalize(String value) {
+    public static String normalize(String value) {
         if (value == null) return "";
 
         return value.toLowerCase(Locale.ROOT)
@@ -145,7 +148,8 @@ public final class MemoryAnalyzer {
         while (matcher.find()) {
             String word = matcher.group();
 
-            if (word.length() > 1 && !STOP.contains(word)) {
+            if (word.length() > 1 && !STOP.contains(word) &&
+                    !word.matches("\\d+")) {
                 result.add(word);
             }
         }

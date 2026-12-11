@@ -33,6 +33,59 @@ public final class MemoryContextBuilder {
             String message =
                 searchResult.optString("message", "");
 
+            if ("ambiguous".equals(status)) {
+                JSONArray sourceChoices =
+                    searchResult.optJSONArray("choices");
+                JSONArray selectedChoices = new JSONArray();
+                StringBuilder choiceContext = new StringBuilder();
+
+                if (sourceChoices != null) {
+                    int count = Math.min(3, sourceChoices.length());
+
+                    for (int i = 0; i < count; i++) {
+                        JSONObject choice =
+                            sourceChoices.optJSONObject(i);
+                        if (choice == null) continue;
+
+                        JSONObject selected = new JSONObject();
+                        selected.put("number",
+                            choice.optInt("number", i + 1));
+                        selected.put("date",
+                            choice.optString("date", ""));
+                        selected.put("topic",
+                            choice.optString("topic", ""));
+                        selected.put("summary",
+                            choice.optString("summary", ""));
+
+                        selectedChoices.put(selected);
+
+                        if (choiceContext.length() > 0) {
+                            choiceContext.append("\\n");
+                        }
+
+                        choiceContext.append(
+                            selected.optInt("number"))
+                            .append(". ")
+                            .append(selected.optString("date"))
+                            .append(" — ")
+                            .append(selected.optString("topic"))
+                            .append(": ")
+                            .append(selected.optString("summary"));
+                    }
+                }
+
+                output.put("status", "ambiguous");
+                output.put("message", message);
+                output.put("results", new JSONArray());
+                output.put("choices", selectedChoices);
+                output.put("memory_context", choiceContext.toString());
+                output.put("context_policy",
+                    "Several memories match. Present the numbered " +
+                    "choices and ask the user which conversation they " +
+                    "mean. Do not claim any choice is confirmed.");
+                return output;
+            }
+
             JSONArray source =
                 searchResult.optJSONArray("results");
 
@@ -100,6 +153,7 @@ public final class MemoryContextBuilder {
             output.put("status", status);
             output.put("message", message);
             output.put("results", selectedResults);
+            output.put("choices", new JSONArray());
             output.put("memory_context", context.toString());
 
             output.put(
@@ -119,6 +173,7 @@ public final class MemoryContextBuilder {
                 );
                 output.put("memory_context", "");
                 output.put("results", new JSONArray());
+                output.put("choices", new JSONArray());
             } catch (Exception ignored) {
             }
         }
