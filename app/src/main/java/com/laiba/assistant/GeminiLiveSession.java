@@ -408,6 +408,9 @@ public final class GeminiLiveSession {
                 "When Moeen asks about a previous conversation, something " +
                 "he said, something Laiba answered, an earlier decision, " +
                 "plan, topic, or event, use search_daily_memory when relevant. " +
+                "Even for vague recent recall such as 'just now' or 'a minute ago', " +
+                "call the function before saying you do not remember. Preserve " +
+                "relative-time wording in the search query. " +
                 "Do not search for unrelated ordinary questions. " +
                 "Wait for the local memory function result before answering. " +
                 "Use only the returned memory context. Never invent, assume, " +

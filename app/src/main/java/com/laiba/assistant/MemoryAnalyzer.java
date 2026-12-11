@@ -38,8 +38,14 @@ public final class MemoryAnalyzer {
             "کیا کب کہاں کون کیسے کیوں ہے ہیں تھا تھی تھے کا کی کے کو " +
             "میں سے پر اور یہ وہ آپ تم مجھے میرا میری میرے بتاؤ دکھاؤ " +
             "today yesterday last past previous week weeks month months day days " +
-            "آج گزشتہ روز دن ہفتہ ہفتے مہینہ مہینے " +
-            "आज पिछले पिछली पिछला सप्ताह हफ्ते हफ्ता महीने महीना दिन";
+            "minute minutes min mins second seconds sec secs hour hours hr hrs " +
+            "ago earlier recently just now within before few couple one two three " +
+            "four five six seven eight nine ten " +
+            "آج گزشتہ روز دن ہفتہ ہفتے مہینہ مہینے منٹ منٹوں سیکنڈ گھنٹہ گھنٹے " +
+            "پہلے ابھی ابھی ابھی کچھ دیر قبل ایک دو تین چار پانچ چھ سات آٹھ نو دس " +
+            "आज पिछले पिछली पिछला सप्ताह हफ्ते हफ्ता महीने महीना दिन " +
+            "मिनट मिनटों सेकंड घंटा घंटे पहले अभी हाल ही में थोड़ी देर " +
+            "एक दो तीन चार पांच पाँच छह छः सात आठ नौ दस";
 
         for (String word : stopWords.split("\\s+")) {
             STOP.add(word);
@@ -279,7 +285,148 @@ public final class MemoryAnalyzer {
             return fullDayRange(start, end);
         }
 
+        DateRange recent = relativeTimeRange(q, now.getTimeInMillis());
+        if (recent != null) {
+            return recent;
+        }
+
+        if (isRecentIntent(q)) {
+            Calendar recentStart = (Calendar) now.clone();
+            recentStart.add(Calendar.MINUTE, -10);
+            return new DateRange(
+                recentStart.getTimeInMillis(),
+                now.getTimeInMillis()
+            );
+        }
+
         return null;
+    }
+
+    private DateRange relativeTimeRange(String q, long nowMillis) {
+        String number =
+            "(\\d{1,3}|a|one|two|three|four|five|six|seven|eight|nine|ten|few|couple|" +
+            "ایک|دو|تین|چار|پانچ|چھ|سات|آٹھ|نو|دس|" +
+            "एक|दो|तीन|चार|पांच|पाँच|छह|छः|सात|आठ|नौ|दस)";
+
+        String unit =
+            "(seconds?|secs?|sec|minutes?|mins?|min|hours?|hrs?|hr|" +
+            "سیکنڈ|منٹ(?:وں)?|گھنٹ(?:ہ|ے|وں)|" +
+            "सेकंड|मिनट(?:ों)?|घंट(?:ा|े|ों))";
+
+        Matcher matcher = Pattern.compile(
+            number + "\\s*" + unit
+        ).matcher(q);
+
+        if (!matcher.find()) {
+            return null;
+        }
+
+        int amount = parseDurationNumber(matcher.group(1));
+        if (amount < 1) {
+            return null;
+        }
+
+        String unitText = matcher.group(2);
+        long multiplier;
+
+        if (unitText.contains("hour") || unitText.contains("hr") ||
+                unitText.contains("گھن") || unitText.contains("घंट")) {
+            multiplier = 60L * 60L * 1000L;
+            amount = Math.min(amount, 720);
+        } else if (unitText.contains("minute") ||
+                unitText.contains("min") ||
+                unitText.contains("منٹ") ||
+                unitText.contains("मिनट")) {
+            multiplier = 60L * 1000L;
+            amount = Math.min(amount, 43200);
+        } else {
+            multiplier = 1000L;
+            amount = Math.min(amount, 2592000);
+        }
+
+        long duration = amount * multiplier;
+
+        boolean ago =
+            q.contains("ago") ||
+            q.contains("before") ||
+            q.contains("پہلے") ||
+            q.contains("قبل") ||
+            q.contains("पहले");
+
+        if (ago) {
+            long tolerance;
+            if (multiplier >= 60L * 60L * 1000L) {
+                tolerance = 5L * 60L * 1000L;
+            } else if (multiplier >= 60L * 1000L) {
+                tolerance = 90L * 1000L;
+            } else {
+                tolerance = 30L * 1000L;
+            }
+
+            long target = nowMillis - duration;
+            return new DateRange(
+                target - tolerance,
+                target + tolerance
+            );
+        }
+
+        return new DateRange(
+            nowMillis - duration,
+            nowMillis
+        );
+    }
+
+    private int parseDurationNumber(String value) {
+        if (value == null) return -1;
+
+        if (value.matches("\\d{1,3}")) {
+            try {
+                return Integer.parseInt(value);
+            } catch (NumberFormatException ignored) {
+                return -1;
+            }
+        }
+
+        String[][] values = {
+            {"a", "one", "ایک", "एक"},
+            {"two", "couple", "دو"},
+            {"three", "few", "تین", "तीन"},
+            {"four", "چار", "चार"},
+            {"five", "پانچ", "पांच", "पाँच"},
+            {"six", "چھ", "छह", "छः"},
+            {"seven", "سات", "सात"},
+            {"eight", "آٹھ", "आठ"},
+            {"nine", "نو", "नौ"},
+            {"ten", "دس", "दस"}
+        };
+
+        for (int i = 0; i < values.length; i++) {
+            for (String candidate : values[i]) {
+                if (candidate.equals(value)) {
+                    return i + 1;
+                }
+            }
+        }
+
+        return -1;
+    }
+
+    private boolean isRecentIntent(String q) {
+        String[] markers = {
+            "just now", "right now", "recently",
+            "a moment ago", "little while ago",
+            "کچھ دیر پہلے", "تھوڑی دیر پہلے",
+            "ابھی ابھی", "ابھی", "حال ہی میں",
+            "अभी अभी", "अभी", "हाल ही में",
+            "थोड़ी देर पहले", "थोडी देर पहले",
+            "abhi", "abhi abhi"
+        };
+
+        for (String marker : markers) {
+            if (q.contains(marker)) return true;
+        }
+
+        return false;
     }
 
     private DateRange fullDayRange(
@@ -386,11 +533,13 @@ public final class MemoryAnalyzer {
             String word, List<String> candidates) {
 
         for (String candidate : candidates) {
-            if (Math.abs(word.length() - candidate.length()) > 1) {
+            int limit = word.length() >= 7 ? 2 : 1;
+
+            if (Math.abs(word.length() - candidate.length()) > limit) {
                 continue;
             }
 
-            if (editDistanceAtMostOne(word, candidate)) {
+            if (editDistanceAtMost(word, candidate, limit)) {
                 return true;
             }
         }
@@ -398,35 +547,38 @@ public final class MemoryAnalyzer {
         return false;
     }
 
-    private boolean editDistanceAtMostOne(
-            String a, String b) {
+    private boolean editDistanceAtMost(
+            String a, String b, int limit) {
 
         if (a.equals(b)) return true;
-        if (Math.abs(a.length() - b.length()) > 1) return false;
+        if (Math.abs(a.length() - b.length()) > limit) return false;
 
-        int i = 0;
-        int j = 0;
-        int errors = 0;
+        int[][] distance =
+            new int[a.length() + 1][b.length() + 1];
 
-        while (i < a.length() && j < b.length()) {
-            if (a.charAt(i) == b.charAt(j)) {
-                i++;
-                j++;
-            } else {
-                if (++errors > 1) return false;
+        for (int i = 0; i <= a.length(); i++) {
+            distance[i][0] = i;
+        }
 
-                if (a.length() > b.length()) i++;
-                else if (b.length() > a.length()) j++;
-                else {
-                    i++;
-                    j++;
-                }
+        for (int j = 0; j <= b.length(); j++) {
+            distance[0][j] = j;
+        }
+
+        for (int i = 1; i <= a.length(); i++) {
+            for (int j = 1; j <= b.length(); j++) {
+                int cost = a.charAt(i - 1) == b.charAt(j - 1) ? 0 : 1;
+
+                distance[i][j] = Math.min(
+                    Math.min(
+                        distance[i - 1][j] + 1,
+                        distance[i][j - 1] + 1
+                    ),
+                    distance[i - 1][j - 1] + cost
+                );
             }
         }
 
-        if (i < a.length() || j < b.length()) errors++;
-
-        return errors <= 1;
+        return distance[a.length()][b.length()] <= limit;
     }
 
     public static long parseTimestamp(String value) {

@@ -128,7 +128,14 @@ public final class MemorySearchEngine {
                 if (inRange) {
                     double score = hasTerms
                         ? analyzer.score(safeQuery, context.toString())
-                        : (range != null ? 1.0 : 0.0);
+                        : 0.0;
+
+                    // A time-based recall request must still retrieve
+                    // conversations inside its requested time window,
+                    // even when the spoken query has no topic keywords.
+                    if (range != null && score <= 0.0) {
+                        score = 0.5;
+                    }
 
                     if (score > 0) {
                         Candidate candidate = new Candidate();
