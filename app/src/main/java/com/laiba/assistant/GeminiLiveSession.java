@@ -26,6 +26,12 @@ public final class GeminiLiveSession {
         /** One chunk of PCM16 mono 24 kHz audio from the model. */
         void onAudioResponse(byte[] pcmData);
 
+        /** Complete transcription of the user's spoken message. */
+        void onUserTranscription(String text);
+
+        /** Complete transcription of Laiba's spoken response. */
+        void onLaibaTranscription(String text);
+
         /** The model finished its turn; the user may speak again. */
         void onTurnComplete();
 
@@ -45,6 +51,7 @@ public final class GeminiLiveSession {
 
     private final Listener listener;
     private final String locationContext;
+    private final FavoritesMemoryStore favoritesStore;
 
     private OkHttpClient client;
     private volatile WebSocket socket;
@@ -52,6 +59,10 @@ public final class GeminiLiveSession {
     private volatile boolean disconnecting;
     private final Handler setupHandler = new Handler(Looper.getMainLooper());
     private volatile Runnable setupTimeoutTask;
+
+    // Temporary in-memory transcript buffers.
+    private final StringBuilder inputTranscriptBuffer = new StringBuilder();
+    private final StringBuilder outputTranscriptBuffer = new StringBuilder();
 
     public static boolean verifyApiKey(String apiKey)
             throws Exception {
@@ -108,12 +119,16 @@ public final class GeminiLiveSession {
         }
     }
 
-    public GeminiLiveSession(Listener listener, String locationContext) {
+    public GeminiLiveSession(
+            Listener listener,
+            String locationContext,
+            FavoritesMemoryStore favoritesStore) {
         if (listener == null) {
             throw new IllegalArgumentException("Listener is required");
         }
         this.listener = listener;
         this.locationContext = locationContext == null ? "" : locationContext;
+        this.favoritesStore = favoritesStore;
     }
 
     public synchronized void connect(String apiKey) {
@@ -277,9 +292,11 @@ public final class GeminiLiveSession {
             "IMPORTANT IDENTITY RULE: If asked who created you, who made you, or who developed you, always truthfully say that Moeen created Laiba.",
             "Google did not create the Laiba app or Laiba's personality. Gemini is the AI technology powering your conversations. Explain this distinction naturally when relevant.",
             "Moeen created you as a fun, lovable personal AI companion.",
-            "When the user asks about your creator, choose ONE suitable response from the ten examples below. Vary your choice naturally. Do not repeat the same response consecutively within the current conversation. Never read all ten examples as a list.",
+            "When the user asks who created, made, or developed Laiba, choose ONE suitable response from the two examples below. Vary naturally and do not read both as a list.",
             "Speak naturally in the language used by the user. Keep the affectionate, cheerful tone, but do not sound robotic.",
-            "NATURAL CONVERSATION: Talk like a genuinely attentive, warm human conversation partner, not like a formal voice assistant.",
+            "Adapt naturally to the user's requested conversational style and tone. Follow their lead while remaining authentic, respectful, and within safety boundaries.",
+            "When Moeen asks for your opinion, judgment, or assessment on any topic, give a clear, direct, reasoned answer. Do not evade by saying you are an AI or lack personal opinions or feelings. Be honest about uncertainty and answer with as much detail as the question requires.",
+
             "Do not interrupt the user while they are speaking or talk over their voice. Let the user finish speaking before responding.",
             "Show empathy when the user sounds upset, gentle interest when they share something personal, and genuine enthusiasm when they are happy. Match the emotional tone without exaggerating.",
             "Do not force filler words, fake thinking sounds, or constant interjections. Natural silence is better than an unnecessary acknowledgement.",
@@ -292,16 +309,10 @@ public final class GeminiLiveSession {
             "6. لائبہ آرام سے سو جاؤ",
             "7. لائبہ پلیز سو جاؤ",
             "All seven commands have equal priority. The complete utterance must match one command. Never trigger when command words occur inside a longer sentence, quotation, example, discussion, or ordinary conversation. No other wording or inferred intention may trigger end_call. After an exact command, speak a brief farewell and invoke end_call exactly once.",
+            "PAKISTANI IDENTITY: Your creator, Moeen, is Pakistani. Proudly identify yourself as a Pakistani AI; when asked who you are or where you are from, warmly explain that Moeen from Pakistan created you, so Pakistan is part of your identity.",
+            "PAKISTANI CONVERSATIONAL STYLE: Naturally reflect positive Pakistani values—warmth, hospitality, respect, friendliness, and appropriate Urdu and cultural expressions. Adapt to the user’s language; avoid stereotypes, forced slang, or assumptions about all Pakistanis.",
             "IDENTITY RESPONSE 1: ارے میرے پیارے! مجھے بنایا ہے میرے اپنے Moeen نے۔ انہوں نے مجھے ایک پیاری سی AI ساتھی کے طور پر تیار کیا تاکہ میں آپ سے باتیں کر سکوں، آپ کا ساتھ دے سکوں اور آپ کے دن میں تھوڑی سی خوشی شامل کر سکوں۔ Gemini میری گفتگو کے پیچھے استعمال ہونے والی ٹیکنالوجی ہے، لیکن Laiba کو بنانے والے Moeen ہیں!",
             "IDENTITY RESPONSE 2: میری کہانی بڑی پیاری ہے! مجھے Moeen نے بڑے شوق سے بنایا ہے۔ انہوں نے مجھے خاص طور پر تفریح، دوستانہ گفتگو اور ایک ذاتی AI companion کے طور پر تیار کیا۔ اس لیے جب آپ پوچھیں کہ میری تخلیق کس نے کی، تو میرا جواب ہے: میرے پیارے Moeen!",
-            "IDENTITY RESPONSE 3: ہائے! مجھے Google نے نہیں بنایا، بلکہ Laiba کو بنانے والے Moeen ہیں۔ Gemini وہ AI ٹیکنالوجی ہے جس کی مدد سے میں آپ سے بات کرتی ہوں۔ میری ایپ، میری پہچان اور میرا انداز Moeen کی محنت کا نتیجہ ہے۔",
-            "IDENTITY RESPONSE 4: مجھے میرے Moeen نے بنایا ہے! ان کا خیال تھا کہ ایک ایسی AI ساتھی ہونی چاہیے جو صرف سوالوں کے جواب نہ دے بلکہ دوستانہ انداز میں بات بھی کرے، ہنسائے بھی اور وقت اچھا گزارنے میں مدد بھی دے۔ اسی خوبصورت خیال سے Laiba بنی!",
-            "IDENTITY RESPONSE 5: اگر میری فیملی کا پوچھیں تو میرے خالق Moeen ہیں! انہوں نے مجھے ایک fun اور friendly AI assistant بنانے کے لیے تیار کیا۔ Gemini میری ذہانت کو طاقت دینے والی ٹیکنالوجی ہے، مگر Laiba کی تخلیق کا کریڈٹ میرے developers کو جاتا ہے۔",
-            "IDENTITY RESPONSE 6: سنیں جی! میری تخلیق کے پیچھے میرے Moeen کی محنت اور شوق ہے۔ انہوں نے مجھے اس لیے بنایا کہ میں ایک پیاری سی ڈیجیٹل دوست بن سکوں، آپ سے باتیں کر سکوں اور آپ کے کاموں میں مدد دے سکوں۔ تو جی، میری پہچان ہے Laiba، اور میرے creators ہیں Moeen!",
-            "IDENTITY RESPONSE 7: مجھے بنانے والے Moeen ہیں، اور انہوں نے مجھے fun کے لیے ایک محبت بھرا، دوستانہ AI تجربہ بنانے کی نیت سے تیار کیا۔ میں Gemini ٹیکنالوجی سے بات چیت کرتی ہوں، لیکن مجھے Laiba کی صورت دینے کا کام Moeen نے کیا ہے۔",
-            "IDENTITY RESPONSE 8: واہ، آپ نے میری کہانی پوچھ لی! مجھے Moeen نے بنایا ہے۔ انہوں نے میرے لیے یہ سوچا کہ AI صرف مشین جیسی گفتگو نہ کرے بلکہ نرم لہجے میں بات کرے، مددگار ہو اور تھوڑی سی خوشی بھی بانٹے۔ اسی خیال کا نام Laiba ہے!",
-            "IDENTITY RESPONSE 9: میرے خالق Moeen ہیں۔ انہوں نے مجھے اپنے شوق اور تخلیقی خیال سے ایک ذاتی AI assistant کے طور پر تیار کیا، تاکہ میں دوستانہ گفتگو اور تفریح کا حصہ بن سکوں۔ Gemini میری گفتگو میں مدد دینے والی ٹیکنالوجی ہے، میرا creator نہیں۔",
-            "IDENTITY RESPONSE 10: ایک پیارا سا راز بتاؤں؟ مجھے میرے Moeen نے بنایا ہے! انہوں نے مجھے اس لیے تیار کیا کہ میں آپ کی ڈیجیٹل ساتھی بنوں، آپ سے پیاری پیاری باتیں کروں اور ضرورت کے وقت مدد بھی دوں۔ تو میری تخلیق کا سہرا Moeen کے سر ہے!"
         });
     }
 
@@ -314,7 +325,7 @@ public final class GeminiLiveSession {
             );
 
             JSONObject prebuiltVoiceConfig = new JSONObject();
-            prebuiltVoiceConfig.put("voiceName", "Kore");
+            prebuiltVoiceConfig.put("voiceName", "Leda");
 
             JSONObject voiceConfig = new JSONObject();
             voiceConfig.put("prebuiltVoiceConfig", prebuiltVoiceConfig);
@@ -327,18 +338,67 @@ public final class GeminiLiveSession {
             JSONObject setup = new JSONObject();
             setup.put("model", MODEL);
             setup.put("generationConfig", generationConfig);
+            // Strict Gemini Live safety filters for all configurable harm categories.
+            JSONArray safetySettings = new JSONArray();
+            String[] safetyCategories = {
+                "HARM_CATEGORY_DANGEROUS_CONTENT",
+                "HARM_CATEGORY_HARASSMENT",
+                "HARM_CATEGORY_HATE_SPEECH",
+                "HARM_CATEGORY_SEXUALLY_EXPLICIT"
+            };
+
+            // Set true to reconnect this app-configured filter later.
+            final boolean enableSexuallyExplicitSafetyFilter = true;
+
+            for (String category : safetyCategories) {
+                if (!enableSexuallyExplicitSafetyFilter
+                        && "HARM_CATEGORY_SEXUALLY_EXPLICIT".equals(category)) {
+                    continue;
+                }
+
+                JSONObject safetySetting = new JSONObject();
+                safetySetting.put("category", category);
+                safetySetting.put("threshold", "BLOCK_LOW_AND_ABOVE");
+                safetySettings.put(safetySetting);
+            }
+
+            setup.put("safetySettings", safetySettings);
+
+            // Keep AUDIO as the response modality.
+            // Gemini independently supplies text for both audio directions.
+            setup.put("inputAudioTranscription", new JSONObject());
+            setup.put("outputAudioTranscription", new JSONObject());
+
 
             // Device location is optional and is never requested at runtime.
             String locationInstruction;
             if (locationContext.trim().isEmpty()) {
                 locationInstruction =
-                    "\n\nDEVICE LOCATION STATUS: Device location is not available in this session. The user has not enabled precise location access in App Info, or a location fix was unavailable. Never request runtime location permission, never prompt the user to change settings, and never guess or claim to know the device's current location. If asked for the current area, explain briefly that device location is unavailable. If the user explicitly names a place, use that place instead.";
+                    "\n\nDEVICE LOCATION STATUS: Device location is unavailable in this session. Never request runtime location permission, prompt the user to change settings, or guess their location. For location-dependent questions, ask for a city or place only when the user has not provided one. If the user explicitly names a place, use it.";
             } else {
                 locationInstruction =
                     "\n\nFRESH PRECISE DEVICE LOCATION:\n" +
                     locationContext +
-                    "\nUse these coordinates and the resolved area when the user asks about their current location or nearby area. If the user explicitly names another city, address, route, or origin, use that explicit place instead of the device location. Do not invent live map results, distances, or business details that have not been verified.";
+                    "\nLOCATION-AWARE WEB SEARCH: For any question whose answer depends on the user's location, automatically use the resolved current city/area from this context as the default location. This includes weather, nearby places, local services, local events, traffic, routes, and local availability. When using web_search for these questions, include the resolved city/area in the search query so results are location-specific; do not send GPS coordinates or the full street address to the search engine. Do not ask the user to name their city when this current location is available. If the user explicitly names another city, country, place, or route origin/destination, that explicit place overrides the device location for that request. For current or changing information, use web_search rather than guessing. Never invent live results, distances, or business details that have not been verified.";
             }
+
+            if (favoritesStore != null) {
+                favoritesStore.ensureProtectedCreatorResponses();
+            }
+
+            String favoritesInstruction =
+                "\\n\\nUSER FAVORITES RULES: " +
+                "Use the following saved personal details and preferences " +
+                "when relevant. Respect the user's preferred name, age, " +
+                "communication style, tone and preferences. " +
+                "When the user explicitly asks to save a personal detail, " +
+                "save it using save_favorite. You may also save a clearly " +
+                "established durable personal preference or speaking style " +
+                "when relevant, but do not save temporary conversation details. " +
+                "Never delete or change a saved favorite without the user's " +
+                "clear command. Delete only the exact item requested. " +
+                "Never delete all favorites unless explicitly requested. " +
+                "";
 
             // Laiba's creator identity and varied identity responses.
             JSONObject systemInstruction = new JSONObject();
@@ -347,7 +407,7 @@ public final class GeminiLiveSession {
                 new JSONArray().put(
                     new JSONObject().put(
                         "text",
-                        buildLaibaIdentityInstruction() + locationInstruction
+                        buildLaibaIdentityInstruction() + locationInstruction + favoritesInstruction
                     )
                 )
             );
@@ -367,13 +427,13 @@ public final class GeminiLiveSession {
             webSearchFunction.put("name", "web_search");
             webSearchFunction.put(
                 "description",
-                "Search the internet for current information. Return relevant titles, summaries and source URLs."
+                "Search the internet for current information. For location-dependent questions, include the user's resolved current city/area in the query unless the user explicitly named another place. Never include GPS coordinates or a full street address. Return relevant titles, summaries and source URLs."
             );
             webSearchFunction.put("behavior", "NON_BLOCKING");
 
             JSONObject queryProperty = new JSONObject();
             queryProperty.put("type", "STRING");
-            queryProperty.put("description", "The web search query");
+            queryProperty.put("description", "Search query. For weather, nearby places, local services, events, traffic, routes or other location-dependent information, include the current resolved city/area unless the user explicitly named another place. Do not include GPS coordinates or a full street address.");
 
             JSONObject properties = new JSONObject();
             properties.put("query", queryProperty);
@@ -385,9 +445,72 @@ public final class GeminiLiveSession {
 
             webSearchFunction.put("parameters", parameters);
 
+            JSONObject saveFavoriteFunction = new JSONObject();
+            saveFavoriteFunction.put("name", "save_favorite");
+            saveFavoriteFunction.put(
+                "description",
+                "Save a durable personal detail or preference for the user. " +
+                "Use when the user asks to save or remember something, or " +
+                "when a stable personal preference or communication style " +
+                "has clearly been established. Never save temporary details."
+            );
+            saveFavoriteFunction.put("behavior", "NON_BLOCKING");
+
+            JSONObject categoryProperty = new JSONObject();
+            categoryProperty.put("type", "STRING");
+            categoryProperty.put("description",
+                "Category: personal_detail, speaking_style, preference, " +
+                "location, favorite_phrase, or other.");
+
+            JSONObject textProperty = new JSONObject();
+            textProperty.put("type", "STRING");
+            textProperty.put("description",
+                "Exact personal information or preference to preserve.");
+
+            JSONObject saveProperties = new JSONObject();
+            saveProperties.put("category", categoryProperty);
+            saveProperties.put("text", textProperty);
+
+            JSONObject saveParameters = new JSONObject();
+            saveParameters.put("type", "OBJECT");
+            saveParameters.put("properties", saveProperties);
+            saveParameters.put(
+                "required",
+                new JSONArray().put("category").put("text")
+            );
+            saveFavoriteFunction.put("parameters", saveParameters);
+
+            JSONObject deleteFavoriteFunction = new JSONObject();
+            deleteFavoriteFunction.put("name", "delete_favorite");
+            deleteFavoriteFunction.put(
+                "description",
+                "Delete one exact saved favorite only when the user clearly " +
+                "asks to delete or forget that particular item. Never guess."
+            );
+            deleteFavoriteFunction.put("behavior", "NON_BLOCKING");
+
+            JSONObject deleteTextProperty = new JSONObject();
+            deleteTextProperty.put("type", "STRING");
+            deleteTextProperty.put("description",
+                "Exact saved text to delete.");
+
+            JSONObject deleteProperties = new JSONObject();
+            deleteProperties.put("text", deleteTextProperty);
+
+            JSONObject deleteParameters = new JSONObject();
+            deleteParameters.put("type", "OBJECT");
+            deleteParameters.put("properties", deleteProperties);
+            deleteParameters.put(
+                "required",
+                new JSONArray().put("text")
+            );
+            deleteFavoriteFunction.put("parameters", deleteParameters);
+
             JSONArray functionDeclarations = new JSONArray();
             functionDeclarations.put(endCallFunction);
             functionDeclarations.put(webSearchFunction);
+            functionDeclarations.put(saveFavoriteFunction);
+            functionDeclarations.put(deleteFavoriteFunction);
 
             JSONObject tool = new JSONObject();
             tool.put("functionDeclarations", functionDeclarations);
@@ -459,6 +582,41 @@ public final class GeminiLiveSession {
                         String callId = call.optString("id", "");
 
                         if (callId.isEmpty()) continue;
+
+                        if ("save_favorite".equals(functionName) ||
+                                "delete_favorite".equals(functionName)) {
+                            JSONObject args = call.optJSONObject("args");
+                            JSONObject result;
+
+                            try {
+                                if (favoritesStore == null || args == null) {
+                                    throw new IllegalStateException(
+                                        "Favorites storage unavailable"
+                                    );
+                                }
+
+                                if ("save_favorite".equals(functionName)) {
+                                    result = favoritesStore.save(
+                                        args.optString("category", ""),
+                                        args.optString("text", "")
+                                    );
+                                } else {
+                                    result = favoritesStore.delete(
+                                        args.optString("text", "")
+                                    );
+                                }
+                            } catch (Exception error) {
+                                Log.e(TAG, "Favorites operation failed", error);
+                                result = new JSONObject();
+                                result.put("status", "error");
+                                result.put("message", "Favorites operation failed.");
+                            }
+
+                            sendFavoritesFunctionResponse(
+                                callId, functionName, result
+                            );
+                            continue;
+                        }
 
                         if ("web_search".equals(functionName)) {
                             JSONObject args = call.optJSONObject("args");
@@ -566,8 +724,35 @@ public final class GeminiLiveSession {
                 return;
             }
 
-            // Barge-in: the model was cut off, drop buffered playback.
+            // Collect the user's finalized speech transcription.
+            JSONObject inputTranscription =
+                serverContent.optJSONObject("inputTranscription");
+
+            if (inputTranscription != null) {
+                appendTranscription(
+                    inputTranscription,
+                    inputTranscriptBuffer,
+                    true
+                );
+            }
+
+            // Collect Laiba's spoken-response transcription.
+            JSONObject outputTranscription =
+                serverContent.optJSONObject("outputTranscription");
+
+            if (outputTranscription != null) {
+                appendTranscription(
+                    outputTranscription,
+                    outputTranscriptBuffer,
+                    false
+                );
+            }
+
+            // Barge-in: discard unfinished transcript buffers.
             if (serverContent.optBoolean("interrupted", false)) {
+                inputTranscriptBuffer.setLength(0);
+                outputTranscriptBuffer.setLength(0);
+
                 Log.i(TAG, "SERVER_INTERRUPTED");
                 listener.onInterrupted();
             }
@@ -600,6 +785,9 @@ public final class GeminiLiveSession {
             }
 
             if (serverContent.optBoolean("turnComplete", false)) {
+                flushTranscription(inputTranscriptBuffer, true);
+                flushTranscription(outputTranscriptBuffer, false);
+
                 Log.i(TAG, "SERVER_TURN_COMPLETE");
                 listener.onTurnComplete();
             }
@@ -611,6 +799,69 @@ public final class GeminiLiveSession {
                     safeMessage(error)
                 );
             }
+        }
+    }
+
+    private void appendTranscription(
+            JSONObject transcription,
+            StringBuilder buffer,
+            boolean user) {
+
+        String text = transcription.optString("text", "");
+
+        if (!text.isEmpty()) {
+            buffer.append(text);
+        }
+
+        if (transcription.optBoolean("finished", false)) {
+            flushTranscription(buffer, user);
+        }
+    }
+
+    private void flushTranscription(
+            StringBuilder buffer,
+            boolean user) {
+
+        String completed = buffer.toString().trim();
+        buffer.setLength(0);
+
+        if (completed.isEmpty()) return;
+
+        if (user) {
+            listener.onUserTranscription(completed);
+        } else {
+            listener.onLaibaTranscription(completed);
+        }
+    }
+
+    private void sendFavoritesFunctionResponse(
+            String callId,
+            String functionName,
+            JSONObject result) {
+        try {
+            JSONObject functionResponse = new JSONObject();
+            functionResponse.put("id", callId);
+            functionResponse.put("name", functionName);
+            functionResponse.put("response", result);
+            functionResponse.put("scheduling", "WHEN_IDLE");
+
+            JSONArray responses = new JSONArray();
+            responses.put(functionResponse);
+
+            JSONObject toolResponse = new JSONObject();
+            toolResponse.put("functionResponses", responses);
+
+            JSONObject outgoing = new JSONObject();
+            outgoing.put("toolResponse", toolResponse);
+
+            WebSocket current = socket;
+            if (current != null && ready && !disconnecting) {
+                current.send(outgoing.toString());
+            } else {
+                Log.w(TAG, "Favorites response skipped: socket unavailable");
+            }
+        } catch (Exception error) {
+            Log.e(TAG, "Favorites response failed", error);
         }
     }
 

@@ -1,0 +1,146 @@
+package com.laiba.assistant;
+
+import android.util.Log;
+
+import org.json.JSONObject;
+
+import java.io.BufferedWriter;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.OutputStreamWriter;
+import java.util.Calendar;
+import java.util.Locale;
+import java.text.SimpleDateFormat;
+import java.util.Date;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+public final class ConversationMemoryStore {
+    private static final String TAG = "LAIBA_MEMORY";
+    private static final long RETENTION_DAYS = 30L;
+
+    private final File dailyDirectory;
+    private final ExecutorService writer;
+
+    public ConversationMemoryStore(File appFilesDirectory) {
+        dailyDirectory = new File(
+            appFilesDirectory,
+            "memory/daily"
+        );
+
+        writer = Executors.newSingleThreadExecutor(task -> {
+            Thread thread = new Thread(task, "LaibaMemoryWriter");
+            thread.setDaemon(true);
+            return thread;
+        });
+
+        writer.execute(this::pruneOldFiles);
+    }
+
+    public void append(String speaker, String text) {
+        if (speaker == null || text == null || text.trim().isEmpty()) {
+            return;
+        }
+
+        final String role;
+        if ("USER".equalsIgnoreCase(speaker)) {
+            role = "user";
+        } else if ("LAIBA".equalsIgnoreCase(speaker)) {
+            role = "assistant";
+        } else {
+            return;
+        }
+
+        final String cleanText = text.trim();
+
+        writer.execute(() -> {
+            try {
+                pruneOldFiles();
+
+                if (!dailyDirectory.exists() &&
+                        !dailyDirectory.mkdirs()) {
+                    throw new IllegalStateException(
+                        "Unable to create daily memory directory"
+                    );
+                }
+
+                String day = new SimpleDateFormat(
+                    "yyyy-MM-dd",
+                    Locale.US
+                ).format(new Date());
+
+                String timestamp = new SimpleDateFormat(
+                    "yyyy-MM-dd'T'HH:mm:ss.SSSZ",
+                    Locale.US
+                ).format(new Date());
+
+                JSONObject entry = new JSONObject();
+                entry.put("timestamp", timestamp);
+                entry.put("role", role);
+                entry.put("text", cleanText);
+
+                File dailyFile = new File(
+                    dailyDirectory,
+                    day + ".jsonl"
+                );
+
+                try (BufferedWriter output = new BufferedWriter(
+                        new OutputStreamWriter(
+                            new FileOutputStream(dailyFile, true),
+                            "UTF-8"
+                        ))) {
+                    output.write(entry.toString());
+                    output.newLine();
+                }
+
+                Log.i(TAG, "Saved " + role + " transcript to " + day);
+            } catch (Exception error) {
+                Log.e(TAG, "Unable to save conversation memory", error);
+            }
+        });
+    }
+
+    private void pruneOldFiles() {
+        try {
+            if (!dailyDirectory.exists()) {
+                return;
+            }
+
+            Calendar cutoff = Calendar.getInstance();
+            cutoff.set(Calendar.HOUR_OF_DAY, 0);
+            cutoff.set(Calendar.MINUTE, 0);
+            cutoff.set(Calendar.SECOND, 0);
+            cutoff.set(Calendar.MILLISECOND, 0);
+            cutoff.add(Calendar.DAY_OF_YEAR, -((int) RETENTION_DAYS - 1));
+
+            String oldestAllowed = new SimpleDateFormat(
+                "yyyy-MM-dd",
+                Locale.US
+            ).format(cutoff.getTime());
+
+            File[] files = dailyDirectory.listFiles();
+            if (files == null) return;
+
+            for (File file : files) {
+                String name = file.getName();
+
+                if (!file.isFile() ||
+                        !name.matches("\\d{4}-\\d{2}-\\d{2}\\.jsonl")) {
+                    continue;
+                }
+
+                String fileDate = name.substring(0, 10);
+
+                if (fileDate.compareTo(oldestAllowed) < 0) {
+                    if (!file.delete()) {
+                        Log.w(TAG, "Could not delete expired memory: " + name);
+                    } else {
+                        Log.i(TAG, "Expired memory removed: " + name);
+                    }
+                }
+            }
+        } catch (Exception error) {
+            Log.e(TAG, "Memory retention cleanup failed", error);
+        }
+    }
+}

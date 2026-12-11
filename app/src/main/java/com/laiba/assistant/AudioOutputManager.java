@@ -6,7 +6,7 @@ import android.media.AudioManager;
 import android.media.AudioTrack;
 import android.util.Log;
 
-import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -14,7 +14,7 @@ import java.util.concurrent.TimeUnit;
  *
  * Gemini Live returns 16-bit mono PCM at 24 kHz, base64 encoded inside
  * serverContent.modelTurn.parts[].inlineData. This class owns a single
- * AudioTrack in streaming mode plus a bounded queue, so the WebSocket
+ * AudioTrack in streaming mode plus a FIFO queue, so the WebSocket
  * reader thread never blocks on the audio device.
  *
  * Barge-in is handled by flush(): the queue is dropped and the AudioTrack
@@ -35,12 +35,22 @@ public final class AudioOutputManager {
     private static final int CHANNEL = AudioFormat.CHANNEL_OUT_MONO;
     private static final int ENCODING = AudioFormat.ENCODING_PCM_16BIT;
 
-    /** ~64 chunks of 100 ms each = ~6.4 s of buffered audio. */
-    private static final int QUEUE_CHUNKS = 64;
+    private static final class AudioChunk {
+        final byte[] data;
+        final long generation;
+
+        AudioChunk(byte[] data, long generation) {
+            this.data = data;
+            this.generation = generation;
+        }
+    }
 
     private final Object lock = new Object();
-    private final ArrayBlockingQueue<byte[]> queue =
-        new ArrayBlockingQueue<>(QUEUE_CHUNKS);
+    private final LinkedBlockingQueue<AudioChunk> queue =
+        new LinkedBlockingQueue<>();
+
+    private volatile long playbackGeneration;
+    private volatile long playbackFramesWritten;
 
     private volatile boolean running;
     private volatile boolean speaking;
@@ -71,6 +81,7 @@ public final class AudioOutputManager {
         this.listener = listener;
         running = true;
         speaking = false;
+        playbackFramesWritten = 0;
         queue.clear();
 
         writerThread = new Thread(this::playbackLoop, "Laiba-AudioOutput");
@@ -90,7 +101,7 @@ public final class AudioOutputManager {
             }
 
             // Two seconds of headroom keeps playback smooth on slow devices.
-            int bufferSize = Math.max(minimumBuffer * 2, SAMPLE_RATE * 2);
+            int bufferSize = Math.max(minimumBuffer * 2, SAMPLE_RATE * 4);
 
             localTrack = new AudioTrack.Builder()
                 .setAudioAttributes(new AudioAttributes.Builder()
@@ -115,21 +126,34 @@ public final class AudioOutputManager {
             localTrack.play();
 
             while (running) {
-                byte[] chunk = queue.poll(200, TimeUnit.MILLISECONDS);
+                AudioChunk chunk = queue.poll(200, TimeUnit.MILLISECONDS);
 
                 if (!running) break;
 
                 if (chunk == null) {
-                    // Nothing queued: if we were speaking, the turn drained.
                     if (speaking) {
+                        long writtenFrames = playbackFramesWritten;
+                        long playedFrames =
+                            ((long) localTrack.getPlaybackHeadPosition())
+                            & 0xffffffffL;
+
+                        // The queue may be empty while AudioTrack is
+                        // still playing its internal buffer.
+                        if (playedFrames < writtenFrames) {
+                            Thread.sleep(10);
+                            continue;
+                        }
+
                         speaking = false;
                         Listener current = listener;
-                        if (current != null) current.onPlaybackDrained();
+                        if (current != null) {
+                            current.onPlaybackDrained();
+                        }
                     }
                     continue;
                 }
 
-                if (chunk.length == 0) continue;
+                if (chunk.data.length == 0) continue;
 
                 if (!speaking) {
                     speaking = true;
@@ -138,9 +162,29 @@ public final class AudioOutputManager {
                 }
 
                 int offset = 0;
-                while (offset < chunk.length && running) {
-                    int written = localTrack.write(
-                        chunk, offset, chunk.length - offset);
+                while (offset < chunk.data.length && running) {
+                    int written;
+
+                    synchronized (lock) {
+                        if (!running ||
+                                chunk.generation != playbackGeneration) {
+                            break;
+                        }
+
+                        int writeLength = Math.min(
+                            chunk.data.length - offset, 4096);
+
+                        written = localTrack.write(
+                            chunk.data,
+                            offset,
+                            writeLength,
+                            AudioTrack.WRITE_NON_BLOCKING
+                        );
+
+                        if (written > 0) {
+                            playbackFramesWritten += written / 2L;
+                        }
+                    }
 
                     if (written < 0) {
                         throw new IllegalStateException(
@@ -148,7 +192,6 @@ public final class AudioOutputManager {
                     }
 
                     if (written == 0) {
-                        // Device is not consuming; avoid a hot spin.
                         try {
                             Thread.sleep(5);
                         } catch (InterruptedException interrupted) {
@@ -201,18 +244,19 @@ public final class AudioOutputManager {
     }
 
     /**
-     * Queues one PCM16 chunk for playback. Never blocks the caller.
-     * If the queue is full the oldest chunk is dropped so latency cannot
-     * grow without bound.
+     * Queues one PCM16 chunk without blocking the WebSocket reader.
+     * The FIFO queue preserves every chunk in arrival order.
      */
     public void enqueue(byte[] pcmData) {
-        if (!running || pcmData == null || pcmData.length == 0) return;
+        if (pcmData == null || pcmData.length == 0) return;
 
-        if (!queue.offer(pcmData)) {
-            queue.poll();
-            if (!queue.offer(pcmData)) {
-                Log.w(TAG, "Dropped audio chunk: queue saturated");
-            }
+        synchronized (lock) {
+            if (!running) return;
+
+            AudioChunk chunk = new AudioChunk(
+                pcmData, playbackGeneration);
+
+            queue.offer(chunk);
         }
     }
 
@@ -220,18 +264,22 @@ public final class AudioOutputManager {
      * Barge-in: stop the model immediately and discard anything buffered.
      */
     public void flush() {
-        queue.clear();
-        speaking = false;
+        synchronized (lock) {
+            playbackGeneration++;
+            queue.clear();
+            speaking = false;
 
-        AudioTrack current = track;
+            AudioTrack current = track;
 
-        if (current != null) {
-            synchronized (lock) {
+            if (current != null) {
                 try {
                     if (current.getPlayState() == AudioTrack.PLAYSTATE_PLAYING) {
                         current.pause();
                     }
                     current.flush();
+                    playbackFramesWritten =
+                        ((long) current.getPlaybackHeadPosition())
+                        & 0xffffffffL;
                     if (running) {
                         current.play();
                     }

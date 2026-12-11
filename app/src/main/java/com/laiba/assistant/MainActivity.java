@@ -64,6 +64,24 @@ public class MainActivity extends Activity {
     private AudioOutputManager audioOutputManager;
     private String geminiApiKey;
     private volatile boolean listening;
+    private ConversationMemoryStore conversationMemoryStore;
+    private FavoritesMemoryStore favoritesMemoryStore;
+
+    // Conversation transcripts remain in RAM only.
+    private static final class ConversationTranscriptEntry {
+        final String speaker;
+        final String text;
+
+        ConversationTranscriptEntry(String speaker, String text) {
+            this.speaker = speaker;
+            this.text = text;
+        }
+    }
+
+    private final Object conversationTranscriptLock = new Object();
+
+    private final java.util.ArrayList<ConversationTranscriptEntry>
+        conversationTranscript = new java.util.ArrayList<>();
 
     // A fresh precise device location is acquired before Call Mode starts.
     private boolean locationFetchInProgress;
@@ -95,6 +113,8 @@ public class MainActivity extends Activity {
 
     @Override public void onCreate(Bundle b) {
         super.onCreate(b);
+        conversationMemoryStore = new ConversationMemoryStore(getFilesDir());
+        favoritesMemoryStore = new FavoritesMemoryStore(getFilesDir());
         getWindow().setStatusBarColor(bg);
         getWindow().setNavigationBarColor(bg);
 
@@ -693,9 +713,7 @@ public class MainActivity extends Activity {
             try {
                 String key = loadApiKeySecurely();
 
-                if (key == null || key.trim().isEmpty()
-                        || !hasInternetConnection()
-                        || !verifyGoogleApiKey(key)) {
+                if (key == null || key.trim().isEmpty()) {
                     runOnUiThread(this::showVerification);
                     return;
                 }
@@ -1259,6 +1277,11 @@ public class MainActivity extends Activity {
         }
 
         listening = true;
+
+        synchronized (conversationTranscriptLock) {
+            conversationTranscript.clear();
+        }
+
         modelGenerating = false;
         modelSpeaking = false;
         microphoneMuted = false;
@@ -1383,6 +1406,16 @@ public class MainActivity extends Activity {
                 }
 
                 @Override
+                public void onUserTranscription(String text) {
+                    addConversationTranscript("USER", text);
+                }
+
+                @Override
+                public void onLaibaTranscription(String text) {
+                    addConversationTranscript("LAIBA", text);
+                }
+
+                @Override
                 public void onAudioResponse(byte[] pcmData) {
                     AudioOutputManager output = audioOutputManager;
 
@@ -1488,7 +1521,8 @@ public class MainActivity extends Activity {
                     showListeningError("Gemini Live disconnected");
                 }
             },
-            liveLocationContext
+            liveLocationContext,
+            favoritesMemoryStore
         );
 
         geminiLiveSession = sessionHolder[0];
@@ -1502,6 +1536,30 @@ public class MainActivity extends Activity {
         }
     }
 
+
+    private void addConversationTranscript(
+            String speaker, String text) {
+
+        if (text == null || text.trim().isEmpty()) return;
+
+        String cleanText = text.trim();
+
+        synchronized (conversationTranscriptLock) {
+            conversationTranscript.add(
+                new ConversationTranscriptEntry(speaker, cleanText)
+            );
+        }
+
+        ConversationMemoryStore memoryStore = conversationMemoryStore;
+        if (memoryStore != null) {
+            memoryStore.append(speaker, cleanText);
+        }
+
+        android.util.Log.i(
+            "LAIBA_TRANSCRIPT",
+            speaker + "_TRANSCRIPT_RECEIVED chars=" + cleanText.length()
+        );
+    }
 
     private void setConversationState(String state) {
         if (callStatusText != null) {
