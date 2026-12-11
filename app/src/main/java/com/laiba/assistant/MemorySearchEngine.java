@@ -65,6 +65,11 @@ public final class MemorySearchEngine {
             boolean hasTerms =
                 analyzer.hasSearchTerms(safeQuery);
 
+            // Broad recall prompts should not be ranked using incidental
+            // query words; retrieve all records matching the date window.
+            boolean broadRecall = isBroadRecallQuery(safeQuery);
+            boolean useKeywordScore = hasTerms && !broadRecall;
+
             List<Candidate> candidates = new ArrayList<>();
 
             // Group consecutive messages by speaker.
@@ -126,7 +131,7 @@ public final class MemorySearchEngine {
                 }
 
                 if (inRange) {
-                    double score = hasTerms
+                    double score = useKeywordScore
                         ? analyzer.score(safeQuery, context.toString())
                         : 0.0;
 
@@ -328,6 +333,39 @@ public final class MemorySearchEngine {
         return output;
     }
 
+    private boolean isBroadRecallQuery(String query) {
+        String q = MemoryAnalyzer.normalize(query);
+
+        String[] markers = {
+            "what were we talking about",
+            "what did we talk about",
+            "what have we discussed",
+            "what was our conversation",
+            "i don't remember",
+            "i do not remember",
+            "remind me what",
+            "ہم کیا بات کر رہے تھے",
+            "ہم کس بارے میں بات",
+            "پچھلی گفتگو یاد",
+            "مجھے یاد نہیں",
+            "یاد نہیں آ رہا",
+            "یاد نہیں آرہا",
+            "کس بارے میں بات",
+            "ہم نے کیا بات",
+            "हम क्या बात कर रहे थे",
+            "हम किस बारे में बात",
+            "मुझे याद नहीं",
+            "याद नहीं आ रहा",
+            "पिछली बातचीत"
+        };
+
+        for (String marker : markers) {
+            if (q.contains(marker)) return true;
+        }
+
+        return false;
+    }
+
     private boolean isDetailedQuery(String query) {
         String q = MemoryAnalyzer.normalize(query);
 
@@ -381,7 +419,7 @@ public final class MemorySearchEngine {
     private String identifyTopic(
             String query, String context) {
 
-        String q = query.toLowerCase();
+        String q = MemoryAnalyzer.normalize(query);
 
         if (q.contains("github") || q.contains("repository") ||
                 q.contains("branch") || q.contains("کوڈ") ||
@@ -402,6 +440,26 @@ public final class MemorySearchEngine {
         if (q.contains("safety") || q.contains("firewall") ||
                 q.contains("حفاظت")) {
             return "safety";
+        }
+
+        // For broad recall questions, derive the choice label from
+        // the actual user-side text instead of returning a generic label.
+        String userText = context;
+        int assistantStart = userText.indexOf("\\nassistant: ");
+        if (assistantStart >= 0) {
+            userText = userText.substring(0, assistantStart);
+        }
+
+        userText = userText.replaceFirst("(?is)^user:\\s*", "").trim();
+        userText = userText.replaceAll("\\s+", " ");
+
+        if (!userText.isEmpty()) {
+            String[] sentences = userText.split("(?<=[.!?؟])\\s+");
+            String label = sentences[0].trim();
+            if (label.length() > 72) {
+                label = label.substring(0, 69).trim() + "...";
+            }
+            return label.isEmpty() ? "conversation topic" : label;
         }
 
         return "conversation topic";
