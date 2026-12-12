@@ -140,12 +140,33 @@ public final class MemoryAnalyzer {
     public static String normalize(String value) {
         if (value == null) return "";
 
-        return value.toLowerCase(Locale.ROOT)
+        String normalized = value.toLowerCase(Locale.ROOT)
             .replace('\u0643', '\u06a9')
             .replace('\u064a', '\u06cc')
             .replace('\u0649', '\u06cc')
             .replaceAll("[\\u064b-\\u065f\\u0670]", "")
             .trim();
+
+        StringBuilder digits = new StringBuilder(normalized.length());
+
+        for (int i = 0; i < normalized.length(); i++) {
+            char ch = normalized.charAt(i);
+            int digit = -1;
+
+            if (ch >= '\u0660' && ch <= '\u0669') {
+                digit = ch - '\u0660';
+            } else if (ch >= '\u06f0' && ch <= '\u06f9') {
+                digit = ch - '\u06f0';
+            } else if (ch >= '\u0966' && ch <= '\u096f') {
+                digit = ch - '\u0966';
+            }
+
+            digits.append(
+                digit >= 0 ? (char) ('0' + digit) : ch
+            );
+        }
+
+        return digits.toString();
     }
 
     public List<String> keywords(String query) {
@@ -220,6 +241,15 @@ public final class MemoryAnalyzer {
                 1, Math.min(30, Integer.parseInt(lastDays.group(1))));
 
             start.add(Calendar.DAY_OF_YEAR, -(days - 1));
+            return fullDayRange(start, end);
+        }
+
+        if (q.contains("tomorrow") ||
+                q.contains("آنے والا کل") ||
+                q.contains("اگلا دن") ||
+                q.contains("आने वाला कल")) {
+            start.add(Calendar.DAY_OF_YEAR, 1);
+            end.add(Calendar.DAY_OF_YEAR, 1);
             return fullDayRange(start, end);
         }
 
@@ -344,41 +374,39 @@ public final class MemoryAnalyzer {
         String cleanQuery = q.replaceAll(
             "\\b20\\d{2}-\\d{2}-\\d{2}\\b", " ");
 
+        String marker =
+            "(?:a\\.?m\\.?|p\\.?m\\.?|morning|afternoon|evening|" +
+            "night|noon|midnight|صبح|دوپہر|شام|رات|" +
+            "सुबह|दोपहर|शाम|रात)";
+
+        String clock =
+            "(?<![\\p{L}\\p{N}])(\\d{1,2})(?::(\\d{2}))?" +
+            "\\s*(?:in\\s+the\\s+)?(" + marker + ")?" +
+            "\\s*(?:بجے|बजे)?";
+
         Matcher matcher = Pattern.compile(
-            "(?<!\\d)(\\d{1,2})(?::(\\d{2}))?\\s*" +
-            "(a\\.?m\\.?|p\\.?m\\.?)?\\s*" +
-            "(?:to|until|through|and|[-–—]|سے|تک|से|तक)\\s*" +
-            "(\\d{1,2})(?::(\\d{2}))?\\s*" +
-            "(a\\.?m\\.?|p\\.?m\\.?)?(?!\\d)",
-            Pattern.CASE_INSENSITIVE
+            clock +
+            "\\s*(?:to|until|till|through|and|[-–—]|" +
+            "سے(?:\\s+لے\\s+کر)?|تک|से|तक)\\s*" +
+            clock +
+            "(?![\\p{L}\\p{N}])",
+            Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE
         ).matcher(cleanQuery);
 
         if (!matcher.find()) return null;
 
-        int firstHour = Integer.parseInt(matcher.group(1));
-        int secondHour = Integer.parseInt(matcher.group(4));
-
         String firstMarker = normalizeMeridiem(matcher.group(3));
-        String secondMarker = normalizeMeridiem(matcher.group(7));
+        String secondMarker = normalizeMeridiem(matcher.group(6));
 
-        if (firstMarker.isEmpty() && !secondMarker.isEmpty()) {
-            if (firstHour == 12 || firstHour <= secondHour) {
-                firstMarker = secondMarker;
-            } else {
-                firstMarker = "pm".equals(secondMarker) ? "am" : "pm";
-            }
-        }
+        int[] times = resolveClockRange(
+            matcher.group(1), matcher.group(2), firstMarker,
+            matcher.group(4), matcher.group(5), secondMarker
+        );
 
-        if (secondMarker.isEmpty() && !firstMarker.isEmpty()) {
-            secondMarker = firstMarker;
-        }
+        if (times == null) return null;
 
-        int startMinute = parseClockMinute(
-            matcher.group(1), matcher.group(2), firstMarker);
-        int endMinute = parseClockMinute(
-            matcher.group(4), matcher.group(5), secondMarker);
-
-        if (startMinute < 0 || endMinute < 0) return null;
+        int startMinute = times[0];
+        int endMinute = times[1];
 
         Calendar rangeStart = (Calendar) now.clone();
 
@@ -391,13 +419,23 @@ public final class MemoryAnalyzer {
                 SimpleDateFormat fmt =
                     new SimpleDateFormat("yyyy-MM-dd", Locale.US);
                 fmt.setLenient(false);
+
                 Date date = fmt.parse(explicitDate.group(1));
                 if (date == null) return null;
+
                 rangeStart.setTime(date);
             } catch (Exception ignored) {
                 return null;
             }
-        } else if (q.contains("yesterday") ||
+        } else if (
+                q.contains("tomorrow") ||
+                q.contains("آنے والا کل") ||
+                q.contains("اگلا دن") ||
+                q.contains("आने वाला कल")) {
+            rangeStart.add(Calendar.DAY_OF_YEAR, 1);
+        } else if (
+                q.contains("yesterday") ||
+                q.contains("کل") ||
                 q.contains("گزشتہ روز") ||
                 q.contains("گزشتہ رات") ||
                 q.contains("پچھلی رات") ||
@@ -431,10 +469,125 @@ public final class MemoryAnalyzer {
         );
     }
 
+    private int[] resolveClockRange(
+            String firstHourText, String firstMinuteText,
+            String firstMarker, String secondHourText,
+            String secondMinuteText, String secondMarker) {
+
+        boolean firstHasMarker =
+            firstMarker != null && !firstMarker.isEmpty();
+        boolean secondHasMarker =
+            secondMarker != null && !secondMarker.isEmpty();
+
+        if (!firstHasMarker && !secondHasMarker) {
+            int first = parseClockMinute(
+                firstHourText, firstMinuteText, "");
+            int second = parseClockMinute(
+                secondHourText, secondMinuteText, "");
+
+            return first < 0 || second < 0
+                ? null : new int[] { first, second };
+        }
+
+        if (firstHasMarker && secondHasMarker) {
+            int first = parseClockMinute(
+                firstHourText, firstMinuteText, firstMarker);
+            int second = parseClockMinute(
+                secondHourText, secondMinuteText, secondMarker);
+
+            return first < 0 || second < 0
+                ? null : new int[] { first, second };
+        }
+
+        int firstHour = Integer.parseInt(firstHourText);
+        int secondHour = Integer.parseInt(secondHourText);
+
+        if (!firstHasMarker) {
+            int end = parseClockMinute(
+                secondHourText, secondMinuteText, secondMarker);
+
+            if (end < 0) return null;
+
+            if (firstHour == 0 || firstHour > 12) {
+                int start = parseClockMinute(
+                    firstHourText, firstMinuteText, "");
+                return start < 0 ? null : new int[] { start, end };
+            }
+
+            int startAm = parseClockMinute(
+                firstHourText, firstMinuteText, "am");
+            int startPm = parseClockMinute(
+                firstHourText, firstMinuteText, "pm");
+
+            if (startAm < 0 || startPm < 0) return null;
+
+            int amDuration = forwardClockDuration(startAm, end);
+            int pmDuration = forwardClockDuration(startPm, end);
+
+            return amDuration <= pmDuration
+                ? new int[] { startAm, end }
+                : new int[] { startPm, end };
+        }
+
+        int start = parseClockMinute(
+            firstHourText, firstMinuteText, firstMarker);
+
+        if (start < 0) return null;
+
+        if (secondHour == 0 || secondHour > 12) {
+            int end = parseClockMinute(
+                secondHourText, secondMinuteText, "");
+            return end < 0 ? null : new int[] { start, end };
+        }
+
+        int endAm = parseClockMinute(
+            secondHourText, secondMinuteText, "am");
+        int endPm = parseClockMinute(
+            secondHourText, secondMinuteText, "pm");
+
+        if (endAm < 0 || endPm < 0) return null;
+
+        int amDuration = forwardClockDuration(start, endAm);
+        int pmDuration = forwardClockDuration(start, endPm);
+
+        return amDuration <= pmDuration
+            ? new int[] { start, endAm }
+            : new int[] { start, endPm };
+    }
+
+    private int forwardClockDuration(int start, int end) {
+        return (end - start + 1440) % 1440;
+    }
+
     private String normalizeMeridiem(String marker) {
         if (marker == null) return "";
-        String value = marker.replace(".", "").toLowerCase(Locale.ROOT);
-        return value;
+
+        String value = marker.replace(".", "")
+            .toLowerCase(Locale.ROOT);
+
+        if (value.equals("am") ||
+                value.equals("morning") ||
+                value.equals("صبح") ||
+                value.equals("सुबह") ||
+                value.equals("midnight")) {
+            return "am";
+        }
+
+        if (value.equals("pm") ||
+                value.equals("afternoon") ||
+                value.equals("evening") ||
+                value.equals("night") ||
+                value.equals("noon") ||
+                value.equals("دوپہر") ||
+                value.equals("شام") ||
+                value.equals("رات") ||
+                value.equals("दोपहर") ||
+                value.equals("शाम") ||
+                value.equals("रात")) {
+            return "pm";
+        }
+
+        return "";
     }
 
     private int parseClockMinute(

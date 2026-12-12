@@ -74,6 +74,8 @@ public final class MemorySearchEngine {
                 String role = first.getRole();
                 StringBuilder context = new StringBuilder();
                 boolean inRange = false;
+                String matchedTimestamp = null;
+                String matchedSource = null;
                 int userMessageCount = 0;
                 int assistantMessageCount = 0;
 
@@ -96,6 +98,10 @@ public final class MemorySearchEngine {
 
                     if (range == null ||
                             range.includes(record.getTimestamp())) {
+                        if (matchedTimestamp == null) {
+                            matchedTimestamp = record.getTimestamp();
+                            matchedSource = record.getSourceFile();
+                        }
                         inRange = true;
                     }
                 }
@@ -120,6 +126,10 @@ public final class MemorySearchEngine {
 
                         if (range == null ||
                                 range.includes(reply.getTimestamp())) {
+                            if (matchedTimestamp == null) {
+                                matchedTimestamp = reply.getTimestamp();
+                                matchedSource = reply.getSourceFile();
+                            }
                             inRange = true;
                         }
                     }
@@ -139,9 +149,11 @@ public final class MemorySearchEngine {
 
                     if (score > 0) {
                         Candidate candidate = new Candidate();
-                        candidate.timestamp = first.getTimestamp();
+                        candidate.timestamp = matchedTimestamp == null
+                            ? first.getTimestamp() : matchedTimestamp;
                         candidate.context = context.toString();
-                        candidate.source = first.getSourceFile();
+                        candidate.source = matchedSource == null
+                            ? first.getSourceFile() : matchedSource;
                         candidate.score = score;
                         candidate.topic = identifyTopic(
                             safeQuery, candidate.context);
@@ -405,7 +417,34 @@ public final class MemorySearchEngine {
             return "safety";
         }
 
-        return "conversation topic";
+        String userContext = context == null ? "" : context;
+        int assistantStart = userContext.indexOf("\\nassistant:");
+
+        if (assistantStart >= 0) {
+            userContext = userContext.substring(0, assistantStart);
+        }
+
+        userContext = userContext.replaceFirst(
+            "(?i)^user:\\s*", "");
+
+        List<String> words = analyzer.keywords(userContext);
+        StringBuilder topic = new StringBuilder();
+
+        for (String word : words) {
+            if ("user".equals(word) || "assistant".equals(word)) {
+                continue;
+            }
+
+            if (topic.length() > 0) topic.append(" ");
+            topic.append(word);
+
+            if (topic.toString().split("\\s+").length >= 4) {
+                break;
+            }
+        }
+
+        return topic.length() == 0
+            ? "conversation" : topic.toString();
     }
 
     private String summarize(String context) {
