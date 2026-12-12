@@ -13,7 +13,7 @@ public final class MemoryContextBuilder {
 
     // Only locally matched conversations are sent to Gemini.
     // These are hard limits, not a full-memory export.
-    private static final int MAX_RESULTS = 12;
+    private static final int MAX_RESULTS = 3;
     private static final int MAX_ITEM_CHARS = 2200;
     private static final int MAX_TOTAL_CHARS = 16000;
 
@@ -81,6 +81,14 @@ public final class MemoryContextBuilder {
                 output.put("results", new JSONArray());
                 output.put("choices", selectedChoices);
                 output.put("memory_context", choiceContext.toString());
+                output.put(
+                "pagination_policy",
+                "Each page contains at most three unique matching conversations. " +
+                "When the user asks to continue or tell more, repeat the same " +
+                "search query and pass the exact next_offset from this result. " +
+                "Do not restart at offset zero. Continue only when asked, and " +
+                "stop when has_more is false."
+            );
                 output.put("context_policy",
                     "Several memories match. Present the numbered " +
                     "choices and ask the user which conversation they " +
@@ -171,6 +179,14 @@ public final class MemoryContextBuilder {
             output.put("results", selectedResults);
             output.put("choices", new JSONArray());
             output.put("memory_context", context.toString());
+            output.put(
+                "pagination_policy",
+                "Each page contains at most three unique matching conversations. " +
+                "When the user asks to continue or tell more, repeat the same " +
+                "search query and pass the exact next_offset from this result. " +
+                "Do not restart at offset zero. Continue only when asked, and " +
+                "stop when has_more is false."
+            );
 
             // Aggregate statistics describe only matching records.
             String[] statisticKeys = {
@@ -182,7 +198,11 @@ public final class MemoryContextBuilder {
                 "first_discussion",
                 "last_discussion",
                 "has_more",
-                "detailed_query"
+                "detailed_query",
+                "page_offset",
+                "page_size",
+                "next_offset",
+                "total_matches"
             };
 
             for (String key : statisticKeys) {

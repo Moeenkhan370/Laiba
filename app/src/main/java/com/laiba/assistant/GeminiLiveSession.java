@@ -408,9 +408,12 @@ public final class GeminiLiveSession {
                 "For every request to recall, check, find, or continue a past conversation, call search_daily_memory before answering. " +
                 "Use the user's request and available conversation context to create a clear, specific natural-language query. Include relevant topics, names, dates, and context when available. " +
                 "Preserve relative-time wording such as 'just now' or 'a minute ago' in the query. " +
+                "For the first search, use offset 0. When the user asks for another part or says tell me more, repeat the same query and pass the exact next_offset returned by the previous search. " +
+                "Each search returns at most three unique matching conversations. Do not skip, repeat, or restart earlier results. " +
+                "Continue only when the user asks; stop when has_more is false. " +
                 "Do not guess or answer from assumptions; rely only on returned memory results. " +
                 "If the request remains genuinely ambiguous after considering available context, ask one brief clarifying question before searching. " +
-                "If no match is returned, say the available daily memory has no matching record. " +
+                "If no match is returned or has_more is false after a continuation, clearly say there are no more matching conversations. " +
                 "Do not call for unrelated ordinary questions. Never use Favorites as a substitute for daily conversation memory.";
 
             // Laiba's creator identity and varied identity responses.
@@ -536,8 +539,16 @@ public final class GeminiLiveSession {
                 "A specific natural-language query derived from the user's request and available context. Include relevant topics, names, dates, and preserve relative-time wording."
             );
 
+            JSONObject memoryOffsetProperty = new JSONObject();
+            memoryOffsetProperty.put("type", "INTEGER");
+            memoryOffsetProperty.put(
+                "description",
+                "Zero-based page offset. Use 0 for the first search and the exact next_offset returned by the previous search when continuing."
+            );
+
             JSONObject memoryProperties = new JSONObject();
             memoryProperties.put("query", memoryQueryProperty);
+            memoryProperties.put("offset", memoryOffsetProperty);
 
             JSONObject memoryParameters = new JSONObject();
             memoryParameters.put("type", "OBJECT");
@@ -661,6 +672,8 @@ public final class GeminiLiveSession {
                         if ("search_daily_memory".equals(functionName)) {
                             JSONObject args = call.optJSONObject("args");
                             String query = args == null ? "" : args.optString("query", "");
+                            int offset = args == null ? 0
+                                : Math.max(0, args.optInt("offset", 0));
 
                             if (memoryRetriever == null || query.trim().isEmpty()) {
                                 JSONObject result = new JSONObject();
@@ -668,7 +681,7 @@ public final class GeminiLiveSession {
                                 result.put("message", "Daily memory search is unavailable or the query is empty.");
                                 sendMemorySearchFunctionResponse(callId, result);
                             } else {
-                                memoryRetriever.searchAsync(query,
+                                memoryRetriever.searchAsync(query, offset,
                                     new MemoryRetriever.Callback() {
                                         @Override public void onResult(JSONObject result) {
                                             sendMemorySearchFunctionResponse(callId, result);

@@ -32,8 +32,10 @@ public final class MemorySearchEngine {
         int assistantMessageCount;
     }
 
+    private static final int PAGE_SIZE = 3;
+
     public JSONObject search(
-            List<MemoryRecord> records, String query) {
+            List<MemoryRecord> records, String query, int offset) {
 
         JSONObject output = new JSONObject();
 
@@ -171,32 +173,36 @@ public final class MemorySearchEngine {
             JSONArray results = new JSONArray();
             JSONArray choices = new JSONArray();
 
-            // Avoid returning duplicate conversation contexts.
+            // Deduplicate the complete ranked list before applying the page offset.
+            List<Candidate> uniqueCandidates = new ArrayList<>();
             Set<String> seen = new HashSet<>();
 
             for (Candidate candidate : candidates) {
-                if (results.length() >= 12) break;
+                String key = candidate.source + "|" + candidate.context;
+                if (seen.add(key)) {
+                    uniqueCandidates.add(candidate);
+                }
+            }
 
-                String key = candidate.source + "|" +
-                    candidate.context;
+            int safeOffset = Math.max(
+                0, Math.min(offset, uniqueCandidates.size()));
+            int pageEnd = safeOffset +
+                Math.min(PAGE_SIZE, uniqueCandidates.size() - safeOffset);
 
-                if (!seen.add(key)) continue;
-
+            for (int index = safeOffset; index < pageEnd; index++) {
+                Candidate candidate = uniqueCandidates.get(index);
                 JSONObject item = new JSONObject();
 
                 item.put(
                     "date",
                     MemoryAnalyzer.readableDate(candidate.timestamp)
                 );
-
                 item.put("context", candidate.context);
                 item.put("source", candidate.source);
                 item.put("topic", candidate.topic);
-                item.put("user_message_count",
-                    candidate.userMessageCount);
+                item.put("user_message_count", candidate.userMessageCount);
                 item.put("assistant_message_count",
                     candidate.assistantMessageCount);
-
                 item.put(
                     "relevance",
                     Math.round(candidate.score * 10.0) / 10.0
@@ -204,6 +210,12 @@ public final class MemorySearchEngine {
 
                 results.put(item);
             }
+
+            output.put("page_offset", safeOffset);
+            output.put("page_size", results.length());
+            output.put("next_offset", pageEnd);
+            output.put("total_matches", uniqueCandidates.size());
+            output.put("has_more", uniqueCandidates.size() > pageEnd);
 
             if (results.length() == 0) {
                 output.put("status", "not_found");
@@ -229,6 +241,7 @@ public final class MemorySearchEngine {
             boolean detailedQuery = isDetailedQuery(safeQuery);
 
             boolean ambiguous =
+                offset <= 0 &&
                 !detailedQuery &&
                 second != null &&
                 firstScore > 0 &&
@@ -281,7 +294,7 @@ public final class MemorySearchEngine {
             String firstTimestamp = null;
             String lastTimestamp = null;
 
-            for (Candidate candidate : candidates) {
+            for (Candidate candidate : uniqueCandidates) {
                 totalUserMessages += candidate.userMessageCount;
                 totalAssistantMessages += candidate.assistantMessageCount;
 
@@ -296,12 +309,12 @@ public final class MemorySearchEngine {
                 }
             }
 
-            output.put("matched_conversations", candidates.size());
+            output.put("matched_conversations", uniqueCandidates.size());
             output.put("user_message_count", totalUserMessages);
             output.put("assistant_message_count", totalAssistantMessages);
             output.put("total_message_count",
                 totalUserMessages + totalAssistantMessages);
-            output.put("has_more", candidates.size() > 12);
+            output.put("has_more", uniqueCandidates.size() > pageEnd);
             output.put("detailed_query", detailedQuery);
 
             output.put("first_discussion",

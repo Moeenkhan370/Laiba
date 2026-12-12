@@ -25,7 +25,7 @@ public final class MemoryRetriever {
         this.appFilesDirectory = appFilesDirectory;
     }
 
-    public void searchAsync(final String query, final Callback callback) {
+    public void searchAsync(final String query, final int offset, final Callback callback) {
         if (callback == null) throw new IllegalArgumentException("Callback is required");
 
         final List<MemoryRecord> records = new ArrayList<>();
@@ -48,7 +48,7 @@ public final class MemoryRetriever {
             @Override public void onComplete(long recordsRead) {
                 try {
                     JSONObject searchResult =
-                        new MemorySearchEngine().search(records, query);
+                        new MemorySearchEngine().search(records, query, offset);
 
                     JSONObject compactContext =
                         new MemoryContextBuilder().build(searchResult);
