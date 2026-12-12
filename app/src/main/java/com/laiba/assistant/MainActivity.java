@@ -63,6 +63,7 @@ public class MainActivity extends Activity {
     private AudioInputManager audioInputManager;
     private AudioOutputManager audioOutputManager;
     private String geminiApiKey;
+    private android.media.MediaPlayer apiWelcomePlayer;
     private volatile boolean listening;
     private ConversationMemoryStore conversationMemoryStore;
     private FavoritesMemoryStore favoritesMemoryStore;
@@ -136,6 +137,7 @@ public class MainActivity extends Activity {
     }
 
     @Override protected void onDestroy() {
+        stopApiWelcomeAudio();
         stopListening();
 
         if (Build.VERSION.SDK_INT >= 33 && backCallback != null) {
@@ -733,9 +735,88 @@ public class MainActivity extends Activity {
         return GeminiLiveSession.verifyApiKey(apiKey);
     }
 
+
+    private void playApiWelcomeAudio() {
+        stopApiWelcomeAudio();
+
+        new Thread(() -> {
+            android.media.MediaPlayer player =
+                android.media.MediaPlayer.create(
+                    getApplicationContext(),
+                    R.raw.laiba_welcome
+                );
+
+            if (player == null) {
+                android.util.Log.e(
+                    "LAIBA_WELCOME_AUDIO",
+                    "Could not load welcome audio"
+                );
+                return;
+            }
+
+            runOnUiThread(() -> {
+                if (setupPage != 2 || isFinishing()) {
+                    player.release();
+                    return;
+                }
+
+                stopApiWelcomeAudio();
+                apiWelcomePlayer = player;
+
+                player.setOnCompletionListener(mp -> {
+                    if (apiWelcomePlayer == mp) {
+                        apiWelcomePlayer = null;
+                    }
+                    mp.release();
+                });
+
+                player.setOnErrorListener((mp, what, extra) -> {
+                    if (apiWelcomePlayer == mp) {
+                        apiWelcomePlayer = null;
+                    }
+                    mp.release();
+                    android.util.Log.e(
+                        "LAIBA_WELCOME_AUDIO",
+                        "Playback error: " + what + ", " + extra
+                    );
+                    return true;
+                });
+
+                try {
+                    player.start();
+                } catch (Exception error) {
+                    apiWelcomePlayer = null;
+                    player.release();
+                    android.util.Log.e(
+                        "LAIBA_WELCOME_AUDIO",
+                        "Could not start playback",
+                        error
+                    );
+                }
+            });
+        }, "LaibaWelcomeAudio").start();
+    }
+
+    private void stopApiWelcomeAudio() {
+        android.media.MediaPlayer player = apiWelcomePlayer;
+        apiWelcomePlayer = null;
+
+        if (player != null) {
+            try {
+                player.stop();
+            } catch (Exception ignored) {
+            }
+            try {
+                player.release();
+            } catch (Exception ignored) {
+            }
+        }
+    }
+
     private void showApiKeyPage() {
         setupPage = 2;
         base();
+        playApiWelcomeAudio();
         authHeader("GEMINI API SETUP");
 
         gap(page, dp(30));
@@ -778,8 +859,17 @@ public class MainActivity extends Activity {
 
         gap(card, dp(15));
 
-        TextView continueButton = pill("Verify & Continue", blue);
-        card.addView(continueButton,
+        LinearLayout apiActions = row();
+
+        TextView connectButton = pill("Connect API Key", blue);
+        apiActions.addView(connectButton,
+            new LinearLayout.LayoutParams(0, -2, 1));
+
+        TextView getApiButton = pill("Get API Key", blue);
+        apiActions.addView(getApiButton,
+            new LinearLayout.LayoutParams(0, -2, 1));
+
+        card.addView(apiActions,
             new LinearLayout.LayoutParams(-1, -2));
 
         TextView status = text("", 12, 0xffaab8df, false);
@@ -791,7 +881,7 @@ public class MainActivity extends Activity {
         page.addView(text("Encrypted Android private storage",
             11, 0xff8296c2, false));
 
-        continueButton.setOnClickListener(v -> {
+        connectButton.setOnClickListener(v -> {
             String key = keyInput.getText().toString().trim();
 
             if (key.isEmpty() || key.length() < 20) {
@@ -806,14 +896,14 @@ public class MainActivity extends Activity {
                 return;
             }
 
-            continueButton.setEnabled(false);
+            connectButton.setEnabled(false);
             status.setText("Verifying with Google...");
 
             new Thread(() -> {
                 try {
                     if (!verifyGoogleApiKey(key)) {
                         runOnUiThread(() -> {
-                            continueButton.setEnabled(true);
+                            connectButton.setEnabled(true);
                             status.setText(
                                 "Google rejected this API key.");
                         });
@@ -837,7 +927,7 @@ public class MainActivity extends Activity {
 
                 } catch (Exception e) {
                     runOnUiThread(() -> {
-                        continueButton.setEnabled(true);
+                        connectButton.setEnabled(true);
                         String detail = e.getMessage();
                         if (detail == null || detail.trim().isEmpty()) {
                             detail = "Unknown error";
@@ -850,6 +940,26 @@ public class MainActivity extends Activity {
                 }
             }).start();
         });
+
+        getApiButton.setOnClickListener(v -> {
+            android.content.Intent intent =
+                new android.content.Intent(
+                    android.content.Intent.ACTION_VIEW,
+                    android.net.Uri.parse(
+                        "https://aistudio.google.com/app/apikey"
+                    )
+                );
+
+            intent.setPackage("com.android.chrome");
+
+            try {
+                startActivity(intent);
+            } catch (android.content.ActivityNotFoundException error) {
+                intent.setPackage(null);
+                startActivity(intent);
+            }
+        });
+
     }
 
 
@@ -861,6 +971,7 @@ public class MainActivity extends Activity {
 
 
     private void showCallScreen() {
+        stopApiWelcomeAudio();
         setupPage = 3;
         getWindow().setStatusBarColor(bg);
         getWindow().setNavigationBarColor(bg);
@@ -1897,6 +2008,7 @@ public class MainActivity extends Activity {
         if (setupPage == 3) {
             exitApplication();
         } else if (setupPage == 2) {
+            stopApiWelcomeAudio();
             showVerification();
         } else if (setupPage == 0) {
             // Verification cannot be bypassed.
