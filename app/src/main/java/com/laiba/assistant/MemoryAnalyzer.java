@@ -177,6 +177,11 @@ public final class MemoryAnalyzer {
         Calendar start = (Calendar) now.clone();
         Calendar end = (Calendar) now.clone();
 
+        DateRange clockRange = clockTimeRange(q, now);
+        if (clockRange != null) {
+            return clockRange;
+        }
+
         Matcher explicit = Pattern.compile(
             "\\b(20\\d{2}-\\d{2}-\\d{2})\\b"
         ).matcher(q);
@@ -333,6 +338,132 @@ public final class MemoryAnalyzer {
         }
 
         return null;
+    }
+
+    private DateRange clockTimeRange(String q, Calendar now) {
+        String cleanQuery = q.replaceAll(
+            "\\b20\\d{2}-\\d{2}-\\d{2}\\b", " ");
+
+        Matcher matcher = Pattern.compile(
+            "(?<!\\d)(\\d{1,2})(?::(\\d{2}))?\\s*" +
+            "(a\\.?m\\.?|p\\.?m\\.?)?\\s*" +
+            "(?:to|until|through|and|[-–—]|سے|تک|से|तक)\\s*" +
+            "(\\d{1,2})(?::(\\d{2}))?\\s*" +
+            "(a\\.?m\\.?|p\\.?m\\.?)?(?!\\d)",
+            Pattern.CASE_INSENSITIVE
+        ).matcher(cleanQuery);
+
+        if (!matcher.find()) return null;
+
+        int firstHour = Integer.parseInt(matcher.group(1));
+        int secondHour = Integer.parseInt(matcher.group(4));
+
+        String firstMarker = normalizeMeridiem(matcher.group(3));
+        String secondMarker = normalizeMeridiem(matcher.group(7));
+
+        if (firstMarker.isEmpty() && !secondMarker.isEmpty()) {
+            if (firstHour == 12 || firstHour <= secondHour) {
+                firstMarker = secondMarker;
+            } else {
+                firstMarker = "pm".equals(secondMarker) ? "am" : "pm";
+            }
+        }
+
+        if (secondMarker.isEmpty() && !firstMarker.isEmpty()) {
+            secondMarker = firstMarker;
+        }
+
+        int startMinute = parseClockMinute(
+            matcher.group(1), matcher.group(2), firstMarker);
+        int endMinute = parseClockMinute(
+            matcher.group(4), matcher.group(5), secondMarker);
+
+        if (startMinute < 0 || endMinute < 0) return null;
+
+        Calendar rangeStart = (Calendar) now.clone();
+
+        Matcher explicitDate = Pattern.compile(
+            "\\b(20\\d{2}-\\d{2}-\\d{2})\\b"
+        ).matcher(q);
+
+        if (explicitDate.find()) {
+            try {
+                SimpleDateFormat fmt =
+                    new SimpleDateFormat("yyyy-MM-dd", Locale.US);
+                fmt.setLenient(false);
+                Date date = fmt.parse(explicitDate.group(1));
+                if (date == null) return null;
+                rangeStart.setTime(date);
+            } catch (Exception ignored) {
+                return null;
+            }
+        } else if (q.contains("yesterday") ||
+                q.contains("گزشتہ روز") ||
+                q.contains("گزشتہ رات") ||
+                q.contains("پچھلی رات") ||
+                q.contains("کل رات") ||
+                q.contains("कल") ||
+                q.contains("पिछली रात") ||
+                q.contains("last night") ||
+                q.contains("last evening")) {
+            rangeStart.add(Calendar.DAY_OF_YEAR, -1);
+        }
+
+        rangeStart.set(Calendar.HOUR_OF_DAY, startMinute / 60);
+        rangeStart.set(Calendar.MINUTE, startMinute % 60);
+        rangeStart.set(Calendar.SECOND, 0);
+        rangeStart.set(Calendar.MILLISECOND, 0);
+
+        Calendar rangeEnd = (Calendar) rangeStart.clone();
+
+        if (endMinute < startMinute) {
+            rangeEnd.add(Calendar.DAY_OF_YEAR, 1);
+        }
+
+        rangeEnd.set(Calendar.HOUR_OF_DAY, endMinute / 60);
+        rangeEnd.set(Calendar.MINUTE, endMinute % 60);
+        rangeEnd.set(Calendar.SECOND, 59);
+        rangeEnd.set(Calendar.MILLISECOND, 999);
+
+        return new DateRange(
+            rangeStart.getTimeInMillis(),
+            rangeEnd.getTimeInMillis()
+        );
+    }
+
+    private String normalizeMeridiem(String marker) {
+        if (marker == null) return "";
+        String value = marker.replace(".", "").toLowerCase(Locale.ROOT);
+        return value;
+    }
+
+    private int parseClockMinute(
+            String hourText, String minuteText, String meridiem) {
+        try {
+            int hour = Integer.parseInt(hourText);
+            int minute = minuteText == null
+                ? 0 : Integer.parseInt(minuteText);
+
+            if (minute < 0 || minute > 59) return -1;
+
+            if (meridiem == null || meridiem.isEmpty()) {
+                if (hour < 0 || hour > 23) return -1;
+            } else {
+                if (hour < 1 || hour > 12) return -1;
+
+                if ("pm".equals(meridiem)) {
+                    if (hour != 12) hour += 12;
+                } else if ("am".equals(meridiem)) {
+                    if (hour == 12) hour = 0;
+                } else {
+                    return -1;
+                }
+            }
+
+            return hour * 60 + minute;
+        } catch (NumberFormatException ignored) {
+            return -1;
+        }
     }
 
     private DateRange relativeTimeRange(String q, long nowMillis) {
