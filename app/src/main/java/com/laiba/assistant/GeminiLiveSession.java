@@ -407,14 +407,14 @@ public final class GeminiLiveSession {
 
             String dailyMemoryInstruction =
                 "\n\nDAILY MEMORY RECALL: " +
-                "For every request to recall, check, find, or continue a past conversation, call search_daily_memory before answering. " +
-                "Use the user's request and available conversation context to create a clear, specific natural-language query. Include relevant topics, names, dates, and context when available. " +
+                "For every request to search, retrieve, recall, check, find, or continue a past conversation, call search_daily_memory before answering, whether the user identifies it by topic, date, time, or time range. " +
+                "Build a clear natural-language query from the user's actual request. If a topic is provided, search using that topic and relevant names or context. If a date, time, or time range is provided, search using that date and time information. If both are provided, use both. Include only relevant details; do not add unrelated assumptions from the current conversation. " +
                 "Preserve relative-time wording such as 'just now' or 'a minute ago' in the query. " +
                 "For the first search, use offset 0. When the user asks for another part or says tell me more, repeat the same query and pass the exact next_offset returned by the previous search. " +
                 "Each search returns at most three unique matching conversations. Do not skip, repeat, or restart earlier results. " +
                 "Continue only when the user asks; stop when has_more is false. " +
                 "Do not guess or answer from assumptions; rely only on returned memory results. " +
-                "If the request remains genuinely ambiguous after considering available context, ask one brief clarifying question before searching. " +
+                "Do not ask for a topic before searching. If the user provides a topic, search by topic; if the user provides a date, time, or time range, search by date and time; if both are provided, combine them. If details are incomplete, search with the available information first and ask a brief clarification only if needed to interpret the date or time. " +
                 "If no match is returned or has_more is false after a continuation, clearly say there are no more matching conversations. " +
                 "Do not call for unrelated ordinary questions. Never use Favorites as a substitute for daily conversation memory.";
 
