@@ -142,6 +142,11 @@ public class MainActivity extends Activity {
         stopApiWelcomeAudio();
         stopListening();
 
+        ConversationMemoryStore memoryStore = conversationMemoryStore;
+        if (memoryStore != null) {
+            memoryStore.awaitPendingWrites();
+        }
+
         if (Build.VERSION.SDK_INT >= 33 && backCallback != null) {
             getOnBackInvokedDispatcher()
                 .unregisterOnBackInvokedCallback(backCallback);

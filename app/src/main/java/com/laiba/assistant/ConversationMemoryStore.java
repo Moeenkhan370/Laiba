@@ -14,6 +14,7 @@ import java.text.SimpleDateFormat;
 import java.util.Date;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 
 public final class ConversationMemoryStore {
     private static final String TAG = "LAIBA_MEMORY";
@@ -101,13 +102,14 @@ public final class ConversationMemoryStore {
                     day + ".jsonl"
                 );
 
-                try (BufferedWriter output = new BufferedWriter(
-                        new OutputStreamWriter(
-                            new FileOutputStream(dailyFile, true),
-                            "UTF-8"
-                        ))) {
+                try (FileOutputStream fileOutput =
+                        new FileOutputStream(dailyFile, true);
+                     BufferedWriter output = new BufferedWriter(
+                        new OutputStreamWriter(fileOutput, "UTF-8"))) {
                     output.write(entry.toString());
                     output.newLine();
+                    output.flush();
+                    fileOutput.getFD().sync();
                 }
 
                 Log.i(TAG, "Saved " + role + " transcript to " + day);
@@ -115,6 +117,17 @@ public final class ConversationMemoryStore {
                 Log.e(TAG, "Unable to save conversation memory", error);
             }
         });
+    }
+
+    public void awaitPendingWrites() {
+        try {
+            writer.submit(() -> {}).get(10, TimeUnit.SECONDS);
+        } catch (InterruptedException error) {
+            Thread.currentThread().interrupt();
+            Log.e(TAG, "Interrupted while waiting for memory writes", error);
+        } catch (Exception error) {
+            Log.e(TAG, "Unable to finish pending memory writes", error);
+        }
     }
 
     private void pruneOldFiles() {

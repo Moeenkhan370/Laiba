@@ -251,6 +251,7 @@ public final class GeminiLiveSession {
                         Log.e(TAG, "WS_FAILURE http=" +
                             (response == null ? "none" : response.code()) +
                             " error=" + safeMessage(error));
+                        flushPendingTranscriptions();
                         ready = false;
 
                         if (!disconnecting) {
@@ -269,6 +270,7 @@ public final class GeminiLiveSession {
                             int code,
                             String reason) {
                         Log.w(TAG, "WS_CLOSED code=" + code + " reason=" + reason);
+                        flushPendingTranscriptions();
                         ready = false;
                         cleanup();
 
@@ -821,10 +823,9 @@ public final class GeminiLiveSession {
                 );
             }
 
-            // Barge-in: discard unfinished transcript buffers.
+            // Preserve partial messages when an interruption occurs.
             if (serverContent.optBoolean("interrupted", false)) {
-                inputTranscriptBuffer.setLength(0);
-                outputTranscriptBuffer.setLength(0);
+                flushPendingTranscriptions();
 
                 Log.i(TAG, "SERVER_INTERRUPTED");
                 listener.onInterrupted();
@@ -858,8 +859,7 @@ public final class GeminiLiveSession {
             }
 
             if (serverContent.optBoolean("turnComplete", false)) {
-                flushTranscription(inputTranscriptBuffer, true);
-                flushTranscription(outputTranscriptBuffer, false);
+                flushPendingTranscriptions();
 
                 Log.i(TAG, "SERVER_TURN_COMPLETE");
                 listener.onTurnComplete();
@@ -875,7 +875,12 @@ public final class GeminiLiveSession {
         }
     }
 
-    private void appendTranscription(
+    private synchronized void flushPendingTranscriptions() {
+        flushTranscription(inputTranscriptBuffer, true);
+        flushTranscription(outputTranscriptBuffer, false);
+    }
+
+    private synchronized void appendTranscription(
             JSONObject transcription,
             StringBuilder buffer,
             boolean user) {
@@ -891,7 +896,7 @@ public final class GeminiLiveSession {
         }
     }
 
-    private void flushTranscription(
+    private synchronized void flushTranscription(
             StringBuilder buffer,
             boolean user) {
 
@@ -1036,6 +1041,9 @@ public final class GeminiLiveSession {
 
         disconnecting = true;
         ready = false;
+
+        // Save both pending transcripts before closing the connection.
+        flushPendingTranscriptions();
 
         WebSocket current = socket;
 
