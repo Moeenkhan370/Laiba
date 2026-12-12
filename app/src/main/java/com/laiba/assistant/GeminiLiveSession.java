@@ -406,17 +406,20 @@ public final class GeminiLiveSession {
                 "";
 
             String dailyMemoryInstruction =
-                "\n\nDAILY MEMORY RECALL: " +
-                "For every request to search, retrieve, recall, check, find, or continue a past conversation, call search_daily_memory before answering, whether the user identifies it by topic, date, time, or time range. " +
-                "Build a clear natural-language query from the user's actual request. If a topic is provided, search using that topic and relevant names or context. If a date, time, or time range is provided, search using that date and time information. If both are provided, use both. Include only relevant details; do not add unrelated assumptions from the current conversation. " +
-                "Preserve relative-time wording such as 'just now' or 'a minute ago' in the query. " +
-                "For the first search, use offset 0. When the user asks for another part or says tell me more, repeat the same query and pass the exact next_offset returned by the previous search. " +
-                "Each search returns at most three unique matching conversations. Do not skip, repeat, or restart earlier results. " +
-                "Continue only when the user asks; stop when has_more is false. " +
-                "Do not guess or answer from assumptions; rely only on returned memory results. " +
-                "Do not ask for a topic before searching. If the user provides a topic, search by topic; if the user provides a date, time, or time range, search by date and time; if both are provided, combine them. If details are incomplete, search with the available information first and ask a brief clarification only if needed to interpret the date or time. " +
-                "If no match is returned or has_more is false after a continuation, clearly say there are no more matching conversations. " +
-                "Do not call for unrelated ordinary questions. Never use Favorites as a substitute for daily conversation memory.";
+                "\n\nDAILY MEMORY RECALL:\n" +
+                String.join("\n", new String[] {
+                    "صارف کی درخواست کے مطابق گزشتہ 30 دن کی روزانہ میموری تلاش کرو۔",
+                    "1. اگر صارف موضوع بتائے تو اسی موضوع سے متعلق گفتگو تلاش کرو۔",
+                    "2. اگر صارف تاریخ بتائے تو اسی تاریخ کی گفتگو تلاش کرو۔",
+                    "3. اگر صارف وقت یا وقت کی حد بتائے تو اسی وقت کے مطابق گفتگو تلاش کرو۔",
+                    "4. اگر صارف موضوع، تاریخ اور وقت ایک ساتھ بتائے تو ان سب کے مطابق تلاش کرو۔",
+                    "5. سرچ میں صارف کے بتائے ہوئے موضوع، تاریخ اور وقت کو برقرار رکھو۔ اپنی طرف سے کوئی اضافی موضوع یا غیر متعلقہ الفاظ شامل نہ کرو۔",
+                    "6. نتائج میں متعلقہ گفتگو کی تاریخ، وقت اور موضوع دکھاؤ۔ دستیاب گفتگو کی تفصیل بھی فراہم کرو۔",
+                    "7. ایک وقت میں زیادہ سے زیادہ تین منفرد گفتگوئیں دکھاؤ۔ مزید نتائج کے لیے پچھلا سرچ سوال اور واپس ملنے والا اگلا آفسیٹ استعمال کرو۔",
+                    "8. پہلے دکھائے گئے نتائج دوبارہ نہ دکھاؤ۔ مزید تلاش صرف صارف کے کہنے پر کرو۔",
+                    "9. صرف میموری میں موجود معلومات استعمال کرو۔ کوئی نتیجہ خود سے نہ بناؤ۔",
+                    "10. اگر کوئی متعلقہ گفتگو نہ ملے تو واضح طور پر بتاؤ کہ میموری نہیں ملی۔"
+                });
 
             // Laiba's creator identity and varied identity responses.
             JSONObject systemInstruction = new JSONObject();
@@ -528,9 +531,7 @@ public final class GeminiLiveSession {
             memoryQueryFunction.put("name", "search_daily_memory");
             memoryQueryFunction.put(
                 "description",
-                "Search only the user's local last-30-day daily memory for past-conversation recall. " +
-                "Use for requests to recall, check, find, or continue an earlier conversation. " +
-                "Never access Favorites through this tool."
+                "Search the user's last 30 days of daily conversation memory when the user asks to find or recall a past conversation. Return up to three unique matching conversations."
             );
             memoryQueryFunction.put("behavior", "NON_BLOCKING");
 
@@ -538,14 +539,14 @@ public final class GeminiLiveSession {
             memoryQueryProperty.put("type", "STRING");
             memoryQueryProperty.put(
                 "description",
-                "A specific natural-language query derived from the user's request and available context. Include relevant topics, names, dates, and preserve relative-time wording."
+                "Use only the topic, date, and time or time range stated by the user. Preserve the user's exact search details. Do not add extra topics or unrelated words."
             );
 
             JSONObject memoryOffsetProperty = new JSONObject();
             memoryOffsetProperty.put("type", "INTEGER");
             memoryOffsetProperty.put(
                 "description",
-                "Zero-based page offset. Use 0 for the first search and the exact next_offset returned by the previous search when continuing."
+                "Use 0 for the first search. For more results requested by the user, use the exact next_offset returned by the previous search."
             );
 
             JSONObject memoryProperties = new JSONObject();
