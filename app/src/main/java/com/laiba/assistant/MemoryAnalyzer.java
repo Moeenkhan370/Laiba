@@ -125,26 +125,15 @@ public final class MemoryAnalyzer {
     public static final class DateRange {
         public final long start;
         public final long end;
-        private final long alternateStart;
-        private final long alternateEnd;
 
         DateRange(long start, long end) {
-            this(start, end, Long.MIN_VALUE, Long.MIN_VALUE);
-        }
-
-        DateRange(long start, long end,
-                long alternateStart, long alternateEnd) {
             this.start = start;
             this.end = end;
-            this.alternateStart = alternateStart;
-            this.alternateEnd = alternateEnd;
         }
 
         public boolean includes(String timestamp) {
             long value = parseTimestamp(timestamp);
-
-            return (value >= start && value <= end) ||
-                (value >= alternateStart && value <= alternateEnd);
+            return value >= start && value <= end;
         }
     }
 
@@ -388,8 +377,7 @@ public final class MemoryAnalyzer {
         String marker =
             "(?:a\\.?m\\.?|p\\.?m\\.?|morning|afternoon|evening|" +
             "night|noon|midnight|صبح|دوپہر|شام|رات|" +
-            "सुबह|दोपहर|शाम|रात|" +
-            "subah|savere|shaam|sham|dopahar|raat)";
+            "सुबह|दोपहर|शाम|रात)";
 
         String clockNumber =
             "(?:\\d{1,2}|zero|one|two|three|four|five|six|seven|" +
@@ -412,10 +400,7 @@ public final class MemoryAnalyzer {
             Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE
         ).matcher(cleanQuery);
 
-        if (!matcher.find()) {
-            return singleClockTimeRange(
-                cleanQuery, q, now, marker, clock);
-        }
+        if (!matcher.find()) return null;
 
         String firstPrefix = normalizeMeridiem(matcher.group(1));
         String firstSuffix = normalizeMeridiem(matcher.group(4));
@@ -426,23 +411,6 @@ public final class MemoryAnalyzer {
             ? firstPrefix : firstSuffix;
         String secondMarker = secondSuffix.isEmpty()
             ? secondPrefix : secondSuffix;
-
-        boolean explicitDaypart =
-            !firstMarker.isEmpty() || !secondMarker.isEmpty();
-
-        String queryDaypart = queryMeridiem(q);
-
-        if (!explicitDaypart && !queryDaypart.isEmpty()) {
-            firstMarker = queryDaypart;
-            secondMarker = queryDaypart;
-        }
-
-        boolean searchBothPeriods =
-            !explicitDaypart && queryDaypart.isEmpty() &&
-            parseClockNumber(matcher.group(2)) >= 1 &&
-            parseClockNumber(matcher.group(2)) <= 12 &&
-            parseClockNumber(matcher.group(6)) >= 1 &&
-            parseClockNumber(matcher.group(6)) <= 12;
 
         int[] times = resolveClockRange(
             matcher.group(2), matcher.group(3), firstMarker,
@@ -509,154 +477,10 @@ public final class MemoryAnalyzer {
         rangeEnd.set(Calendar.SECOND, 59);
         rangeEnd.set(Calendar.MILLISECOND, 999);
 
-        return buildClockRange(
-            rangeStart, startMinute, endMinute, searchBothPeriods);
-    }
-
-    private DateRange singleClockTimeRange(
-            String cleanQuery, String q, Calendar now,
-            String marker, String clock) {
-
-        Matcher matcher = Pattern.compile(
-            clock,
-            Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE
-        ).matcher(cleanQuery);
-
-        if (!matcher.find()) return null;
-
-        String prefix = normalizeMeridiem(matcher.group(1));
-        String suffix = normalizeMeridiem(matcher.group(4));
-        String daypart = suffix.isEmpty() ? prefix : suffix;
-
-        if (daypart.isEmpty()) {
-            daypart = queryMeridiem(q);
-        }
-
-        int hour = parseClockNumber(matcher.group(2));
-        if (hour < 0) return null;
-
-        int minute = matcher.group(3) == null
-            ? 0 : Integer.parseInt(matcher.group(3));
-
-        int startMinute = parseClockMinute(
-            matcher.group(2), matcher.group(3), daypart);
-
-        if (startMinute < 0) return null;
-
-        boolean both = daypart.isEmpty() &&
-            hour >= 1 && hour <= 12;
-
-        int endMinute = startMinute +
-            (matcher.group(3) == null ? 59 : 0);
-
-        Calendar date = (Calendar) now.clone();
-
-        Matcher explicitDate = Pattern.compile(
-            "\\b(20\\d{2}-\\d{2}-\\d{2})\\b"
-        ).matcher(q);
-
-        if (explicitDate.find()) {
-            try {
-                SimpleDateFormat fmt =
-                    new SimpleDateFormat("yyyy-MM-dd", Locale.US);
-                fmt.setLenient(false);
-                Date parsed = fmt.parse(explicitDate.group(1));
-                if (parsed == null) return null;
-                date.setTime(parsed);
-            } catch (Exception error) {
-                return null;
-            }
-        } else if (
-            q.contains("tomorrow") ||
-            q.contains("آنے والا کل") ||
-            q.contains("اگلا دن") ||
-            q.contains("आने वाला कल")) {
-            date.add(Calendar.DAY_OF_YEAR, 1);
-        } else if (
-            q.contains("yesterday") ||
-            q.contains("کل") ||
-            q.contains("گزشتہ روز") ||
-            q.contains("कल")) {
-            date.add(Calendar.DAY_OF_YEAR, -1);
-        }
-
-        return buildClockRange(date, startMinute, endMinute, both);
-    }
-
-    private DateRange buildClockRange(
-            Calendar base, int startMinute, int endMinute,
-            boolean includeAlternate) {
-
-        Calendar day = (Calendar) base.clone();
-        day.set(Calendar.HOUR_OF_DAY, 0);
-        day.set(Calendar.MINUTE, 0);
-        day.set(Calendar.SECOND, 0);
-        day.set(Calendar.MILLISECOND, 0);
-
-        Calendar firstStart = (Calendar) day.clone();
-        firstStart.add(Calendar.MINUTE, startMinute);
-
-        Calendar firstEnd = (Calendar) day.clone();
-        if (endMinute < startMinute) {
-            firstEnd.add(Calendar.DAY_OF_YEAR, 1);
-        }
-        firstEnd.add(Calendar.MINUTE, endMinute);
-        firstEnd.set(Calendar.SECOND, 59);
-        firstEnd.set(Calendar.MILLISECOND, 999);
-
-        if (!includeAlternate) {
-            return new DateRange(
-                firstStart.getTimeInMillis(),
-                firstEnd.getTimeInMillis());
-        }
-
-        int alternateStart = (startMinute + 720) % 1440;
-        int alternateEnd = (endMinute + 720) % 1440;
-
-        Calendar secondStart = (Calendar) day.clone();
-        secondStart.add(Calendar.MINUTE, alternateStart);
-
-        Calendar secondEnd = (Calendar) day.clone();
-        if (alternateEnd < alternateStart) {
-            secondEnd.add(Calendar.DAY_OF_YEAR, 1);
-        }
-        secondEnd.add(Calendar.MINUTE, alternateEnd);
-        secondEnd.set(Calendar.SECOND, 59);
-        secondEnd.set(Calendar.MILLISECOND, 999);
-
         return new DateRange(
-            firstStart.getTimeInMillis(),
-            firstEnd.getTimeInMillis(),
-            secondStart.getTimeInMillis(),
-            secondEnd.getTimeInMillis()
+            rangeStart.getTimeInMillis(),
+            rangeEnd.getTimeInMillis()
         );
-    }
-
-    private String queryMeridiem(String q) {
-        boolean morning =
-            q.contains("morning") ||
-            q.contains("صبح") ||
-            q.contains("सुबह") ||
-            q.contains("subah") ||
-            q.contains("savere");
-
-        boolean evening =
-            q.contains("afternoon") ||
-            q.contains("evening") ||
-            q.contains("night") ||
-            q.contains("دوپہر") ||
-            q.contains("شام") ||
-            q.contains("رات") ||
-            q.contains("दोपहर") ||
-            q.contains("शाम") ||
-            q.contains("रात") ||
-            q.contains("dopahar") ||
-            q.contains("shaam") ||
-            q.contains("sham") ||
-            q.contains("raat");
-
-        if (morning == evening) return "";
-        return morning ? "am" : "pm";
     }
 
     private int[] resolveClockRange(
@@ -761,8 +585,6 @@ public final class MemoryAnalyzer {
                 value.equals("morning") ||
                 value.equals("صبح") ||
                 value.equals("सुबह") ||
-                value.equals("subah") ||
-                value.equals("savere") ||
                 value.equals("midnight")) {
             return "am";
         }
@@ -777,11 +599,7 @@ public final class MemoryAnalyzer {
                 value.equals("رات") ||
                 value.equals("दोपहर") ||
                 value.equals("शाम") ||
-                value.equals("रात") ||
-                value.equals("dopahar") ||
-                value.equals("shaam") ||
-                value.equals("sham") ||
-                value.equals("raat")) {
+                value.equals("रात")) {
             return "pm";
         }
 
