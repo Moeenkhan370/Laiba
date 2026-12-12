@@ -113,11 +113,43 @@ public class MainActivity extends Activity {
 
 
 
+
+    private void seedSearchTestMessages() {
+        android.content.SharedPreferences prefs =
+            getSharedPreferences("laiba_search_test_seed", MODE_PRIVATE);
+
+        if (prefs.getBoolean("seeded", false)) return;
+
+        String[][] messages = {
+            {"USER", "Please save this test fact: the blue notebook tracking code is ORBIT742 and it is kept in the study drawer."},
+            {"LAIBA", "I saved it: the blue notebook tracking code is ORBIT742 and the notebook is in the study drawer."},
+
+            {"USER", "My desk cactus is named Mino, and I bought it from a plant shop in Multan."},
+            {"LAIBA", "Your cactus is named Mino, and you bought it from a plant shop in Multan."},
+
+            {"USER", "My weekend recipe choice is lemon rice with roasted almonds, instead of pasta."},
+            {"LAIBA", "I saved your weekend recipe choice: lemon rice with roasted almonds, not pasta."},
+
+            {"USER", "The spare phone charger is inside the grey travel pouch on the top shelf."},
+            {"LAIBA", "Your spare phone charger is in the grey travel pouch on the top shelf."},
+
+            {"USER", "My reading list starts with The Silent Patient and then Atomic Habits."},
+            {"LAIBA", "Your reading list starts with The Silent Patient, followed by Atomic Habits."}
+        };
+
+        for (String[] message : messages) {
+            conversationMemoryStore.append(message[0], message[1]);
+        }
+
+        prefs.edit().putBoolean("seeded", true).commit();
+    }
+
     @Override public void onCreate(Bundle b) {
         super.onCreate(b);
         conversationMemoryStore = new ConversationMemoryStore(getFilesDir());
         favoritesMemoryStore = new FavoritesMemoryStore(getFilesDir());
         memoryRetriever = new MemoryRetriever(getFilesDir());
+        seedSearchTestMessages();
         getWindow().setStatusBarColor(bg);
         getWindow().setNavigationBarColor(bg);
 
