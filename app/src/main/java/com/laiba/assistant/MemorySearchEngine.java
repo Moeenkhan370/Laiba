@@ -6,9 +6,7 @@ import org.json.JSONObject;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
-import java.util.HashSet;
 import java.util.List;
-import java.util.Set;
 
 /**
  * Local conversation memory search and ranking engine.
@@ -173,24 +171,13 @@ public final class MemorySearchEngine {
             JSONArray results = new JSONArray();
             JSONArray choices = new JSONArray();
 
-            // Deduplicate the complete ranked list before applying the page offset.
-            List<Candidate> uniqueCandidates = new ArrayList<>();
-            Set<String> seen = new HashSet<>();
-
-            for (Candidate candidate : candidates) {
-                String key = candidate.source + "|" + candidate.context;
-                if (seen.add(key)) {
-                    uniqueCandidates.add(candidate);
-                }
-            }
-
             int safeOffset = Math.max(
-                0, Math.min(offset, uniqueCandidates.size()));
+                0, Math.min(offset, candidates.size()));
             int pageEnd = safeOffset +
-                Math.min(PAGE_SIZE, uniqueCandidates.size() - safeOffset);
+                Math.min(PAGE_SIZE, candidates.size() - safeOffset);
 
             for (int index = safeOffset; index < pageEnd; index++) {
-                Candidate candidate = uniqueCandidates.get(index);
+                Candidate candidate = candidates.get(index);
                 JSONObject item = new JSONObject();
 
                 item.put(
@@ -214,8 +201,8 @@ public final class MemorySearchEngine {
             output.put("page_offset", safeOffset);
             output.put("page_size", results.length());
             output.put("next_offset", pageEnd);
-            output.put("total_matches", uniqueCandidates.size());
-            output.put("has_more", uniqueCandidates.size() > pageEnd);
+            output.put("total_matches", candidates.size());
+            output.put("has_more", candidates.size() > pageEnd);
 
             if (results.length() == 0) {
                 output.put("status", "not_found");
@@ -295,7 +282,7 @@ public final class MemorySearchEngine {
             String firstTimestamp = null;
             String lastTimestamp = null;
 
-            for (Candidate candidate : uniqueCandidates) {
+            for (Candidate candidate : candidates) {
                 totalUserMessages += candidate.userMessageCount;
                 totalAssistantMessages += candidate.assistantMessageCount;
 
@@ -310,12 +297,12 @@ public final class MemorySearchEngine {
                 }
             }
 
-            output.put("matched_conversations", uniqueCandidates.size());
+            output.put("matched_conversations", candidates.size());
             output.put("user_message_count", totalUserMessages);
             output.put("assistant_message_count", totalAssistantMessages);
             output.put("total_message_count",
                 totalUserMessages + totalAssistantMessages);
-            output.put("has_more", uniqueCandidates.size() > pageEnd);
+            output.put("has_more", candidates.size() > pageEnd);
             output.put("detailed_query", detailedQuery);
 
             output.put("first_discussion",
