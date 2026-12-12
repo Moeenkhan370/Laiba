@@ -379,10 +379,17 @@ public final class MemoryAnalyzer {
             "night|noon|midnight|صبح|دوپہر|شام|رات|" +
             "सुबह|दोपहर|शाम|रात)";
 
+        String clockNumber =
+            "(?:\\d{1,2}|zero|one|two|three|four|five|six|seven|" +
+            "eight|nine|ten|eleven|twelve|" +
+            "صفر|ایک|دو|تین|چار|پانچ|چھ|چھہ|سات|آٹھ|نو|دس|گیارہ|بارہ|" +
+            "शून्य|एक|दो|तीन|चार|पांच|पाँच|छह|छः|सात|आठ|नौ|दस|ग्यारह|बारह)";
+
         String clock =
-            "(?<![\\p{L}\\p{N}])(\\d{1,2})(?::(\\d{2}))?" +
-            "\\s*(?:in\\s+the\\s+)?(" + marker + ")?" +
-            "\\s*(?:بجے|बजे)?";
+            "(?<![\\p{L}\\p{N}])(?:(" + marker + ")\\s*)?(" +
+            clockNumber + ")(?::(\\d{2}))?" +
+            "\\s*(?:بجے|बजे)?\\s*(?:in\\s+the\\s+)?(" +
+            marker + ")?\\s*(?:بجے|बजे)?";
 
         Matcher matcher = Pattern.compile(
             clock +
@@ -395,12 +402,19 @@ public final class MemoryAnalyzer {
 
         if (!matcher.find()) return null;
 
-        String firstMarker = normalizeMeridiem(matcher.group(3));
-        String secondMarker = normalizeMeridiem(matcher.group(6));
+        String firstPrefix = normalizeMeridiem(matcher.group(1));
+        String firstSuffix = normalizeMeridiem(matcher.group(4));
+        String secondPrefix = normalizeMeridiem(matcher.group(5));
+        String secondSuffix = normalizeMeridiem(matcher.group(8));
+
+        String firstMarker = firstSuffix.isEmpty()
+            ? firstPrefix : firstSuffix;
+        String secondMarker = secondSuffix.isEmpty()
+            ? secondPrefix : secondSuffix;
 
         int[] times = resolveClockRange(
-            matcher.group(1), matcher.group(2), firstMarker,
-            matcher.group(4), matcher.group(5), secondMarker
+            matcher.group(2), matcher.group(3), firstMarker,
+            matcher.group(6), matcher.group(7), secondMarker
         );
 
         if (times == null) return null;
@@ -499,8 +513,10 @@ public final class MemoryAnalyzer {
                 ? null : new int[] { first, second };
         }
 
-        int firstHour = Integer.parseInt(firstHourText);
-        int secondHour = Integer.parseInt(secondHourText);
+        int firstHour = parseClockNumber(firstHourText);
+        int secondHour = parseClockNumber(secondHourText);
+
+        if (firstHour < 0 || secondHour < 0) return null;
 
         if (!firstHasMarker) {
             int end = parseClockMinute(
@@ -590,12 +606,46 @@ public final class MemoryAnalyzer {
         return "";
     }
 
+    private int parseClockNumber(String value) {
+        if (value == null) return -1;
+
+        String number = normalize(value.trim());
+
+        if (number.matches("\\d{1,2}")) {
+            try {
+                return Integer.parseInt(number);
+            } catch (NumberFormatException ignored) {
+                return -1;
+            }
+        }
+
+        switch (number) {
+            case "zero": case "صفر": case "शून्य": return 0;
+            case "one": case "ایک": case "एक": return 1;
+            case "two": case "دو": return 2;
+            case "three": case "تین": case "तीन": return 3;
+            case "four": case "چار": case "चार": return 4;
+            case "five": case "پانچ": case "पांच": case "पाँच": return 5;
+            case "six": case "چھ": case "چھہ":
+            case "छह": case "छः": return 6;
+            case "seven": case "سات": case "सात": return 7;
+            case "eight": case "آٹھ": case "आठ": return 8;
+            case "nine": case "نو": case "नौ": return 9;
+            case "ten": case "دس": case "दस": return 10;
+            case "eleven": case "گیارہ": case "ग्यारह": return 11;
+            case "twelve": case "بارہ": case "बारह": return 12;
+            default: return -1;
+        }
+    }
+
     private int parseClockMinute(
             String hourText, String minuteText, String meridiem) {
         try {
-            int hour = Integer.parseInt(hourText);
+            int hour = parseClockNumber(hourText);
             int minute = minuteText == null
                 ? 0 : Integer.parseInt(minuteText);
+
+            if (hour < 0) return -1;
 
             if (minute < 0 || minute > 59) return -1;
 
