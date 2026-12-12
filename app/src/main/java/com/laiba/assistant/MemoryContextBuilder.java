@@ -81,6 +81,20 @@ public final class MemoryContextBuilder {
                 output.put("results", new JSONArray());
                 output.put("choices", selectedChoices);
                 output.put("memory_context", choiceContext.toString());
+
+                // Preserve pagination state even when a non-date query
+                // legitimately requires clarification.
+                String[] paginationKeys = {
+                    "page_offset", "page_size", "next_offset",
+                    "total_matches", "has_more"
+                };
+
+                for (String key : paginationKeys) {
+                    if (searchResult.has(key)) {
+                        output.put(key, searchResult.get(key));
+                    }
+                }
+
                 output.put(
                 "pagination_policy",
                 "Each page contains at most three unique matching conversations. " +

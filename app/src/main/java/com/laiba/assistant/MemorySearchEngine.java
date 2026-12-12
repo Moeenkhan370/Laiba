@@ -241,6 +241,7 @@ public final class MemorySearchEngine {
             boolean detailedQuery = isDetailedQuery(safeQuery);
 
             boolean ambiguous =
+                range == null &&
                 offset <= 0 &&
                 !detailedQuery &&
                 second != null &&
