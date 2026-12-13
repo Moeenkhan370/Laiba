@@ -425,7 +425,8 @@ public final class GeminiLiveSession {
                 "16. has_more = false ہونے پر مزید سرچ نہ کریں۔ " +
                 "17. صرف حاصل شدہ Memory Results کی بنیاد پر جواب دیں۔ کوئی تفصیل خود سے فرض نہ کریں۔ " +
                 "18. عام سوالات کے لیے Daily Memory Search استعمال نہ کریں۔ " +
-                "19. Daily Memory صرف گزشتہ 30 دن کی گفتگو تلاش کرے۔ Favorites کو اس کے متبادل کے طور پر استعمال نہ کریں۔";
+                "19. Daily Memory صرف گزشتہ 30 دن کی گفتگو تلاش کرے۔ Favorites کو اس کے متبادل کے طور پر استعمال نہ کریں۔ " +
+                "20. تاریخ اور وقت کی تمام Relative تشریحات کے لیے Android ڈیوائس کا موجودہ default local time zone استعمال کریں: " + java.util.TimeZone.getDefault().getID() + ". آج، کل، پرسوں، دن کی تبدیلی اور صبح، دوپہر، شام یا رات کے اوقات اسی ڈیوائس ٹائم زون کے مطابق طے کریں؛ کوئی دوسرا یا hard-coded time zone استعمال نہ کریں۔";
 
             // Laiba's creator identity and varied identity responses.
             JSONObject systemInstruction = new JSONObject();
