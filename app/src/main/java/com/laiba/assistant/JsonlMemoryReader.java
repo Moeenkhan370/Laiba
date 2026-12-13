@@ -8,6 +8,9 @@ import java.io.BufferedReader;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.InputStreamReader;
+import java.text.ParsePosition;
+import java.text.SimpleDateFormat;
+import java.util.Locale;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
@@ -78,6 +81,8 @@ public final class JsonlMemoryReader {
                                 continue;
                             }
 
+                            MemoryRecord record;
+
                             try {
                                 JSONObject json =
                                     new JSONObject(line);
@@ -91,7 +96,7 @@ public final class JsonlMemoryReader {
                                 String text =
                                     json.optString("text", "");
 
-                                if (timestamp.trim().isEmpty() ||
+                                if (!isValidTimestamp(timestamp) ||
                                         role == null ||
                                         text.trim().isEmpty()) {
                                     continue;
@@ -99,15 +104,13 @@ public final class JsonlMemoryReader {
 
                                 sequence++;
 
-                                callback.onRecord(
-                                    new MemoryRecord(
-                                        timestamp,
-                                        role,
-                                        text,
-                                        file.getName(),
-                                        lineNumber,
-                                        sequence
-                                    )
+                                record = new MemoryRecord(
+                                    timestamp,
+                                    role,
+                                    text,
+                                    file.getName(),
+                                    lineNumber,
+                                    sequence
                                 );
 
                             } catch (Exception malformed) {
@@ -117,7 +120,11 @@ public final class JsonlMemoryReader {
                                     + file.getName()
                                     + ":" + lineNumber
                                 );
+                                continue;
                             }
+
+                            // Keep callback failures separate from JSON parsing.
+                            callback.onRecord(record);
                         }
                     }
                 }
@@ -129,6 +136,25 @@ public final class JsonlMemoryReader {
                 callback.onError(error);
             }
         });
+    }
+
+    private static boolean isValidTimestamp(String timestamp) {
+        if (timestamp == null ||
+                !timestamp.matches(
+                    "\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}[+-]\\d{4}")) {
+            return false;
+        }
+
+        SimpleDateFormat formatter = new SimpleDateFormat(
+            "yyyy-MM-dd'T'HH:mm:ss.SSSZ",
+            Locale.US
+        );
+        formatter.setLenient(false);
+
+        ParsePosition position = new ParsePosition(0);
+
+        return formatter.parse(timestamp, position) != null &&
+            position.getIndex() == timestamp.length();
     }
 
     private static String normalizeRole(String role) {
