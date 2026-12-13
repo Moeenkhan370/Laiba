@@ -54,10 +54,6 @@ public final class GeminiLiveSession {
     private final FavoritesMemoryStore favoritesStore;
     private final MemoryRetriever memoryRetriever;
 
-    // Last daily-memory result, retained only for this Live session.
-    private volatile String lastMemoryQuery = "";
-    private volatile String lastMemoryContext = "";
-
     private OkHttpClient client;
     private volatile WebSocket socket;
     private volatile boolean ready;
@@ -413,7 +409,6 @@ public final class GeminiLiveSession {
                 "\n\nDAILY MEMORY RECALL: " +
                 "For every request to search, retrieve, recall, check, find, or continue a past conversation, call search_daily_memory before answering, whether the user identifies it by topic, date, time, or time range. " +
                 "Build a clear natural-language query from the user's actual request. If a topic is provided, search using that topic and relevant names or context. If a date, time, or time range is provided, search using that date and time information. If both are provided, use both. Include only relevant details; do not add unrelated assumptions from the current conversation. " +
-                "FOLLOW-UP CONTEXT: Treat the immediately previous successful daily-memory search result as active context for the next user turn. If the new question refers to, elaborates on, asks when/where/how/which/what about, or otherwise continues that same subject or conversation, build the new search query using the previous result's actual topic, entities, and message context together with the new question. This applies to every subject, not only names. Search the original conversation again when the user asks for its date, time, place, details, or other attributes. If the user clearly changes to an unrelated subject, do not carry the previous result into the new query. " +
                 "Preserve relative-time wording such as 'just now' or 'a minute ago' in the query. " +
                 "For the first search, use offset 0. When the user asks for another part or says tell me more, repeat the same query and pass the exact next_offset returned by the previous search. " +
                 "Each search returns at most three unique matching conversations. Do not skip, repeat, or restart earlier results. " +
@@ -535,7 +530,6 @@ public final class GeminiLiveSession {
                 "description",
                 "Search only the user's local last-30-day daily memory for past-conversation recall. " +
                 "Use for requests to recall, check, find, or continue an earlier conversation. " +
-                "For a follow-up about a previously found conversation, include its previous topic, entities, and relevant message context in the new query, then search for the requested detail in that same conversation. Apply this to all subjects, not a specific entity or topic. For an unrelated new subject, search independently. " +
                 "Never access Favorites through this tool."
             );
             memoryQueryFunction.put("behavior", "NON_BLOCKING");
@@ -544,7 +538,7 @@ public final class GeminiLiveSession {
             memoryQueryProperty.put("type", "STRING");
             memoryQueryProperty.put(
                 "description",
-                "A specific natural-language query derived from the user's request and available context. For a related follow-up, include the previous matching conversation's topic, entities, and relevant message details together with the new question. For a new unrelated subject, do not include old search context. Include relevant dates and preserve relative-time wording."
+                "A specific natural-language query derived from the user's request and available context. Include relevant topics, names, dates, and preserve relative-time wording."
             );
 
             JSONObject memoryOffsetProperty = new JSONObject();
@@ -689,14 +683,9 @@ public final class GeminiLiveSession {
                                 result.put("message", "Daily memory search is unavailable or the query is empty.");
                                 sendMemorySearchFunctionResponse(callId, result);
                             } else {
-                                final String effectiveQuery =
-                                    buildMemoryFollowUpQuery(query, offset);
-
-                                memoryRetriever.searchAsync(effectiveQuery, offset,
+                                memoryRetriever.searchAsync(query, offset,
                                     new MemoryRetriever.Callback() {
                                         @Override public void onResult(JSONObject result) {
-                                            rememberMemorySearchResult(
-                                                effectiveQuery, result);
                                             sendMemorySearchFunctionResponse(callId, result);
                                         }
                                     });
@@ -952,108 +941,6 @@ public final class GeminiLiveSession {
         } catch (Exception error) {
             Log.e(TAG, "Favorites response failed", error);
         }
-    }
-
-    private synchronized String buildMemoryFollowUpQuery(
-            String query, int offset) {
-
-        String current = query == null ? "" : query.trim();
-
-        if (current.isEmpty() || offset > 0 ||
-                lastMemoryContext.isEmpty() ||
-                !isMemoryFollowUp(current)) {
-            return current;
-        }
-
-        return "CURRENT USER FOLLOW-UP: " + current +
-            "\\nPREVIOUS DAILY-MEMORY SEARCH QUESTION: " +
-            lastMemoryQuery +
-            "\\nPREVIOUS MATCHING CONVERSATION CONTEXT: " +
-            lastMemoryContext +
-            "\\nSEARCH INSTRUCTION: This is a follow-up about the " +
-            "previously found subject. Search the original conversation " +
-            "using its previous topic and entities, and retrieve the " +
-            "specific detail requested by the current question. " +
-            "Return the original saved message and its exact recorded date/time.";
-    }
-
-    private boolean isMemoryFollowUp(String query) {
-        String q = query.toLowerCase(java.util.Locale.ROOT);
-
-        String[] markers = {
-            "this", "that", "it", "these", "those",
-            "there", "then", "same", "about it",
-            "when", "where", "which", "what time",
-            "what date", "what day", "how many",
-            "how much", "tell me more", "explain more",
-            "उस", "इस", "ये", "यह", "वह", "वो",
-            "उसका", "इसका", "इसके", "उसके",
-            "कब", "कहाँ", "किस समय", "किस तारीख",
-            "اس", "یہ", "وہ", "اس کا", "اس کی",
-            "اس کے", "اسی", "اس بارے", "اس وقت",
-            "کب", "کہاں", "کس وقت", "کس تاریخ",
-            "مزید بتائیں", "اور بتائیں",
-            "ye", "woh", "uska", "iska",
-            "kab", "kahan", "kis waqt", "kis din",
-            "iske bare", "uske bare"
-        };
-
-        for (String marker : markers) {
-            if (q.contains(marker)) return true;
-        }
-
-        return false;
-    }
-
-    private synchronized void rememberMemorySearchResult(
-            String query, JSONObject result) {
-
-        if (result == null) {
-            lastMemoryQuery = "";
-            lastMemoryContext = "";
-            return;
-        }
-
-        String status = result.optString("status", "not_found");
-        String context = result.optString("memory_context", "").trim();
-
-        if (context.isEmpty()) {
-            JSONArray results = result.optJSONArray("results");
-            if (results != null) {
-                StringBuilder builder = new StringBuilder();
-
-                for (int i = 0; i < results.length() && i < 3; i++) {
-                    JSONObject item = results.optJSONObject(i);
-                    if (item == null) continue;
-
-                    if (builder.length() > 0) builder.append("\\n");
-
-                    builder.append("Date/time: ")
-                        .append(item.optString("date", ""))
-                        .append("; Topic: ")
-                        .append(item.optString("topic", ""))
-                        .append("; Conversation: ")
-                        .append(item.optString("context", ""));
-                }
-
-                context = builder.toString().trim();
-            }
-        }
-
-        if (context.isEmpty() ||
-                "not_found".equals(status) ||
-                "error".equals(status)) {
-            lastMemoryQuery = "";
-            lastMemoryContext = "";
-            return;
-        }
-
-        if (context.length() > 12000) {
-            context = context.substring(0, 12000);
-        }
-
-        lastMemoryQuery = query == null ? "" : query.trim();
-        lastMemoryContext = context;
     }
 
     private void sendMemorySearchFunctionResponse(
