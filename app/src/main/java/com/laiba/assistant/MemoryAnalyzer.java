@@ -44,7 +44,15 @@ public final class MemoryAnalyzer {
             "پہلے ابھی ابھی ابھی کچھ دیر قبل ایک دو تین چار پانچ چھ سات آٹھ نو دس " +
             "आज पिछले पिछली पिछला सप्ताह हफ्ते हफ्ता महीने महीना दिन " +
             "मिनट मिनटों सेकंड घंटा घंटे पहले अभी हाल ही में थोड़ी देर " +
-            "एक दो तीन चार पांच पाँच छह छः सात आठ नौ दस";
+            "एक दो तीन चार पांच पाँच छह छः सात आठ नौ दस " +
+            "aik ik ek aur ya yeh woh mein main mera meri mere mujhe " +
+            "tum aap apna apni apnay kya kia kyun kahan kab ka ki ke ko se " +
+            "guzishta pichla pichlay pichli haftay mahinay pehlay pehle pehlan " +
+            "hun hunay ton tak wich vich " +
+            "زه ته دا د دې په کې له سره لپاره څه کله څنګه نن پرون سبا " +
+            "یو دوه درې څلور پنځه شپږ اووه اته نهه لس یوولس دولس " +
+            "تېره تېرو اونۍ میاشت ورځ ورځې ساعت ساعتونه دقیقې ثانیې " +
+            "اڄ ڪاله سڀاڻي ڏينهن هفتو مهينو ڪلاڪ منٽ سيڪنڊ";
 
         for (String word : stopWords.split("\\s+")) {
             STOP.add(word);
@@ -114,6 +122,34 @@ public final class MemoryAnalyzer {
             "headache", "panadol", "طبی", "دوائی",
             "ڈاکٹر", "صحت", "سر درد",
             "दवा", "डॉक्टर", "स्वास्थ्य");
+
+        // Cross-language concept matching: English, Urdu, Roman Urdu,
+        // Pashto (Pathani) and Saraiki vocabulary.
+        addConcept("project", "app", "software", "program",
+            "ایپ", "سافٹ ویئر", "پروگرام", "اپلیکیشن", "پروژه", "پروګرام");
+        addConcept("code", "kod", "coding", "git hub", "repo",
+            "کوڈنگ", "سورس", "گٹ", "کمٹ", "شاخ",
+            "کوډ", "ګیټ", "څانګه", "سرچینه");
+        addConcept("memory", "yaad", "yaadein", "yaadain", "yaadash",
+            "yaad-dasht", "purani baat", "pichli baat",
+            "یاد رکھنا", "یاد کرو", "پچھلی گفتگو", "پچھلی بات",
+            "پخوانی", "یادونه", "پخوانۍ خبرې", "یاد ساتل", "پرانیاں گالھاں");
+        addConcept("patch", "tabdeeli", "tabdeel", "durust", "theek",
+            "islah", "بدلاو", "سدھار", "درستگی", "سمون", "بدلون");
+        addConcept("audio", "awaz", "aawaz", "bolna", "sunna",
+            "آوازاں", "بولی", "ٻول", "غږ", "غږول", "غږیز");
+        addConcept("location", "jagah", "maqam", "shehar", "pata",
+            "kithay", "kithe", "تھاں", "ځای", "پته", "ښار");
+        addConcept("search", "talash", "dhoond", "dhundo", "labho",
+            "labhna", "khoj", "pata karo", "maloom karo",
+            "لټون", "موندل", "پلټنه", "کھوجنا");
+        addConcept("conversation", "guftagu", "baat", "baatein", "gal",
+            "gallan", "gallbaat", "paigham", "jawab",
+            "خبرې", "خبره", "خبرې اترې", "ڳالھ", "ڳالھون");
+        addConcept("safety", "hifazat", "mehfooz", "qanoon",
+            "خوندیتوب", "ساتنه", "محفوظت");
+        addConcept("medical", "dawai", "dawa", "sehat", "sar dard",
+            "درمل", "ډاکټر", "روغتیا", "طبیب");
     }
 
     private static void addConcept(
@@ -145,6 +181,11 @@ public final class MemoryAnalyzer {
             .replace('\u0643', '\u06a9')
             .replace('\u064a', '\u06cc')
             .replace('\u0649', '\u06cc')
+            .replace('\u06c0', '\u06c1')
+            .replace('\u0640', ' ')
+            .replace('\u200c', ' ')
+            .replace('\u200d', ' ')
+            .replace('\u093c', '')
             .replaceAll("[\\u064b-\\u065f\\u0670]", "")
             .trim();
 
@@ -264,17 +305,17 @@ public final class MemoryAnalyzer {
                 day.set(Calendar.SECOND, 0);
                 day.set(Calendar.MILLISECOND, 0);
 
-                long first = wallClockValue(day);
+                long first = day.getTimeInMillis();
                 day.add(Calendar.DAY_OF_YEAR, 1);
 
                 return new DateRange(
-                    first, wallClockValue(day) - 1);
+                    first, day.getTimeInMillis() - 1);
             } catch (Exception ignored) {
             }
         }
 
         Matcher lastDays = Pattern.compile(
-            "(?:last|past|previous)\\s+(\\d{1,2})\\s+days?"
+            "(?:last|past|previous|pichlay|guzishta)\\s+(\\d{1,2})\\s+(?:days?|din|wradz?)"
         ).matcher(q);
 
         if (lastDays.find()) {
@@ -288,7 +329,13 @@ public final class MemoryAnalyzer {
         if (q.contains("tomorrow") ||
                 q.contains("آنے والا کل") ||
                 q.contains("اگلا دن") ||
-                q.contains("आने वाला कल")) {
+                q.contains("आने वाला कल") ||
+                q.contains("aanay wala kal") ||
+                q.contains("agla din") ||
+                q.contains("aglay din") ||
+                q.contains("saba") ||
+                q.contains("سبا") ||
+                q.contains("سڀاڻي")) {
             start.add(Calendar.DAY_OF_YEAR, 1);
             end.add(Calendar.DAY_OF_YEAR, 1);
             return fullDayRange(start, end);
@@ -303,7 +350,13 @@ public final class MemoryAnalyzer {
                 q.contains("گزشتہ شام") ||
                 q.contains("کل شام") ||
                 q.contains("पिछली रात") ||
-                q.contains("कल रात")) {
+                q.contains("कल रात") ||
+                q.contains("guzishta raat") ||
+                q.contains("pichli raat") ||
+                q.contains("kal raat") ||
+                q.contains("teera shpa") ||
+                q.contains("تېره شپه") ||
+                q.contains("پرون شپه")) {
 
             Calendar nightStart = (Calendar) now.clone();
             nightStart.add(Calendar.DAY_OF_YEAR, -1);
@@ -327,7 +380,14 @@ public final class MemoryAnalyzer {
         if (q.contains("yesterday") ||
                 q.contains("کل") ||
                 q.contains("گزشتہ روز") ||
-                q.contains("कल")) {
+                q.contains("कल") ||
+                q.contains("guzishta roz") ||
+                q.contains("pichla roz") ||
+                q.contains("pichlay roz") ||
+                q.contains("pichlay din") ||
+                q.contains("parun") ||
+                q.contains("پرون") ||
+                q.contains("ڪالهه")) {
             start.add(Calendar.DAY_OF_YEAR, -1);
             end.add(Calendar.DAY_OF_YEAR, -1);
             return fullDayRange(start, end);
@@ -335,7 +395,12 @@ public final class MemoryAnalyzer {
 
         if (q.contains("today") ||
                 q.contains("آج") ||
-                q.contains("आज")) {
+                q.contains("आज") ||
+                q.contains("aaj") ||
+                q.contains("ajj") ||
+                q.contains("nan") ||
+                q.contains("نن") ||
+                q.contains("اڄ")) {
             return fullDayRange(start, end);
         }
 
@@ -344,7 +409,11 @@ public final class MemoryAnalyzer {
                 q.contains("گزشتہ ہفتہ") ||
                 q.contains("پچھلے ہفتے") ||
                 q.contains("पिछले सप्ताह") ||
-                q.contains("पिछले हफ्ते")) {
+                q.contains("पिछले हफ्ते") ||
+                q.contains("pichlay haftay") ||
+                q.contains("guzishta hafta") ||
+                q.contains("teera onai") ||
+                q.contains("تېره اونۍ")) {
 
             start.set(Calendar.DAY_OF_WEEK,
                 start.getFirstDayOfWeek());
@@ -360,7 +429,11 @@ public final class MemoryAnalyzer {
         if (q.contains("this week") ||
                 q.contains("اس ہفتے") ||
                 q.contains("اس ہفتہ") ||
-                q.contains("इस सप्ताह")) {
+                q.contains("इस सप्ताह") ||
+                q.contains("is haftay") ||
+                q.contains("is haftay mein") ||
+                q.contains("da onai") ||
+                q.contains("دا اونۍ")) {
 
             start.set(Calendar.DAY_OF_WEEK,
                 start.getFirstDayOfWeek());
@@ -372,7 +445,11 @@ public final class MemoryAnalyzer {
                 q.contains("previous month") ||
                 q.contains("گزشتہ مہینہ") ||
                 q.contains("پچھلے مہینے") ||
-                q.contains("पिछले महीने")) {
+                q.contains("पिछले महीने") ||
+                q.contains("pichlay mahinay") ||
+                q.contains("guzishta mahina") ||
+                q.contains("teera meyasht") ||
+                q.contains("تېره میاشت")) {
 
             start.add(Calendar.MONTH, -1);
             start.set(Calendar.DAY_OF_MONTH, 1);
@@ -388,13 +465,17 @@ public final class MemoryAnalyzer {
                 q.contains("past 30 days") ||
                 q.contains("گزشتہ 30 دن") ||
                 q.contains("پچھلے 30 دن") ||
-                q.contains("पिछले 30 दिन")) {
+                q.contains("पिछले 30 दिन") ||
+                q.contains("pichlay 30 din") ||
+                q.contains("guzishtay 30 din") ||
+                q.contains("د تېرو ۳۰ ورځو") ||
+                q.contains("پچھلے تیس دن")) {
 
             start.add(Calendar.DAY_OF_YEAR, -29);
             return fullDayRange(start, end);
         }
 
-        DateRange recent = relativeTimeRange(q, wallClockValue(now));
+        DateRange recent = relativeTimeRange(q, now.getTimeInMillis());
         if (recent != null) {
             return recent;
         }
@@ -403,8 +484,8 @@ public final class MemoryAnalyzer {
             Calendar recentStart = (Calendar) now.clone();
             recentStart.add(Calendar.MINUTE, -10);
             return new DateRange(
-                wallClockValue(recentStart),
-                wallClockValue(now)
+                recentStart.getTimeInMillis(),
+                now.getTimeInMillis()
             );
         }
 
@@ -418,24 +499,29 @@ public final class MemoryAnalyzer {
         String marker =
             "(?:a\\.?m\\.?|p\\.?m\\.?|morning|afternoon|evening|" +
             "night|noon|midnight|صبح|دوپہر|شام|رات|" +
-            "सुबह|दोपहर|शाम|रात)";
+            "सुबह|दोपहर|शाम|रात|subah|saver|savere|" +
+            "dupehar|dopahar|shaam|raat|sahar|maasham|shpa|" +
+            "سهار|غرمه|ماښام|شپه)";
 
         String clockNumber =
             "(?:\\d{1,2}|zero|one|two|three|four|five|six|seven|" +
             "eight|nine|ten|eleven|twelve|" +
             "صفر|ایک|دو|تین|چار|پانچ|چھ|چھہ|سات|آٹھ|نو|دس|گیارہ|بارہ|" +
-            "शून्य|एक|दो|तीन|चार|पांच|पाँच|छह|छः|सात|आठ|नौ|दस|ग्यारह|बारह)";
+            "शून्य|एक|दो|तीन|चार|पांच|पाँच|छह|छः|सात|आठ|नौ|दस|ग्यारह|बारह|" +
+            "aik|ik|do|teen|char|chaar|paanch|panch|chay|chhe|" +
+            "saat|aath|nau|das|gyarah|barah|" +
+            "یو|يو|دوه|درې|څلور|پنځه|شپږ|اووه|اته|نهه|لس|يوولس|دولس)";
 
         String clock =
             "(?<![\\p{L}\\p{N}])(?:(" + marker + ")\\s*)?(" +
             clockNumber + ")(?::(\\d{2}))?" +
-            "\\s*(?:بجے|बजे)?\\s*(?:in\\s+the\\s+)?(" +
+            "\\s*(?:بجے|بجې|بجه|बजे|vajay|wajay|bajay|baje)?\\s*(?:in\\s+the\\s+)?(" +
             marker + ")?\\s*(?:بجے|बजे)?";
 
         Matcher matcher = Pattern.compile(
             clock +
             "\\s*(?:to|until|till|through|and|[-–—]|" +
-            "سے(?:\\s+لے\\s+کر)?|تک|से|तक)\\s*" +
+            "سے(?:\\s+لے\\s+کر)?|تک|से|तक|se|say|ton|to|tak)\\s*" +
             clock +
             "(?![\\p{L}\\p{N}])",
             Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE
@@ -481,7 +567,13 @@ public final class MemoryAnalyzer {
                 q.contains("tomorrow") ||
                 q.contains("آنے والا کل") ||
                 q.contains("اگلا دن") ||
-                q.contains("आने वाला कल")) {
+                q.contains("आने वाला कल") ||
+                q.contains("aanay wala kal") ||
+                q.contains("agla din") ||
+                q.contains("aglay din") ||
+                q.contains("saba") ||
+                q.contains("سبا") ||
+                q.contains("سڀاڻي")) {
             rangeStart.add(Calendar.DAY_OF_YEAR, 1);
         } else if (
                 q.contains("yesterday") ||
@@ -514,8 +606,8 @@ public final class MemoryAnalyzer {
         rangeEnd.set(Calendar.MILLISECOND, 999);
 
         return new DateRange(
-            wallClockValue(rangeStart),
-            wallClockValue(rangeEnd)
+            rangeStart.getTimeInMillis(),
+            rangeEnd.getTimeInMillis()
         );
     }
 
@@ -621,7 +713,10 @@ public final class MemoryAnalyzer {
                 value.equals("morning") ||
                 value.equals("صبح") ||
                 value.equals("सुबह") ||
-                value.equals("midnight")) {
+                value.equals("midnight") ||
+                value.equals("sahar") ||
+                value.equals("سهار") ||
+                value.equals("savere")) {
             return "am";
         }
 
@@ -635,7 +730,15 @@ public final class MemoryAnalyzer {
                 value.equals("رات") ||
                 value.equals("दोपहर") ||
                 value.equals("शाम") ||
-                value.equals("रात")) {
+                value.equals("रात") ||
+                value.equals("dupehar") ||
+                value.equals("dopahar") ||
+                value.equals("shaam") ||
+                value.equals("raat") ||
+                value.equals("maasham") ||
+                value.equals("غرمه") ||
+                value.equals("ماښام") ||
+                value.equals("شپه")) {
             return "pm";
         }
 
@@ -657,19 +760,27 @@ public final class MemoryAnalyzer {
 
         switch (number) {
             case "zero": case "صفر": case "शून्य": return 0;
-            case "one": case "ایک": case "एक": return 1;
-            case "two": case "دو": return 2;
-            case "three": case "تین": case "तीन": return 3;
-            case "four": case "چار": case "चार": return 4;
-            case "five": case "پانچ": case "पांच": case "पाँच": return 5;
-            case "six": case "چھ": case "چھہ":
-            case "छह": case "छः": return 6;
+            case "one": case "ایک": case "एक": case "aik": case "ik":
+            case "یو": case "يو": return 1;
+            case "two": case "دو": case "दो": return 2;
+            case "three": case "تین": case "तीन": case "teen":
+            case "درې": return 3;
+            case "four": case "چار": case "चार": case "char":
+            case "chaar": case "څلور": return 4;
+            case "five": case "پانچ": case "पांच": case "पाँच":
+            case "paanch": case "panch": case "پنځه": return 5;
+            case "six": case "چھ": case "چھہ": case "छह": case "छः":
+            case "chay": case "chhe": case "شپږ": return 6;
             case "seven": case "سات": case "सात": return 7;
-            case "eight": case "آٹھ": case "आठ": return 8;
-            case "nine": case "نو": case "नौ": return 9;
+            case "eight": case "آٹھ": case "आठ": case "aath":
+            case "اته": return 8;
+            case "nine": case "نو": case "नौ": case "nau":
+            case "نهه": return 9;
             case "ten": case "دس": case "दस": return 10;
-            case "eleven": case "گیارہ": case "ग्यारह": return 11;
-            case "twelve": case "بارہ": case "बारह": return 12;
+            case "eleven": case "گیارہ": case "ग्यारह": case "gyarah":
+            case "يوولس": return 11;
+            case "twelve": case "بارہ": case "बारह": case "barah":
+            case "دولس": return 12;
             default: return -1;
         }
     }
@@ -709,12 +820,17 @@ public final class MemoryAnalyzer {
         String number =
             "(\\d{1,3}|a|one|two|three|four|five|six|seven|eight|nine|ten|few|couple|" +
             "ایک|دو|تین|چار|پانچ|چھ|سات|آٹھ|نو|دس|" +
-            "एक|दो|तीन|चार|पांच|पाँच|छह|छः|सात|आठ|नौ|दस)";
+            "एक|दो|तीन|चार|पांच|पाँच|छह|छः|सात|आठ|नौ|दस|" +
+            "aik|ik|do|teen|char|chaar|paanch|panch|chay|chhe|" +
+            "saat|aath|nau|das|gyarah|barah|" +
+            "یو|يو|دوه|درې|څلور|پنځه|شپږ|اووه|اته|نهه|لس)";
 
         String unit =
             "(seconds?|secs?|sec|minutes?|mins?|min|hours?|hrs?|hr|" +
             "سیکنڈ|منٹ(?:وں)?|گھنٹ(?:ہ|ے|وں)|" +
-            "सेकंड|मिनट(?:ों)?|घंट(?:ा|े|ों))";
+            "सेकंड|मिनट(?:ों)?|घंट(?:ा|े|ों)|" +
+            "ثانیې|ثانیه|دقیقې|دقیقه|ساعتونه|ساعت|" +
+            "ghanta|ghantay|mint|mints)";
 
         Matcher matcher = Pattern.compile(
             number + "\\s*" + unit
@@ -733,13 +849,15 @@ public final class MemoryAnalyzer {
         long multiplier;
 
         if (unitText.contains("hour") || unitText.contains("hr") ||
-                unitText.contains("گھن") || unitText.contains("घंट")) {
+                unitText.contains("گھن") || unitText.contains("घंट") ||
+                unitText.contains("ghant") || unitText.contains("ساعت")) {
             multiplier = 60L * 60L * 1000L;
             amount = Math.min(amount, 720);
         } else if (unitText.contains("minute") ||
                 unitText.contains("min") ||
                 unitText.contains("منٹ") ||
-                unitText.contains("मिनट")) {
+                unitText.contains("मिनट") || unitText.contains("mint") ||
+                unitText.contains("دقیق")) {
             multiplier = 60L * 1000L;
             amount = Math.min(amount, 43200);
         } else {
@@ -754,7 +872,12 @@ public final class MemoryAnalyzer {
             q.contains("before") ||
             q.contains("پہلے") ||
             q.contains("قبل") ||
-            q.contains("पहले");
+            q.contains("पहले") ||
+            q.contains("pehlay") ||
+            q.contains("pehle") ||
+            q.contains("pehlan") ||
+            q.contains("مخکې") ||
+            q.contains("مخکی");
 
         if (ago) {
             long tolerance;
@@ -791,16 +914,16 @@ public final class MemoryAnalyzer {
         }
 
         String[][] values = {
-            {"a", "one", "ایک", "एक"},
-            {"two", "couple", "دو"},
-            {"three", "few", "تین", "तीन"},
-            {"four", "چار", "चार"},
-            {"five", "پانچ", "पांच", "पाँच"},
-            {"six", "چھ", "छह", "छः"},
-            {"seven", "سات", "सात"},
-            {"eight", "آٹھ", "आठ"},
-            {"nine", "نو", "नौ"},
-            {"ten", "دس", "दस"}
+            {"a", "one", "ایک", "एक", "aik", "ik", "یو", "يو"},
+            {"two", "couple", "دو", "do", "دوه"},
+            {"three", "few", "تین", "तीन", "teen", "درې"},
+            {"four", "چار", "चार", "char", "chaar", "څلور"},
+            {"five", "پانچ", "पांच", "पाँच", "paanch", "panch", "پنځه"},
+            {"six", "چھ", "छह", "छः", "chay", "chhe", "شپږ"},
+            {"seven", "سات", "सात", "saat", "اووه"},
+            {"eight", "آٹھ", "आठ", "aath", "اته"},
+            {"nine", "نو", "नौ", "nau", "نهه"},
+            {"ten", "دس", "दस", "das", "لس"}
         };
 
         for (int i = 0; i < values.length; i++) {
@@ -822,7 +945,10 @@ public final class MemoryAnalyzer {
             "ابھی ابھی", "ابھی", "حال ہی میں",
             "अभी अभी", "अभी", "हाल ही में",
             "थोड़ी देर पहले", "थोडी देर पहले",
-            "abhi", "abhi abhi"
+            "abhi", "abhi abhi",
+            "hun", "hunay", "hune", "is vele", "is waqt",
+            "thori dair pehlay", "kuj chir pehlan",
+            "همدا اوس", "اوس", "اوس اوس", "ہن", "ہݨ", "ایں ویلے"
         };
 
         for (String marker : markers) {
@@ -846,8 +972,8 @@ public final class MemoryAnalyzer {
         end.set(Calendar.MILLISECOND, 999);
 
         return new DateRange(
-            wallClockValue(start),
-            wallClockValue(end)
+            start.getTimeInMillis(),
+            end.getTimeInMillis()
         );
     }
 
@@ -985,22 +1111,6 @@ public final class MemoryAnalyzer {
     }
 
 
-    /*
-     * Treat saved timestamps as wall-clock values.
-     * The numeric UTC offset suffix is deliberately ignored.
-     */
-    private static long wallClockValue(Calendar value) {
-        return wallClockValue(
-            value.get(Calendar.YEAR),
-            value.get(Calendar.MONTH) + 1,
-            value.get(Calendar.DAY_OF_MONTH),
-            value.get(Calendar.HOUR_OF_DAY),
-            value.get(Calendar.MINUTE),
-            value.get(Calendar.SECOND),
-            value.get(Calendar.MILLISECOND)
-        );
-    }
-
     private static long wallClockValue(
             int year, int month, int day,
             int hour, int minute, int second, int millis) {
@@ -1065,27 +1175,49 @@ public final class MemoryAnalyzer {
         Matcher matcher = Pattern.compile(
             "^(\\d{4})-(\\d{2})-(\\d{2})T" +
             "(\\d{2}):(\\d{2}):(\\d{2})" +
-            "(?:\\.(\\d{1,3}))?(?:Z|[+-]\\d{2}:?\\d{2})?$"
+            "(?:\\.(\\d{1,3}))?(Z|([+-])(\\d{2}):?(\\d{2}))?$",
+            Pattern.CASE_INSENSITIVE
         ).matcher(value.trim());
 
         if (!matcher.matches()) return -1;
 
         try {
+            int year = Integer.parseInt(matcher.group(1));
+            int month = Integer.parseInt(matcher.group(2));
+            int day = Integer.parseInt(matcher.group(3));
+            int hour = Integer.parseInt(matcher.group(4));
+            int minute = Integer.parseInt(matcher.group(5));
+            int second = Integer.parseInt(matcher.group(6));
             String fraction = matcher.group(7);
             int millis = fraction == null
                 ? 0
                 : Integer.parseInt((fraction + "000").substring(0, 3));
 
-            return wallClockValue(
-                Integer.parseInt(matcher.group(1)),
-                Integer.parseInt(matcher.group(2)),
-                Integer.parseInt(matcher.group(3)),
-                Integer.parseInt(matcher.group(4)),
-                Integer.parseInt(matcher.group(5)),
-                Integer.parseInt(matcher.group(6)),
-                millis
-            );
-        } catch (NumberFormatException ignored) {
+            long utcWallClock = wallClockValue(
+                year, month, day, hour, minute, second, millis);
+            if (utcWallClock < 0) return -1;
+
+            String offset = matcher.group(8);
+            if (offset == null) {
+                Calendar local = Calendar.getInstance();
+                local.setLenient(false);
+                local.clear();
+                local.set(year, month - 1, day, hour, minute, second);
+                local.set(Calendar.MILLISECOND, millis);
+                return local.getTimeInMillis();
+            }
+
+            if ("Z".equalsIgnoreCase(offset)) return utcWallClock;
+
+            int offsetHours = Integer.parseInt(matcher.group(10));
+            int offsetMinutes = Integer.parseInt(matcher.group(11));
+            if (offsetHours > 23 || offsetMinutes > 59) return -1;
+
+            int sign = "-".equals(matcher.group(9)) ? -1 : 1;
+            long totalOffset = sign *
+                (offsetHours * 60L + offsetMinutes) * 60L * 1000L;
+            return utcWallClock - totalOffset;
+        } catch (Exception ignored) {
             return -1;
         }
     }
@@ -1097,10 +1229,21 @@ public final class MemoryAnalyzer {
     }
 
     public static String readableDate(String timestamp) {
-        if (parseTimestamp(timestamp) < 0) {
+        long instant = parseTimestamp(timestamp);
+        if (instant < 0) {
             return timestamp == null ? "" : timestamp;
         }
 
-        return timestamp.substring(0, 16).replace('T', ' ');
+        Calendar local = Calendar.getInstance();
+        local.setTimeInMillis(instant);
+        return String.format(
+            Locale.ROOT,
+            "%04d-%02d-%02d %02d:%02d",
+            local.get(Calendar.YEAR),
+            local.get(Calendar.MONTH) + 1,
+            local.get(Calendar.DAY_OF_MONTH),
+            local.get(Calendar.HOUR_OF_DAY),
+            local.get(Calendar.MINUTE)
+        );
     }
 }
