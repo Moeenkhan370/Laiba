@@ -2,6 +2,7 @@ package com.laiba.assistant;
 
 import android.util.Log;
 
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.File;
@@ -47,8 +48,39 @@ public final class MemoryRetriever {
 
             @Override public void onComplete(long recordsRead) {
                 try {
+                    MemorySearchEngine engine = new MemorySearchEngine();
+
+                    // Attempt 1: search the complete original question.
                     JSONObject searchResult =
-                        new MemorySearchEngine().search(records, query, offset);
+                        engine.search(records, query, offset);
+
+                    // Only run keyword fallbacks on a new search,
+                    // never during pagination of an existing result.
+                    if (offset <= 0) {
+                        double bestScore = bestRelevance(searchResult);
+
+                        List<String> fallbackQueries =
+                            new MemoryAnalyzer().fallbackQueries(query);
+
+                        // Attempts 2 and 3: distinct keywords/synonyms.
+                        for (String fallbackQuery : fallbackQueries) {
+                            if (MemoryAnalyzer.normalize(fallbackQuery)
+                                    .equals(MemoryAnalyzer.normalize(query))) {
+                                continue;
+                            }
+
+                            JSONObject fallbackResult =
+                                engine.search(records, fallbackQuery, 0);
+
+                            double fallbackScore =
+                                bestRelevance(fallbackResult);
+
+                            if (fallbackScore > bestScore) {
+                                searchResult = fallbackResult;
+                                bestScore = fallbackScore;
+                            }
+                        }
+                    }
 
                     JSONObject compactContext =
                         new MemoryContextBuilder().build(searchResult);
@@ -68,6 +100,29 @@ public final class MemoryRetriever {
                 callback.onResult(errorResult());
             }
         });
+    }
+
+    private double bestRelevance(JSONObject result) {
+        if (result == null) return -1.0;
+
+        JSONArray results = result.optJSONArray("results");
+        if (results == null || results.length() == 0) {
+            return -1.0;
+        }
+
+        double best = -1.0;
+
+        for (int i = 0; i < results.length(); i++) {
+            JSONObject item = results.optJSONObject(i);
+            if (item == null) continue;
+
+            best = Math.max(
+                best,
+                item.optDouble("relevance", 0.0)
+            );
+        }
+
+        return best;
     }
 
     private JSONObject errorResult() {

@@ -1,6 +1,7 @@
 package com.laiba.assistant;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Calendar;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -92,6 +93,9 @@ public final class MemoryAnalyzer {
             "معلوم", "کھوج", "खोज", "ढूंढ",
             "पता");
 
+        addConcept("name",
+            "name", "names", "naam", "نام", "नाम");
+
         addConcept("conversation",
             "conversation", "chat", "chats", "chatting", "chatted",
             "talk", "talks", "talked", "talking",
@@ -182,6 +186,51 @@ public final class MemoryAnalyzer {
         }
 
         return result;
+    }
+
+    public List<String> fallbackQueries(String query) {
+        List<String> words = keywords(query);
+        List<String> fallbacks = new ArrayList<>();
+        Set<String> used = new HashSet<>();
+
+        // First use distinct meaningful keywords from the question.
+        for (String word : words) {
+            if (used.add(word)) {
+                fallbacks.add(word);
+            }
+
+            if (fallbacks.size() >= 2) {
+                return fallbacks;
+            }
+        }
+
+        // If only one meaningful keyword exists, use a distinct
+        // synonym from its known concept group when available.
+        if (fallbacks.size() == 1) {
+            String wantedConcept = concept(fallbacks.get(0));
+
+            if (!wantedConcept.equals(fallbacks.get(0))) {
+                List<String> alternatives = new ArrayList<>();
+
+                for (Map.Entry<String, String> entry :
+                        CONCEPTS.entrySet()) {
+                    if (wantedConcept.equals(entry.getValue())) {
+                        alternatives.add(entry.getKey());
+                    }
+                }
+
+                Collections.sort(alternatives);
+
+                for (String alternative : alternatives) {
+                    if (used.add(alternative)) {
+                        fallbacks.add(alternative);
+                        break;
+                    }
+                }
+            }
+        }
+
+        return fallbacks;
     }
 
     public boolean hasSearchTerms(String query) {
