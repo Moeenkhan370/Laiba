@@ -82,16 +82,81 @@ public final class ConversationMemoryStore {
                 timestampFormatter.setTimeZone(deviceTimeZone);
                 String timestamp = timestampFormatter.format(messageTime);
 
-                StringBuilder topicBuilder = new StringBuilder();
                 String[] topicWords = cleanText
                     .replaceAll("[^\\p{L}\\p{N}\\s]", " ")
                     .trim().split("\\s+");
 
-                for (String word : topicWords) {
-                    if (word.length() <= 1) continue;
-                    if (topicBuilder.length() > 0) topicBuilder.append(" ");
-                    topicBuilder.append(word);
-                    if (topicBuilder.toString().split("\\s+").length >= 4) break;
+                String[] ignoredTopicWords = {
+                    "i", "me", "my", "we", "our", "you", "your",
+                    "he", "she", "it", "they", "them", "this", "that",
+                    "these", "those", "a", "an", "the", "and", "or",
+                    "but", "if", "then", "to", "of", "in", "on", "at",
+                    "for", "from", "with", "about", "into", "by", "as",
+                    "is", "am", "are", "was", "were", "be", "been",
+                    "being", "do", "does", "did", "have", "has", "had",
+                    "can", "could", "would", "should", "will", "shall",
+                    "may", "might", "must", "how", "what", "when",
+                    "where", "why", "who", "which", "whom", "whose",
+                    "please", "tell", "want", "wants", "wanted",
+                    "know", "knows", "knew"
+                };
+
+                boolean[] selectedTopicWords =
+                    new boolean[topicWords.length];
+                int selectedTopicCount = 0;
+
+                for (int i = 0; i < topicWords.length &&
+                        selectedTopicCount < 4; i++) {
+                    String word = topicWords[i];
+                    String normalizedWord = word.toLowerCase(Locale.ROOT);
+
+                    boolean ignored = false;
+                    for (String ignoredWord : ignoredTopicWords) {
+                        if (normalizedWord.equals(ignoredWord)) {
+                            ignored = true;
+                            break;
+                        }
+                    }
+
+                    if (word.length() < 4 || ignored) continue;
+
+                    selectedTopicWords[i] = true;
+                    selectedTopicCount++;
+                }
+
+                if (selectedTopicCount < 4) {
+                    for (int i = 0; i < topicWords.length &&
+                            selectedTopicCount < 4; i++) {
+                        String word = topicWords[i];
+                        String normalizedWord = word.toLowerCase(Locale.ROOT);
+
+                        if (word.length() >= 4 || word.length() <= 1) {
+                            continue;
+                        }
+
+                        boolean ignored = false;
+                        for (String ignoredWord : ignoredTopicWords) {
+                            if (normalizedWord.equals(ignoredWord)) {
+                                ignored = true;
+                                break;
+                            }
+                        }
+
+                        if (ignored || selectedTopicWords[i]) continue;
+
+                        selectedTopicWords[i] = true;
+                        selectedTopicCount++;
+                    }
+                }
+
+                StringBuilder topicBuilder = new StringBuilder();
+                for (int i = 0; i < topicWords.length; i++) {
+                    if (!selectedTopicWords[i]) continue;
+
+                    if (topicBuilder.length() > 0) {
+                        topicBuilder.append(" ");
+                    }
+                    topicBuilder.append(topicWords[i]);
                 }
 
                 String topic = topicBuilder.length() > 0
