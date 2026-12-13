@@ -12,6 +12,7 @@ import java.util.Calendar;
 import java.util.Locale;
 import java.text.SimpleDateFormat;
 import java.util.Date;
+import java.util.TimeZone;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -53,6 +54,8 @@ public final class ConversationMemoryStore {
         }
 
         final String cleanText = text.trim();
+        final Date messageTime = new Date();
+        final TimeZone deviceTimeZone = TimeZone.getDefault();
 
         writer.execute(() -> {
             try {
@@ -65,15 +68,19 @@ public final class ConversationMemoryStore {
                     );
                 }
 
-                String day = new SimpleDateFormat(
+                SimpleDateFormat dayFormatter = new SimpleDateFormat(
                     "yyyy-MM-dd",
                     Locale.US
-                ).format(new Date());
+                );
+                dayFormatter.setTimeZone(deviceTimeZone);
+                String day = dayFormatter.format(messageTime);
 
-                String timestamp = new SimpleDateFormat(
+                SimpleDateFormat timestampFormatter = new SimpleDateFormat(
                     "yyyy-MM-dd'T'HH:mm:ss.SSSZ",
                     Locale.US
-                ).format(new Date());
+                );
+                timestampFormatter.setTimeZone(deviceTimeZone);
+                String timestamp = timestampFormatter.format(messageTime);
 
                 StringBuilder topicBuilder = new StringBuilder();
                 String[] topicWords = cleanText
