@@ -1,16 +1,13 @@
 package com.laiba.assistant;
 
-import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Calendar;
-import java.util.Date;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
-import java.util.TimeZone;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -209,25 +206,20 @@ public final class MemoryAnalyzer {
 
         if (explicit.find()) {
             try {
-                SimpleDateFormat fmt =
-                    new SimpleDateFormat("yyyy-MM-dd", Locale.US);
-                fmt.setLenient(false);
-
-                Date date = fmt.parse(explicit.group(1));
-                if (date != null) {
-                    Calendar day = Calendar.getInstance();
-                    day.setTime(date);
-                    day.set(Calendar.HOUR_OF_DAY, 0);
-                    day.set(Calendar.MINUTE, 0);
-                    day.set(Calendar.SECOND, 0);
-                    day.set(Calendar.MILLISECOND, 0);
-
-                    long first = day.getTimeInMillis();
-                    day.add(Calendar.DAY_OF_YEAR, 1);
-
-                    return new DateRange(
-                        first, day.getTimeInMillis() - 1);
+                Calendar day = (Calendar) now.clone();
+                if (!setCalendarDate(day, explicit.group(1))) {
+                    return null;
                 }
+                day.set(Calendar.HOUR_OF_DAY, 0);
+                day.set(Calendar.MINUTE, 0);
+                day.set(Calendar.SECOND, 0);
+                day.set(Calendar.MILLISECOND, 0);
+
+                long first = wallClockValue(day);
+                day.add(Calendar.DAY_OF_YEAR, 1);
+
+                return new DateRange(
+                    first, wallClockValue(day) - 1);
             } catch (Exception ignored) {
             }
         }
@@ -353,7 +345,7 @@ public final class MemoryAnalyzer {
             return fullDayRange(start, end);
         }
 
-        DateRange recent = relativeTimeRange(q, now.getTimeInMillis());
+        DateRange recent = relativeTimeRange(q, wallClockValue(now));
         if (recent != null) {
             return recent;
         }
@@ -362,8 +354,8 @@ public final class MemoryAnalyzer {
             Calendar recentStart = (Calendar) now.clone();
             recentStart.add(Calendar.MINUTE, -10);
             return new DateRange(
-                recentStart.getTimeInMillis(),
-                now.getTimeInMillis()
+                wallClockValue(recentStart),
+                wallClockValue(now)
             );
         }
 
@@ -430,14 +422,9 @@ public final class MemoryAnalyzer {
 
         if (explicitDate.find()) {
             try {
-                SimpleDateFormat fmt =
-                    new SimpleDateFormat("yyyy-MM-dd", Locale.US);
-                fmt.setLenient(false);
-
-                Date date = fmt.parse(explicitDate.group(1));
-                if (date == null) return null;
-
-                rangeStart.setTime(date);
+                if (!setCalendarDate(rangeStart, explicitDate.group(1))) {
+                    return null;
+                }
             } catch (Exception ignored) {
                 return null;
             }
@@ -478,8 +465,8 @@ public final class MemoryAnalyzer {
         rangeEnd.set(Calendar.MILLISECOND, 999);
 
         return new DateRange(
-            rangeStart.getTimeInMillis(),
-            rangeEnd.getTimeInMillis()
+            wallClockValue(rangeStart),
+            wallClockValue(rangeEnd)
         );
     }
 
@@ -810,8 +797,8 @@ public final class MemoryAnalyzer {
         end.set(Calendar.MILLISECOND, 999);
 
         return new DateRange(
-            start.getTimeInMillis(),
-            end.getTimeInMillis()
+            wallClockValue(start),
+            wallClockValue(end)
         );
     }
 
@@ -948,48 +935,123 @@ public final class MemoryAnalyzer {
         return distance[a.length()][b.length()] <= limit;
     }
 
+
+    /*
+     * Treat saved timestamps as wall-clock values.
+     * The numeric UTC offset suffix is deliberately ignored.
+     */
+    private static long wallClockValue(Calendar value) {
+        return wallClockValue(
+            value.get(Calendar.YEAR),
+            value.get(Calendar.MONTH) + 1,
+            value.get(Calendar.DAY_OF_MONTH),
+            value.get(Calendar.HOUR_OF_DAY),
+            value.get(Calendar.MINUTE),
+            value.get(Calendar.SECOND),
+            value.get(Calendar.MILLISECOND)
+        );
+    }
+
+    private static long wallClockValue(
+            int year, int month, int day,
+            int hour, int minute, int second, int millis) {
+
+        if (year < 1 || month < 1 || month > 12 ||
+                hour < 0 || hour > 23 ||
+                minute < 0 || minute > 59 ||
+                second < 0 || second > 59 ||
+                millis < 0 || millis > 999) {
+            return -1;
+        }
+
+        int[] monthDays = {
+            31, 28, 31, 30, 31, 30,
+            31, 31, 30, 31, 30, 31
+        };
+        boolean leap = year % 4 == 0 &&
+            (year % 100 != 0 || year % 400 == 0);
+        int maxDay = monthDays[month - 1];
+        if (month == 2 && leap) maxDay = 29;
+        if (day < 1 || day > maxDay) return -1;
+
+        int adjustedYear = year - (month <= 2 ? 1 : 0);
+        long era = (adjustedYear >= 0
+            ? adjustedYear : adjustedYear - 399) / 400;
+        int yearOfEra = (int) (adjustedYear - era * 400);
+        int adjustedMonth = month + (month > 2 ? -3 : 9);
+        int dayOfYear = (153 * adjustedMonth + 2) / 5 + day - 1;
+        long dayOfEra = yearOfEra * 365L +
+            yearOfEra / 4 - yearOfEra / 100 + dayOfYear;
+        long days = era * 146097L + dayOfEra - 719468L;
+
+        return (((days * 24 + hour) * 60 + minute) * 60 +
+            second) * 1000 + millis;
+    }
+
+    private static boolean setCalendarDate(
+            Calendar calendar, String value) {
+        Matcher matcher = Pattern.compile(
+            "(\\d{4})-(\\d{2})-(\\d{2})"
+        ).matcher(value);
+
+        if (!matcher.matches()) return false;
+
+        int year = Integer.parseInt(matcher.group(1));
+        int month = Integer.parseInt(matcher.group(2));
+        int day = Integer.parseInt(matcher.group(3));
+
+        if (wallClockValue(year, month, day, 0, 0, 0, 0) < 0) {
+            return false;
+        }
+
+        calendar.set(Calendar.YEAR, year);
+        calendar.set(Calendar.MONTH, month - 1);
+        calendar.set(Calendar.DAY_OF_MONTH, day);
+        return true;
+    }
+
     public static long parseTimestamp(String value) {
         if (value == null) return -1;
 
-        String[] formats = {
-            "yyyy-MM-dd'T'HH:mm:ss.SSSZ",
-            "yyyy-MM-dd'T'HH:mm:ssZ",
-            "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'",
-            "yyyy-MM-dd'T'HH:mm:ss'Z'"
-        };
+        Matcher matcher = Pattern.compile(
+            "^(\\d{4})-(\\d{2})-(\\d{2})T" +
+            "(\\d{2}):(\\d{2}):(\\d{2})" +
+            "(?:\\.(\\d{1,3}))?(?:Z|[+-]\\d{2}:?\\d{2})?$"
+        ).matcher(value.trim());
 
-        for (String pattern : formats) {
-            try {
-                SimpleDateFormat fmt =
-                    new SimpleDateFormat(pattern, Locale.US);
+        if (!matcher.matches()) return -1;
 
-                fmt.setLenient(false);
+        try {
+            String fraction = matcher.group(7);
+            int millis = fraction == null
+                ? 0
+                : Integer.parseInt((fraction + "000").substring(0, 3));
 
-                if (pattern.endsWith("'Z'")) {
-                    fmt.setTimeZone(TimeZone.getTimeZone("UTC"));
-                }
-
-                Date date = fmt.parse(value);
-
-                if (date != null) return date.getTime();
-
-            } catch (Exception ignored) {
-            }
+            return wallClockValue(
+                Integer.parseInt(matcher.group(1)),
+                Integer.parseInt(matcher.group(2)),
+                Integer.parseInt(matcher.group(3)),
+                Integer.parseInt(matcher.group(4)),
+                Integer.parseInt(matcher.group(5)),
+                Integer.parseInt(matcher.group(6)),
+                millis
+            );
+        } catch (NumberFormatException ignored) {
+            return -1;
         }
+    }
 
-        return -1;
+    public static int compareTimestamps(String left, String right) {
+        long a = parseTimestamp(left);
+        long b = parseTimestamp(right);
+        return a < b ? -1 : (a > b ? 1 : 0);
     }
 
     public static String readableDate(String timestamp) {
-        long time = parseTimestamp(timestamp);
-
-        if (time < 0) {
+        if (parseTimestamp(timestamp) < 0) {
             return timestamp == null ? "" : timestamp;
         }
 
-        return new SimpleDateFormat(
-            "yyyy-MM-dd HH:mm",
-            Locale.getDefault()
-        ).format(new Date(time));
+        return timestamp.substring(0, 16).replace('T', ' ');
     }
 }

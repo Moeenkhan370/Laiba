@@ -175,7 +175,7 @@ public final class MemorySearchEngine {
 
                         if (relevance != 0) return relevance;
 
-                        return b.timestamp.compareTo(a.timestamp);
+                        return MemoryAnalyzer.compareTimestamps(b.timestamp, a.timestamp);
                     }
                 }
             );
@@ -299,12 +299,12 @@ public final class MemorySearchEngine {
                 totalAssistantMessages += candidate.assistantMessageCount;
 
                 if (firstTimestamp == null ||
-                        candidate.timestamp.compareTo(firstTimestamp) < 0) {
+                        MemoryAnalyzer.compareTimestamps(candidate.timestamp, firstTimestamp) < 0) {
                     firstTimestamp = candidate.timestamp;
                 }
 
                 if (lastTimestamp == null ||
-                        candidate.timestamp.compareTo(lastTimestamp) > 0) {
+                        MemoryAnalyzer.compareTimestamps(candidate.timestamp, lastTimestamp) > 0) {
                     lastTimestamp = candidate.timestamp;
                 }
             }
