@@ -185,7 +185,7 @@ public final class MemoryAnalyzer {
             .replace('\u0640', ' ')
             .replace('\u200c', ' ')
             .replace('\u200d', ' ')
-            .replace('\u093c', '')
+            .replace("\u093c", "")
             .replaceAll("[\\u064b-\\u065f\\u0670]", "")
             .trim();
 
