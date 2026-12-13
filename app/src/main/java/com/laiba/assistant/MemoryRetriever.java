@@ -8,10 +8,32 @@ import org.json.JSONObject;
 import java.io.File;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.Callable;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.ThreadFactory;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /** Async, read-only retrieval facade for the configurable daily memory reader. */
 public final class MemoryRetriever {
     private static final String TAG = "LAIBA_MEMORY_SEARCH";
+
+    // Shared bounded pool: at most three memory searches run at once.
+    private static final ExecutorService SEARCH_EXECUTOR =
+        Executors.newFixedThreadPool(3, new ThreadFactory() {
+            private final AtomicInteger threadNumber = new AtomicInteger();
+
+            @Override
+            public Thread newThread(Runnable task) {
+                Thread thread = new Thread(
+                    task,
+                    "LaibaMemorySearch-" + threadNumber.incrementAndGet()
+                );
+                thread.setDaemon(true);
+                return thread;
+            }
+        });
 
     public interface Callback {
         void onResult(JSONObject result);
@@ -48,30 +70,59 @@ public final class MemoryRetriever {
 
             @Override public void onComplete(long recordsRead) {
                 try {
-                    MemorySearchEngine engine = new MemorySearchEngine();
+                    // Preserve the original query and the same fallback
+                    // queries, but prepare them before starting any search.
+                    List<String> searchQueries = new ArrayList<>();
+                    searchQueries.add(query);
 
-                    // Attempt 1: search the complete original question.
-                    JSONObject searchResult =
-                        engine.search(records, query, offset);
-
-                    // Only run keyword fallbacks on a new search,
-                    // never during pagination of an existing result.
+                    // Pagination remains a single search, exactly as before.
                     if (offset <= 0) {
-                        double bestScore = bestRelevance(searchResult);
-
                         List<String> fallbackQueries =
                             new MemoryAnalyzer().fallbackQueries(query);
 
-                        // Attempts 2 and 3: distinct keywords/synonyms.
                         for (String fallbackQuery : fallbackQueries) {
                             if (MemoryAnalyzer.normalize(fallbackQuery)
                                     .equals(MemoryAnalyzer.normalize(query))) {
                                 continue;
                             }
 
-                            JSONObject fallbackResult =
-                                engine.search(records, fallbackQuery, 0);
+                            searchQueries.add(fallbackQuery);
+                        }
+                    }
 
+                    JSONObject searchResult;
+
+                    // Avoid executor overhead when there is only one query.
+                    if (searchQueries.size() == 1) {
+                        searchResult = new MemorySearchEngine().search(
+                            records, query, offset);
+                    } else {
+                        // Run the same searches concurrently against the
+                        // same completed, read-only memory record list.
+                        List<Future<JSONObject>> tasks = new ArrayList<>();
+
+                        for (int i = 0; i < searchQueries.size(); i++) {
+                            final String currentQuery = searchQueries.get(i);
+                            final int currentOffset = i == 0 ? offset : 0;
+
+                            tasks.add(SEARCH_EXECUTOR.submit(
+                                new Callable<JSONObject>() {
+                                    @Override
+                                    public JSONObject call() {
+                                        return new MemorySearchEngine().search(
+                                            records, currentQuery, currentOffset);
+                                    }
+                                }
+                            ));
+                        }
+
+                        // Collect and compare in the original query order.
+                        // Strictly-greater comparison preserves tie behavior.
+                        searchResult = tasks.get(0).get();
+                        double bestScore = bestRelevance(searchResult);
+
+                        for (int i = 1; i < tasks.size(); i++) {
+                            JSONObject fallbackResult = tasks.get(i).get();
                             double fallbackScore =
                                 bestRelevance(fallbackResult);
 
@@ -87,6 +138,9 @@ public final class MemoryRetriever {
 
                     callback.onResult(compactContext);
                 } catch (Exception error) {
+                    if (error instanceof InterruptedException) {
+                        Thread.currentThread().interrupt();
+                    }
                     Log.e(TAG, "Search processing failed", error);
                     callback.onResult(errorResult());
                 } finally {
