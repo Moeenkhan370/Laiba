@@ -8,32 +8,10 @@ import org.json.JSONObject;
 import java.io.File;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.concurrent.Callable;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.Future;
-import java.util.concurrent.ThreadFactory;
-import java.util.concurrent.atomic.AtomicInteger;
 
 /** Async, read-only retrieval facade for the configurable daily memory reader. */
 public final class MemoryRetriever {
     private static final String TAG = "LAIBA_MEMORY_SEARCH";
-
-    // Shared bounded pool: at most three memory searches run at once.
-    private static final ExecutorService SEARCH_EXECUTOR =
-        Executors.newFixedThreadPool(3, new ThreadFactory() {
-            private final AtomicInteger threadNumber = new AtomicInteger();
-
-            @Override
-            public Thread newThread(Runnable task) {
-                Thread thread = new Thread(
-                    task,
-                    "LaibaMemorySearch-" + threadNumber.incrementAndGet()
-                );
-                thread.setDaemon(true);
-                return thread;
-            }
-        });
 
     public interface Callback {
         void onResult(JSONObject result);
@@ -70,68 +48,11 @@ public final class MemoryRetriever {
 
             @Override public void onComplete(long recordsRead) {
                 try {
-                    // Preserve the original query and the same fallback
-                    // queries, but prepare them before starting any search.
-                    List<String> searchQueries = new ArrayList<>();
-                    searchQueries.add(query);
-
-                    // Pagination remains a single search, exactly as before.
-                    if (offset <= 0) {
-                        List<String> fallbackQueries =
-                            new MemoryAnalyzer().fallbackQueries(query);
-
-                        for (String fallbackQuery : fallbackQueries) {
-                            if (MemoryAnalyzer.normalize(fallbackQuery)
-                                    .equals(MemoryAnalyzer.normalize(query))) {
-                                continue;
-                            }
-
-                            searchQueries.add(fallbackQuery);
-                        }
-                    }
-
-                    JSONObject searchResult;
-
-                    // Avoid executor overhead when there is only one query.
-                    if (searchQueries.size() == 1) {
-                        searchResult = new MemorySearchEngine().search(
+                    // Forward Gemini's original inquiry unchanged.
+                    // Do not generate or search fallback queries.
+                    JSONObject searchResult =
+                        new MemorySearchEngine().search(
                             records, query, offset);
-                    } else {
-                        // Run the same searches concurrently against the
-                        // same completed, read-only memory record list.
-                        List<Future<JSONObject>> tasks = new ArrayList<>();
-
-                        for (int i = 0; i < searchQueries.size(); i++) {
-                            final String currentQuery = searchQueries.get(i);
-                            final int currentOffset = i == 0 ? offset : 0;
-
-                            tasks.add(SEARCH_EXECUTOR.submit(
-                                new Callable<JSONObject>() {
-                                    @Override
-                                    public JSONObject call() {
-                                        return new MemorySearchEngine().search(
-                                            records, currentQuery, currentOffset);
-                                    }
-                                }
-                            ));
-                        }
-
-                        // Collect and compare in the original query order.
-                        // Strictly-greater comparison preserves tie behavior.
-                        searchResult = tasks.get(0).get();
-                        double bestScore = bestRelevance(searchResult);
-
-                        for (int i = 1; i < tasks.size(); i++) {
-                            JSONObject fallbackResult = tasks.get(i).get();
-                            double fallbackScore =
-                                bestRelevance(fallbackResult);
-
-                            if (fallbackScore > bestScore) {
-                                searchResult = fallbackResult;
-                                bestScore = fallbackScore;
-                            }
-                        }
-                    }
 
                     JSONObject compactContext =
                         new MemoryContextBuilder().build(searchResult);
