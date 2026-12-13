@@ -13,35 +13,22 @@ public final class MemoryRecord {
     public MemoryRecord(
             String timestamp,
             String role,
+            String topic,
             String text,
             String sourceFile,
             long lineNumber,
             long sequenceNumber) {
+        if (topic == null || topic.trim().isEmpty()) {
+            throw new IllegalArgumentException("Topic is required");
+        }
+
         this.timestamp = timestamp;
         this.role = role;
-        this.topic = createTopic(text);
+        this.topic = topic.trim();
         this.text = text;
         this.sourceFile = sourceFile;
         this.lineNumber = lineNumber;
         this.sequenceNumber = sequenceNumber;
-    }
-
-    private static String createTopic(String text) {
-        if (text == null || text.trim().isEmpty()) {
-            return "";
-        }
-
-        String[] words = text.trim().split("(?U)\\s+");
-        StringBuilder topic = new StringBuilder();
-
-        for (int i = 0; i < Math.min(words.length, 4); i++) {
-            if (i > 0) {
-                topic.append(" ");
-            }
-            topic.append(words[i]);
-        }
-
-        return topic.toString();
     }
 
     public String getTimestamp() { return timestamp; }

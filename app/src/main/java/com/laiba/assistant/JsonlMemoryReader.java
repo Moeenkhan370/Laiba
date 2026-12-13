@@ -93,11 +93,15 @@ public final class JsonlMemoryReader {
                                 String role = normalizeRole(
                                     json.optString("role", ""));
 
+                                String topic =
+                                    json.optString("topic", "").trim();
+
                                 String text =
                                     json.optString("text", "");
 
                                 if (!isValidTimestamp(timestamp) ||
                                         role == null ||
+                                        topic.isEmpty() ||
                                         text.trim().isEmpty()) {
                                     continue;
                                 }
@@ -107,6 +111,7 @@ public final class JsonlMemoryReader {
                                 record = new MemoryRecord(
                                     timestamp,
                                     role,
+                                    topic,
                                     text,
                                     file.getName(),
                                     lineNumber,
