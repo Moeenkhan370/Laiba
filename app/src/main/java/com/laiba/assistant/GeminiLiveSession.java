@@ -406,17 +406,26 @@ public final class GeminiLiveSession {
                 "";
 
             String dailyMemoryInstruction =
-                "\n\nDAILY MEMORY RECALL: " +
-                "For every request to search, retrieve, recall, check, find, or continue a past conversation, call search_daily_memory before answering, whether the user identifies it by topic, date, time, or time range. " +
-                "Build a clear natural-language query from the user's actual request. If a topic is provided, search using that topic and relevant names or context. If a date, time, or time range is provided, search using that date and time information. If both are provided, use both. Include only relevant details; do not add unrelated assumptions from the current conversation. " +
-                "Preserve relative-time wording such as 'just now' or 'a minute ago' in the query. " +
-                "For the first search, use offset 0. When the user asks for another part or says tell me more, repeat the same query and pass the exact next_offset returned by the previous search. " +
-                "Each search returns at most three unique matching conversations. Do not skip, repeat, or restart earlier results. " +
-                "Continue only when the user asks; stop when has_more is false. " +
-                "Do not guess or answer from assumptions; rely only on returned memory results. " +
-                "Do not ask for a topic before searching. If the user provides a topic, search by topic; if the user provides a date, time, or time range, search by date and time; if both are provided, combine them. If details are incomplete, search with the available information first and ask a brief clarification only if needed to interpret the date or time. " +
-                "If no match is returned or has_more is false after a continuation, clearly say there are no more matching conversations. " +
-                "Do not call for unrelated ordinary questions. Never use Favorites as a substitute for daily conversation memory.";
+                "\\n\\nDAILY MEMORY SEARCH INSTRUCTIONS: " +
+                "1. جب صارف سابقہ گفتگو تلاش کرنے، یاد کرنے یا چیک کرنے کی درخواست کرے تو search_daily_memory لازماً استعمال کریں۔ " +
+                "2. سرچ Query صرف صارف کی درخواست میں موجود متعلقہ Topic، Date یا Time سے بنائیں۔ " +
+                "3. صارف کی درخواست میں موجود غیر ضروری الفاظ، سوالات، وضاحتیں اور اضافی جملے Query میں شامل نہ کریں۔ " +
+                "4. صارف Topic بتائے تو صرف اسی Topic کی Query بنائیں۔ اپنی طرف سے دوسرا Topic شامل نہ کریں۔ " +
+                "5. صارف Date بتائے تو اسے درست کیلنڈر Date میں تبدیل کرنے کی کوشش کریں۔ آج، کل اور پرسوں جیسی Relative Dates کو موجودہ تاریخ کے مطابق تبدیل کریں۔ " +
+                "6. صارف Time بتائے تو اسی کے مطابق Time استعمال کریں۔ صبح، دوپہر، شام اور رات جیسے اوقات کو مناسب وقت کی صورت میں سمجھیں۔ " +
+                "7. صارف صرف Date اور Time بتائے تو Query میں صرف Date اور Time شامل کریں۔ Topic خود سے شامل نہ کریں۔ " +
+                "8. صارف صرف Topic بتائے تو Query میں صرف Topic شامل کریں۔ Date اور Time خود سے شامل نہ کریں۔ " +
+                "9. صارف Topic، Date اور Time تینوں بتائے تو صرف انہی تینوں کو Query میں شامل کریں۔ " +
+                "10. Date یا Time میں غلطی یا ابہام ہو تو دستیاب معلومات سے درست کرنے کی کوشش کریں۔ درست تعین ممکن نہ ہو تو مختصر وضاحت طلب کریں۔ " +
+                "11. Query میں صارف کی اصل درخواست کے علاوہ کوئی لفظ، مفروضہ، تشریح یا اضافی معلومات شامل نہ کریں۔ " +
+                "12. پہلی سرچ ہمیشہ offset 0 سے کریں۔ " +
+                "13. ہر سرچ میں زیادہ سے زیادہ تین منفرد نتائج حاصل کریں۔ " +
+                "14. مزید نتائج مانگنے پر وہی Query اور پچھلا اصل next_offset استعمال کریں۔ " +
+                "15. پہلے سے حاصل شدہ نتائج دوبارہ نہ دہرائیں۔ " +
+                "16. has_more = false ہونے پر مزید سرچ نہ کریں۔ " +
+                "17. صرف حاصل شدہ Memory Results کی بنیاد پر جواب دیں۔ کوئی تفصیل خود سے فرض نہ کریں۔ " +
+                "18. عام سوالات کے لیے Daily Memory Search استعمال نہ کریں۔ " +
+                "19. Daily Memory صرف گزشتہ 30 دن کی گفتگو تلاش کرے۔ Favorites کو اس کے متبادل کے طور پر استعمال نہ کریں۔";
 
             // Laiba's creator identity and varied identity responses.
             JSONObject systemInstruction = new JSONObject();
