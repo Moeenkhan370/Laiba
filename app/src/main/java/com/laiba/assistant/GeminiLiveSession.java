@@ -393,9 +393,18 @@ public final class GeminiLiveSession {
                 "and delete_favorite functions. Do not change their behavior. " +
                 "Search Favorites only when the user explicitly asks to search, " +
                 "find, check, or retrieve something from saved Favorites. " +
-                "For that request, use search_favorites with only the topic " +
-                "or subject the user wants to find. Do not include the words " +
-                "used to ask for the search in the topic query. " +
+                "For every Favorites search, use search_favorites and include " +
+                "the user's requested topic or subject PLUS relevant distinctive " +
+                "keywords extracted from the user's request in the query. " +
+                "Never search using the topic alone when relevant keywords are " +
+                "available. Keep the topic in the query; do not remove it. " +
+                "If the user provides a messageNumber, include that exact number " +
+                "in the query along with the topic and keywords. If no number is " +
+                "provided, search using topic and keywords, then inspect the " +
+                "messageNumber, topic, and text of the returned results to identify " +
+                "the intended saved message. Never invent a message number. " +
+                "Do not include words used only to ask for the search. " +
+                "Keep the query concise and preserve the user's actual meaning. " +
                 "The Favorites search returns at most three results per page. " +
                 "Use only those returned results when answering. If has_more " +
                 "is true, ask whether the user wants more; continue only after " +
