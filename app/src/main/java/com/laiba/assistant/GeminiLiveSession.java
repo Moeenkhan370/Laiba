@@ -388,41 +388,49 @@ public final class GeminiLiveSession {
             }
 
             String favoritesInstruction =
-                "\\n\\nUSER FAVORITES RULES: " +
-                "Save Favorites using save_favorite. Keep delete_favorite for one exact item only. " +
-                "For multiple Favorites or message-number ranges, use " +
-                "delete_favorites_by_numbers. Delete only explicitly requested " +
-                "permanent message numbers and never renumber remaining entries. " +
-                "When the user asks how many Favorites are saved or requests their total count, " +
-                "always call count_favorites; never use search_favorites for counting. " +
-                "Report total_count as the number currently saved and highest_message_number " +
-                "as the largest active permanent message number; deleted numbers may leave gaps. " +
-                "Search Favorites only when the user explicitly asks to search, " +
-                "find, check, or retrieve something from saved Favorites. " +
-                "For every Favorites search, use search_favorites. Always send " +
-                "the requested topic or subject in the query AND provide a separate " +
-                "keywords field containing 2 to 4 relevant distinctive search terms. " +
-                "You MUST derive these keywords yourself from the user's request " +
-                "and its topic, even when the user does not explicitly provide keywords. " +
-                "Do not merely repeat the topic as keywords. Never send an empty " +
-                "keywords field when a meaningful topic is available. Keep the " +
-                "original topic in the query. If the user explicitly provides a " +
-                "message number, send that exact integer in messageNumber; never " +
-                "guess or alter it. Search by that exact number, not by a guessed " +
-                "number. When only a message number is supplied, the exact number " +
-                "is sufficient for retrieval; do not invent subject keywords. " +
-                "When a topic is available, always send its relevant keywords too. " +
-                "Use returned messageNumber, topic, and text to identify results. " +
-                "Do not include words used only to ask for the search. " +
-                "Keep the query concise and preserve the user's actual meaning. " +
-                "The Favorites search returns at most three results per page. " +
-                "Use only those returned results when answering. If has_more " +
-                "is true, ask whether the user wants more; continue only after " +
-                "the user asks, using the exact same query and next_offset. " +
-                "Never use search_daily_memory for Favorites. Never use " +
-                "search_favorites for the last-30-day Daily Memory. " +
-                "Do not automatically search Favorites during ordinary " +
-                "conversation.\\n";
+                "\n\nUSER FAVORITES RULES:\n" +
+                "SCOPE: These rules apply only to the permanent Favorites folder. " +
+                "Never use Daily Memory or web search as a substitute for Favorites. " +
+                "Never search Favorites automatically during ordinary conversation. " +
+
+                "\nSAVE: When the user asks to save or remember something, use " +
+                "save_favorite with its appropriate category and the information to preserve. " +
+
+                "\nDELETE: For one exact saved item, use delete_favorite. " +
+                "For multiple items or a number range, use delete_favorites_by_numbers. " +
+                "Delete only the exact item or permanent message numbers explicitly requested. " +
+                "Never guess a number or renumber remaining Favorites. " +
+
+                "\nCOUNT: For any question asking how many Favorites are saved or their total, " +
+                "always call count_favorites. Never use search_favorites for counting. " +
+                "Report total_count as the current saved-item count and " +
+                "highest_message_number as the highest active permanent message number. " +
+                "Deleted message numbers may leave gaps. " +
+
+                "\nSEARCH: Search Favorites only when the user explicitly asks to find, " +
+                "search, check, or retrieve something from saved Favorites. " +
+                "Always use search_favorites for this task. " +
+
+                "\nSEARCH PARAMETERS: If the user provides a topic or subject, put that " +
+                "topic in query and generate 2 to 4 relevant, distinctive terms in keywords. " +
+                "Do not merely repeat the topic as keywords. Keep search-command wording " +
+                "out of query and preserve the user's intended meaning. " +
+                "If the user explicitly provides a message number, pass that exact integer " +
+                "in messageNumber without changing or guessing it. " +
+                "If the request contains only a message number and no topic, send the exact " +
+                "messageNumber and use empty strings for query and keywords. " +
+                "Do not invent a topic or keywords. If both a topic and message number " +
+                "are provided, pass the topic, its relevant keywords, and the exact number. " +
+
+                "\nRESULTS AND PAGINATION: The search returns at most three results per page. " +
+                "Use only returned results and identify entries using messageNumber, topic, " +
+                "and text. If has_more is true, ask whether the user wants more results. " +
+                "Continue only after the user agrees, using the same query and keywords " +
+                "and the exact next_offset returned by the previous search. " +
+
+                "\nMEMORY SEPARATION: Never use search_daily_memory for Favorites. " +
+                "Never use search_favorites for the last-30-day Daily Memory.\\n";
+
 
             String dailyMemoryInstruction =
                 "\\n\\nDAILY MEMORY SEARCH INSTRUCTIONS: " +
@@ -602,20 +610,15 @@ public final class GeminiLiveSession {
             favoriteSearchFunction.put("name", "search_favorites");
             favoriteSearchFunction.put(
                 "description",
-                "Search only the user's locally saved Favorites. " +
-                "Use this only when the user explicitly asks to search, " +
-                "find, check, or retrieve saved Favorites. " +
-                "Build every search query using the requested topic PLUS " +
-                "relevant distinctive keywords extracted from the user's request. " +
-                "Do not search by topic alone when relevant keywords are available. " +
-                "If the user supplies a message number, include that exact number " +
-                "along with the topic and keywords. If no number is supplied, " +
-                "use topic and keywords to find the intended saved entry, then " +
-                "inspect returned messageNumber values to identify it. " +
-                "Do not include search-command wording in the query. " +
-                "Returns at most three matching saved entries per page. " +
-                "For continuation, use the same query and exact next_offset. " +
-                "Never access daily memory or the internet through this function."
+                "Search only the user's locally saved Favorites, and only when " +
+                "the user explicitly asks to find, search, check, or retrieve one. " +
+                "For a topic search, provide the topic in query and 2 to 4 " +
+                "distinctive related terms in keywords. For an exact-number-only " +
+                "search, provide the exact messageNumber and empty query and keywords. " +
+                "Never guess or alter a supplied message number. Returns at most " +
+                "three results per page. Continue only after the user asks for more, " +
+                "using the same query and keywords and the exact next_offset. " +
+                "Never access Daily Memory or the internet through this function."
             );
             favoriteSearchFunction.put("behavior", "NON_BLOCKING");
 
@@ -623,21 +626,22 @@ public final class GeminiLiveSession {
             favoriteSearchQueryProperty.put("type", "STRING");
             favoriteSearchQueryProperty.put(
                 "description",
-                "The actual Favorites topic or subject the user wants to find. " +
+                "The requested Favorites topic or subject. Use an empty string " +
+                "when the user supplies only an exact message number and no topic. " +
                 "Do not include search-command wording."
             );
+
 
             JSONObject favoriteSearchKeywordsProperty = new JSONObject();
             favoriteSearchKeywordsProperty.put("type", "STRING");
             favoriteSearchKeywordsProperty.put(
                 "description",
-                "REQUIRED: Generate 2 to 4 relevant, distinctive search keywords " +
-                "from the user's request and topic, even if the user did not state " +
-                "keywords explicitly. Do not merely repeat the topic. These terms " +
-                "must help match the saved Favorite's full text and category. " +
-                "If the user supplied only an exact message number and no topic, " +
-                "use an empty string rather than inventing subject keywords."
+                "For a topic-based search, generate 2 to 4 relevant, distinctive " +
+                "keywords from the user's request; do not merely repeat the topic. " +
+                "Use an empty string only when the user supplies an exact message " +
+                "number without a topic. Never invent a topic or keywords."
             );
+
 
             JSONObject favoriteSearchMessageNumberProperty = new JSONObject();
             favoriteSearchMessageNumberProperty.put("type", "INTEGER");
