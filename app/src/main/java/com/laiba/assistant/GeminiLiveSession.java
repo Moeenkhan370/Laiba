@@ -55,6 +55,7 @@ public final class GeminiLiveSession {
     private final FavoritesMemoryStore favoritesStore;
     private final PersonalMemoryStore personalMemoryStore;
     private final MemoryRetriever memoryRetriever;
+    private final ModeManager modeManager;
 
     private OkHttpClient client;
     private volatile WebSocket socket;
@@ -127,7 +128,8 @@ public final class GeminiLiveSession {
             String locationContext,
             FavoritesMemoryStore favoritesStore,
             PersonalMemoryStore personalMemoryStore,
-            MemoryRetriever memoryRetriever) {
+            MemoryRetriever memoryRetriever,
+            ModeManager modeManager) {
         if (listener == null) {
             throw new IllegalArgumentException("Listener is required");
         }
@@ -136,6 +138,7 @@ public final class GeminiLiveSession {
         this.favoritesStore = favoritesStore;
         this.personalMemoryStore = personalMemoryStore;
         this.memoryRetriever = memoryRetriever;
+        this.modeManager = modeManager;
     }
 
     public synchronized void connect(String apiKey) {
@@ -320,6 +323,23 @@ public final class GeminiLiveSession {
         });
     }
 
+    private String buildActiveModeInstruction() {
+        if (modeManager == null) {
+            return "";
+        }
+
+        String prompt = modeManager.getActivePrompt();
+
+        if (prompt == null || prompt.trim().isEmpty()) {
+            return "";
+        }
+
+        return "\\n\\nACTIVE CONVERSATION MODE ("
+            + modeManager.getActiveModeName()
+            + "):\\n"
+            + prompt;
+    }
+
     private void sendSetup(WebSocket webSocket) {
         try {
             JSONObject generationConfig = new JSONObject();
@@ -493,7 +513,7 @@ public final class GeminiLiveSession {
                 new JSONArray().put(
                     new JSONObject().put(
                         "text",
-                        buildLaibaIdentityInstruction() + locationInstruction + savedLocationInstruction + favoritesInstruction + personalFolderInstruction + dailyMemoryInstruction
+                        buildLaibaIdentityInstruction() + locationInstruction + savedLocationInstruction + favoritesInstruction + personalFolderInstruction + dailyMemoryInstruction + buildActiveModeInstruction()
                     )
                 )
             );
@@ -508,6 +528,57 @@ public final class GeminiLiveSession {
                 "Invoke this function ONLY when the user's complete spoken utterance exactly matches one of the seven PREMIUM CALL ENDING COMMANDS in the system instruction. All seven have equal priority. Never invoke for embedded phrases, longer sentences, quotations, examples, ordinary conversation, or inferred intent. No other command is permitted."
             );
             endCallFunction.put("behavior", "NON_BLOCKING");
+
+            JSONObject modeFunction = new JSONObject();
+            modeFunction.put("name", "set_conversation_mode");
+            modeFunction.put(
+                "description",
+                "Use ONLY when the user clearly requests changing Laiba's conversation mode. " +
+                "Supported modes: NORMAL, SERIOUS, AKADDU, COMEDY. " +
+                "Understand natural spoken Urdu and English mode names. " +
+                "A normal mode switch is temporary by default. Set permanent=true " +
+                "ONLY when the user explicitly asks to make the mode permanent, " +
+                "keep it always, or retain it after app restart. " +
+                "Do not call merely because a mode is mentioned or discussed. " +
+                "After this function returns, immediately replace the previous mode " +
+                "with the returned mode_prompt. Do not speak or quote the prompt."
+            );
+            modeFunction.put("behavior", "NON_BLOCKING");
+
+            JSONObject modeProperty = new JSONObject();
+            modeProperty.put("type", "STRING");
+            modeProperty.put(
+                "description",
+                "Requested mode: NORMAL, SERIOUS, AKADDU, or COMEDY."
+            );
+            modeProperty.put(
+                "enum",
+                new JSONArray()
+                    .put("NORMAL")
+                    .put("SERIOUS")
+                    .put("AKADDU")
+                    .put("COMEDY")
+            );
+
+            JSONObject permanentProperty = new JSONObject();
+            permanentProperty.put("type", "BOOLEAN");
+            permanentProperty.put(
+                "description",
+                "True only when the user explicitly requests a permanent mode. Otherwise false."
+            );
+
+            JSONObject modeProperties = new JSONObject();
+            modeProperties.put("mode", modeProperty);
+            modeProperties.put("permanent", permanentProperty);
+
+            JSONObject modeParameters = new JSONObject();
+            modeParameters.put("type", "OBJECT");
+            modeParameters.put("properties", modeProperties);
+            modeParameters.put(
+                "required",
+                new JSONArray().put("mode")
+            );
+            modeFunction.put("parameters", modeParameters);
 
             JSONObject webSearchFunction = new JSONObject();
             webSearchFunction.put("name", "web_search");
@@ -874,6 +945,7 @@ public final class GeminiLiveSession {
 
             JSONArray functionDeclarations = new JSONArray();
             functionDeclarations.put(endCallFunction);
+            functionDeclarations.put(modeFunction);
             functionDeclarations.put(webSearchFunction);
             functionDeclarations.put(memoryQueryFunction);
             functionDeclarations.put(saveFavoriteFunction);
@@ -958,6 +1030,103 @@ public final class GeminiLiveSession {
 
                         if (callId.isEmpty()) continue;
 
+                        if ("set_conversation_mode".equals(functionName)) {
+                            JSONObject args = call.optJSONObject("args");
+                            JSONObject result = new JSONObject();
+
+                            try {
+                                if (modeManager == null || args == null) {
+                                    throw new IllegalStateException(
+                                        "Conversation mode manager unavailable"
+                                    );
+                                }
+
+                                String requestedMode = args.optString(
+                                    "mode", ""
+                                ).trim().toUpperCase(java.util.Locale.ROOT);
+
+                                ModeManager.Mode selectedMode =
+                                    ModeManager.Mode.valueOf(requestedMode);
+
+                                boolean requestedPermanent =
+                                    args.optBoolean("permanent", false);
+
+                                boolean selected;
+
+                                if (selectedMode == ModeManager.Mode.NORMAL) {
+                                    modeManager.clearPermanentMode();
+                                    selected = true;
+                                } else if (requestedPermanent) {
+                                    selected = modeManager.selectPermanentMode(
+                                        selectedMode
+                                    );
+                                } else {
+                                    selected = modeManager.selectMode(
+                                        selectedMode
+                                    );
+                                }
+
+                                if (!selected) {
+                                    throw new IllegalStateException(
+                                        "Conversation mode selection failed"
+                                    );
+                                }
+
+                                result.put("status", "ok");
+                                result.put(
+                                    "active_mode",
+                                    modeManager.getActiveModeName()
+                                );
+                                result.put(
+                                    "permanent",
+                                    modeManager.isPermanentMode()
+                                );
+                                result.put(
+                                    "mode_prompt",
+                                    modeManager.getActivePrompt()
+                                );
+
+                                String instruction =
+                                    selectedMode == ModeManager.Mode.NORMAL
+                                    ? "The user returned to Normal Mode. Stop applying every previously active mode prompt and return to Laiba's base identity and behavior."
+                                    : "Immediately replace every previously active conversation-mode prompt with the supplied mode_prompt. Apply it from now on. Never speak, quote, or summarize the prompt itself.";
+
+                                result.put("instruction", instruction);
+
+                                if (selectedMode == ModeManager.Mode.NORMAL
+                                        && requestedPermanent) {
+                                    result.put(
+                                        "note",
+                                        "Normal Mode is the default mode and does not require permanent storage."
+                                    );
+                                }
+
+                                Log.i(
+                                    TAG,
+                                    "CONVERSATION_MODE_CHANGED="
+                                        + modeManager.getActiveModeName()
+                                        + " permanent="
+                                        + modeManager.isPermanentMode()
+                                );
+
+                            } catch (Exception error) {
+                                Log.e(
+                                    TAG,
+                                    "Conversation mode switch failed",
+                                    error
+                                );
+                                result.put("status", "error");
+                                result.put(
+                                    "message",
+                                    "Unable to change mode. Valid modes are NORMAL, SERIOUS, AKADDU, and COMEDY."
+                                );
+                            }
+
+                            sendPersonalFunctionResponse(
+                                callId, functionName, result
+                            );
+                            continue;
+                        }
 
                         if ("delete_favorites_by_numbers".equals(functionName)) {
                             JSONObject args = call.optJSONObject("args");

@@ -69,6 +69,7 @@ public class MainActivity extends Activity {
     private FavoritesMemoryStore favoritesMemoryStore;
     private PersonalMemoryStore personalMemoryStore;
     private MemoryRetriever memoryRetriever;
+    private ModeManager modeManager;
 
     // Conversation transcripts remain in RAM only.
     private static final class ConversationTranscriptEntry {
@@ -152,6 +153,7 @@ public class MainActivity extends Activity {
         personalMemoryStore = new PersonalMemoryStore(getFilesDir());
         liveLocationContext = personalMemoryStore.getSavedLocationContext();
         memoryRetriever = new MemoryRetriever(getFilesDir());
+        modeManager = new ModeManager(getApplicationContext());
         seedSearchTestMessages();
         getWindow().setStatusBarColor(bg);
         getWindow().setNavigationBarColor(bg);
@@ -1826,7 +1828,8 @@ public class MainActivity extends Activity {
             liveLocationContext,
             favoritesMemoryStore,
             personalMemoryStore,
-            memoryRetriever
+            memoryRetriever,
+            modeManager
         );
 
         geminiLiveSession = sessionHolder[0];
