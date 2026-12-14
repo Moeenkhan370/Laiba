@@ -45,6 +45,7 @@ public final class FavoritesMemoryStore {
         }
 
         JSONArray entries = readEntries();
+        int nextMessageNumber = ensureMessageNumbers(entries) + 1;
         String wanted = normalize(cleanText);
 
         for (int i = 0; i < entries.length(); i++) {
@@ -72,6 +73,7 @@ public final class FavoritesMemoryStore {
             : cleanCategory;
 
         JSONObject item = new JSONObject();
+        item.put("messageNumber", nextMessageNumber);
         item.put("timestamp", new java.text.SimpleDateFormat(
             "yyyy-MM-dd'T'HH:mm:ss.SSSZ",
             java.util.Locale.US
@@ -88,6 +90,7 @@ public final class FavoritesMemoryStore {
         JSONObject response = result("saved", "Favorite saved.");
         response.put("category", cleanCategory);
         response.put("text", cleanText);
+        response.put("messageNumber", nextMessageNumber);
         return response;
     }
 
@@ -197,6 +200,7 @@ public final class FavoritesMemoryStore {
             if (score <= 0) continue;
 
             JSONObject match = new JSONObject();
+            match.put("messageNumber", item.optInt("messageNumber", 0));
             match.put("category", category);
             match.put("topic", topic);
             match.put("text", text);
@@ -229,6 +233,7 @@ public final class FavoritesMemoryStore {
             JSONObject source = matches.get(i);
             JSONObject selected = new JSONObject();
 
+            selected.put("messageNumber", source.optInt("messageNumber", 0));
             selected.put("category", source.optString("category", ""));
             selected.put("topic", source.optString("topic", ""));
             selected.put("text", source.optString("text", ""));
@@ -306,6 +311,40 @@ public final class FavoritesMemoryStore {
         }
 
         Log.i(TAG, "CREATOR_FAVORITES_REMOVED=" + removed);
+    }
+
+    private synchronized int ensureMessageNumbers(JSONArray entries)
+            throws Exception {
+        int highest = 0;
+
+        // Preserve every number already assigned.
+        for (int i = 0; i < entries.length(); i++) {
+            JSONObject item = entries.optJSONObject(i);
+            if (item == null) continue;
+
+            highest = Math.max(
+                highest, item.optInt("messageNumber", 0)
+            );
+        }
+
+        boolean changed = false;
+
+        // Give older unnumbered messages their own permanent number.
+        for (int i = 0; i < entries.length(); i++) {
+            JSONObject item = entries.optJSONObject(i);
+            if (item == null) continue;
+
+            if (item.optInt("messageNumber", 0) <= 0) {
+                item.put("messageNumber", ++highest);
+                changed = true;
+            }
+        }
+
+        if (changed) {
+            writeEntries(entries);
+        }
+
+        return highest;
     }
 
     private JSONArray readEntries() throws Exception {
