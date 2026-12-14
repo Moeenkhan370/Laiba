@@ -534,7 +534,7 @@ public final class GeminiLiveSession {
             modeFunction.put(
                 "description",
                 "Use ONLY when the user clearly requests changing Laiba's conversation mode. " +
-                "Supported modes: SERIOUS, AKADDU, COMEDY, GEN_Z_GIRLFRIEND, FRIENDS. " +
+                "Supported modes: SERIOUS, AKADDU, COMEDY, GEN_Z_GIRLFRIEND, FRIENDS, NOSTALGIA. " +
                 "Understand natural spoken Urdu and English mode names. " +
                 "A normal mode switch is temporary by default. Set permanent=true " +
                 "ONLY when the user explicitly asks to make the mode permanent, " +
@@ -549,7 +549,7 @@ public final class GeminiLiveSession {
             modeProperty.put("type", "STRING");
             modeProperty.put(
                 "description",
-                "Requested mode: SERIOUS, AKADDU, COMEDY, GEN_Z_GIRLFRIEND, or FRIENDS."
+                "Requested mode: SERIOUS, AKADDU, COMEDY, GEN_Z_GIRLFRIEND, FRIENDS, or NOSTALGIA."
             );
             modeProperty.put(
                 "enum",
@@ -559,6 +559,7 @@ public final class GeminiLiveSession {
                     .put("COMEDY")
                     .put("GEN_Z_GIRLFRIEND")
                     .put("FRIENDS")
+                    .put("NOSTALGIA")
             );
 
             JSONObject permanentProperty = new JSONObject();
@@ -1107,7 +1108,7 @@ public final class GeminiLiveSession {
                                 result.put("status", "error");
                                 result.put(
                                     "message",
-                                    "Unable to change mode. Valid modes are SERIOUS, AKADDU, COMEDY, GEN_Z_GIRLFRIEND, and FRIENDS."
+                                    "Unable to change mode. Valid modes are SERIOUS, AKADDU, COMEDY, GEN_Z_GIRLFRIEND, FRIENDS, and NOSTALGIA."
                                 );
                             }
 
