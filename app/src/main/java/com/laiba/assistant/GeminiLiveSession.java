@@ -39,6 +39,7 @@ public final class GeminiLiveSession {
         void onInterrupted();
         void onEndCallRequested();
         void onEndCallCancelled();
+        void onLocationUpdateRequested(String callId);
     }
 
     private static final String TAG = "LAIBA_LIVE";
@@ -385,6 +386,11 @@ public final class GeminiLiveSession {
                     "\nLOCATION-AWARE WEB SEARCH: For any question whose answer depends on the user's location, automatically use the resolved current city/area from this context as the default location. This includes weather, nearby places, local services, local events, traffic, routes, and local availability. When using web_search for these questions, include the resolved city/area in the search query so results are location-specific; do not send GPS coordinates or the full street address to the search engine. Do not ask the user to name their city when this current location is available. If the user explicitly names another city, country, place, or route origin/destination, that explicit place overrides the device location for that request. For current or changing information, use web_search rather than guessing. Never invent live results, distances, or business details that have not been verified.";
             }
 
+
+            String savedLocationInstruction =
+                "\\n\\nSAVED DEVICE LOCATION RULES:\\n" +
+                "Use the saved device location supplied in this setup for location-dependent questions. It remains the user's default location across calls. Do not request or refresh device location during ordinary calls. If the user explicitly says the saved location is wrong, says they are no longer there, or directly asks to update their device location, call update_saved_device_location. Do not call this function merely because the user names another city for a one-time question. An explicitly named city overrides the saved location only for that request. After a successful update, use the new location for the rest of this call and future calls. If location permission or device location is unavailable, retain the previous saved location and never invent a replacement.\\n";
+
             String favoritesInstruction =
                 "\n\nUSER FAVORITES RULES:\n" +
                 "SCOPE: These rules apply only to the permanent Favorites folder. " +
@@ -487,7 +493,7 @@ public final class GeminiLiveSession {
                 new JSONArray().put(
                     new JSONObject().put(
                         "text",
-                        buildLaibaIdentityInstruction() + locationInstruction + favoritesInstruction + personalFolderInstruction + dailyMemoryInstruction
+                        buildLaibaIdentityInstruction() + locationInstruction + savedLocationInstruction + favoritesInstruction + personalFolderInstruction + dailyMemoryInstruction
                     )
                 )
             );
@@ -848,6 +854,24 @@ public final class GeminiLiveSession {
             personalCountParameters.put("properties", new JSONObject());
             personalCountFunction.put("parameters", personalCountParameters);
 
+
+            JSONObject updateLocationFunction = new JSONObject();
+            updateLocationFunction.put(
+                "name", "update_saved_device_location"
+            );
+            updateLocationFunction.put(
+                "description",
+                "Update the saved device location only when the user explicitly says their saved location is wrong, says they are no longer there, or directly asks Laiba to update their device location. Never call for a one-time city search."
+            );
+            updateLocationFunction.put("behavior", "NON_BLOCKING");
+
+            JSONObject updateLocationParameters = new JSONObject();
+            updateLocationParameters.put("type", "OBJECT");
+            updateLocationParameters.put("properties", new JSONObject());
+            updateLocationFunction.put(
+                "parameters", updateLocationParameters
+            );
+
             JSONArray functionDeclarations = new JSONArray();
             functionDeclarations.put(endCallFunction);
             functionDeclarations.put(webSearchFunction);
@@ -861,6 +885,7 @@ public final class GeminiLiveSession {
             functionDeclarations.put(personalDeleteFunction);
             functionDeclarations.put(personalSearchFunction);
             functionDeclarations.put(personalCountFunction);
+            functionDeclarations.put(updateLocationFunction);
 
             JSONObject tool = new JSONObject();
             tool.put("functionDeclarations", functionDeclarations);
@@ -1104,6 +1129,12 @@ public final class GeminiLiveSession {
                             continue;
                         }
 
+
+
+                        if ("update_saved_device_location".equals(functionName)) {
+                            listener.onLocationUpdateRequested(callId);
+                            continue;
+                        }
 
                         if ("save_personal_messages".equals(functionName)) {
                             JSONObject args = call.optJSONObject("args");
@@ -1600,6 +1631,14 @@ public final class GeminiLiveSession {
         }
     }
 
+
+
+    public void sendLocationUpdateResult(
+            String callId, JSONObject result) {
+        sendPersonalFunctionResponse(
+            callId, "update_saved_device_location", result
+        );
+    }
 
     private void sendPersonalFunctionResponse(
             String callId,

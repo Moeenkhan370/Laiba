@@ -23,11 +23,13 @@ public final class PersonalMemoryStore {
     private static final int MAX_MESSAGE_CHARS = 500;
 
     private final File personalFile;
+    private final File locationFile;
     private int lastAssignedMessageNumber;
 
     public PersonalMemoryStore(File appFilesDirectory) {
         File directory = new File(appFilesDirectory, "memory/personal");
         personalFile = new File(directory, "personal.json");
+        locationFile = new File(directory, "location.json");
     }
 
     public synchronized JSONObject saveMessages(List<String> messages)
@@ -258,6 +260,110 @@ public final class PersonalMemoryStore {
         } catch (Exception error) {
             Log.e(TAG, "Unable to read Personal Folder", error);
             return "";
+        }
+    }
+
+
+    public synchronized String getSavedLocationContext() {
+        try {
+            if (!locationFile.exists()) return "";
+
+            try (FileInputStream input = new FileInputStream(locationFile);
+                 ByteArrayOutputStream output = new ByteArrayOutputStream()) {
+                byte[] buffer = new byte[2048];
+                int count;
+
+                while ((count = input.read(buffer)) != -1) {
+                    output.write(buffer, 0, count);
+                }
+
+                JSONObject root = new JSONObject(
+                    new String(output.toByteArray(), StandardCharsets.UTF_8)
+                );
+
+                return root.optString("locationContext", "");
+            }
+        } catch (Exception error) {
+            Log.e(TAG, "Unable to read saved device location", error);
+            return "";
+        }
+    }
+
+    public synchronized boolean isInitialLocationAttempted() {
+        try {
+            if (!locationFile.exists()) return false;
+
+            try (FileInputStream input = new FileInputStream(locationFile);
+                 ByteArrayOutputStream output = new ByteArrayOutputStream()) {
+                byte[] buffer = new byte[1024];
+                int count;
+
+                while ((count = input.read(buffer)) != -1) {
+                    output.write(buffer, 0, count);
+                }
+
+                JSONObject root = new JSONObject(
+                    new String(output.toByteArray(), StandardCharsets.UTF_8)
+                );
+
+                return root.optBoolean("initialAttempted", false);
+            }
+        } catch (Exception error) {
+            Log.e(TAG, "Unable to read location attempt status", error);
+            return true;
+        }
+    }
+
+    public synchronized void markInitialLocationAttempted()
+            throws Exception {
+        writeLocationData(
+            getSavedLocationContext(),
+            true
+        );
+    }
+
+    public synchronized void saveLocationContext(String context)
+            throws Exception {
+        if (context == null || context.trim().isEmpty()) {
+            throw new IllegalArgumentException("Location context is empty.");
+        }
+
+        writeLocationData(context, true);
+    }
+
+    private void writeLocationData(String context, boolean attempted)
+            throws Exception {
+        File directory = locationFile.getParentFile();
+
+        if (directory == null) {
+            throw new IllegalStateException("Personal location directory unavailable.");
+        }
+
+        if (!directory.exists() && !directory.mkdirs()) {
+            throw new IllegalStateException("Cannot create Personal location directory.");
+        }
+
+        JSONObject root = new JSONObject();
+        root.put("locationContext", context == null ? "" : context);
+        root.put("initialAttempted", attempted);
+        root.put("updatedAt", System.currentTimeMillis());
+
+        File temporary = new File(directory, "location.json.tmp");
+
+        try (FileOutputStream output = new FileOutputStream(temporary, false)) {
+            output.write(root.toString(2).getBytes(StandardCharsets.UTF_8));
+            output.flush();
+            output.getFD().sync();
+        }
+
+        if (!temporary.renameTo(locationFile)) {
+            if (locationFile.exists() && !locationFile.delete()) {
+                throw new IllegalStateException("Cannot replace saved location.");
+            }
+
+            if (!temporary.renameTo(locationFile)) {
+                throw new IllegalStateException("Cannot save device location.");
+            }
         }
     }
 

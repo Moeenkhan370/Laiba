@@ -150,6 +150,7 @@ public class MainActivity extends Activity {
         conversationMemoryStore = new ConversationMemoryStore(getFilesDir());
         favoritesMemoryStore = new FavoritesMemoryStore(getFilesDir());
         personalMemoryStore = new PersonalMemoryStore(getFilesDir());
+        liveLocationContext = personalMemoryStore.getSavedLocationContext();
         memoryRetriever = new MemoryRetriever(getFilesDir());
         seedSearchTestMessages();
         getWindow().setStatusBarColor(bg);
@@ -163,6 +164,7 @@ public class MainActivity extends Activity {
             );
         }
 
+        initializePersonalLocationOnce();
         showSplash();
     }
 
@@ -1164,14 +1166,30 @@ public class MainActivity extends Activity {
 
     // Device location is optional. Never request runtime permission.
     // Use it only if the user has already enabled precise access in App Info.
-    private void startListening() {
-        if (listening || locationFetchInProgress) return;
 
-        liveLocationContext = "";
+    private void initializePersonalLocationOnce() {
+        if (personalMemoryStore == null) return;
 
-        if (checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION)
+        liveLocationContext = personalMemoryStore.getSavedLocationContext();
+
+        if (!liveLocationContext.trim().isEmpty() ||
+                personalMemoryStore.isInitialLocationAttempted()) {
+            return;
+        }
+
+        try {
+            // Persist the one-time attempt even if location is disabled.
+            personalMemoryStore.markInitialLocationAttempted();
+        } catch (Exception error) {
+            android.util.Log.e(
+                "LAIBA_LOCATION", "Unable to mark initial location attempt", error
+            );
+            return;
+        }
+
+        if (checkSelfPermission(
+                android.Manifest.permission.ACCESS_FINE_LOCATION)
                 != android.content.pm.PackageManager.PERMISSION_GRANTED) {
-            startListeningAfterLocation();
             return;
         }
 
@@ -1182,42 +1200,155 @@ public class MainActivity extends Activity {
             if (manager == null ||
                     (!manager.isProviderEnabled(LocationManager.GPS_PROVIDER) &&
                      !manager.isProviderEnabled(LocationManager.NETWORK_PROVIDER))) {
-                startListeningAfterLocation();
                 return;
             }
-        } catch (SecurityException ignored) {
-            startListeningAfterLocation();
+        } catch (SecurityException error) {
+            return;
+        }
+
+        if (locationFetchInProgress) return;
+        locationFetchInProgress = true;
+
+        requestPreciseLocation(location -> runOnUiThread(() -> {
+            if (isFinishing()) {
+                locationFetchInProgress = false;
+                return;
+            }
+
+            if (location == null) {
+                locationFetchInProgress = false;
+                return;
+            }
+
+            resolveLocationContext(location, context -> {
+                locationFetchInProgress = false;
+
+                if (context == null || context.trim().isEmpty()) return;
+
+                try {
+                    personalMemoryStore.saveLocationContext(context);
+                    liveLocationContext = context;
+                } catch (Exception error) {
+                    android.util.Log.e(
+                        "LAIBA_LOCATION", "Unable to save initial location", error
+                    );
+                }
+            });
+        }));
+    }
+
+    private void refreshPersonalLocation(
+            String callId, GeminiLiveSession session) {
+        if (session == null || personalMemoryStore == null) return;
+
+        if (locationFetchInProgress) {
+            sendLocationUpdateResult(
+                session, callId, "busy",
+                "A location request is already in progress."
+            );
+            return;
+        }
+
+        if (checkSelfPermission(
+                android.Manifest.permission.ACCESS_FINE_LOCATION)
+                != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            sendLocationUpdateResult(
+                session, callId, "unavailable",
+                "Location permission is not available. The previous saved location was retained."
+            );
+            return;
+        }
+
+        LocationManager manager =
+            (LocationManager) getSystemService(LOCATION_SERVICE);
+
+        try {
+            if (manager == null ||
+                    (!manager.isProviderEnabled(LocationManager.GPS_PROVIDER) &&
+                     !manager.isProviderEnabled(LocationManager.NETWORK_PROVIDER))) {
+                sendLocationUpdateResult(
+                    session, callId, "unavailable",
+                    "Device location is disabled. The previous saved location was retained."
+                );
+                return;
+            }
+        } catch (SecurityException error) {
+            sendLocationUpdateResult(
+                session, callId, "unavailable",
+                "Location access is unavailable. The previous saved location was retained."
+            );
             return;
         }
 
         locationFetchInProgress = true;
 
-        // Give immediate visual feedback while the existing location flow runs.
-        if (goButton != null) {
-            goButton.setText("...");
-            goButton.setContentDescription("Preparing call");
-        }
-        if (callStatusText != null) {
-            callStatusText.setText("Getting location...");
-        }
-
         requestPreciseLocation(location -> runOnUiThread(() -> {
-            if (!locationFetchInProgress || isFinishing()) return;
-
-            if (location == null) {
+            if (location == null || isFinishing()) {
                 locationFetchInProgress = false;
-                startListeningAfterLocation();
+                sendLocationUpdateResult(
+                    session, callId, "unavailable",
+                    "A new location could not be obtained. The previous saved location was retained."
+                );
                 return;
             }
 
             resolveLocationContext(location, context -> {
-                if (!locationFetchInProgress || isFinishing()) return;
-
-                liveLocationContext = context;
                 locationFetchInProgress = false;
-                startListeningAfterLocation();
+
+                if (context == null || context.trim().isEmpty()) {
+                    sendLocationUpdateResult(
+                        session, callId, "unavailable",
+                        "The new location could not be resolved. The previous saved location was retained."
+                    );
+                    return;
+                }
+
+                try {
+                    personalMemoryStore.saveLocationContext(context);
+                    liveLocationContext = context;
+
+                    sendLocationUpdateResult(
+                        session, callId, "updated",
+                        "The saved device location has been updated. New location context: " + context
+                    );
+                } catch (Exception error) {
+                    android.util.Log.e(
+                        "LAIBA_LOCATION", "Unable to save updated location", error
+                    );
+
+                    sendLocationUpdateResult(
+                        session, callId, "error",
+                        "The new location could not be saved. The previous saved location was retained."
+                    );
+                }
             });
         }));
+    }
+
+    private void sendLocationUpdateResult(
+            GeminiLiveSession session,
+            String callId,
+            String status,
+            String message) {
+        try {
+            org.json.JSONObject result = new org.json.JSONObject();
+            result.put("status", status);
+            result.put("message", message);
+            session.sendLocationUpdateResult(callId, result);
+        } catch (Exception error) {
+            android.util.Log.e(
+                "LAIBA_LOCATION", "Unable to return location update result", error
+            );
+        }
+    }
+
+    private void startListening() {
+        if (listening) return;
+
+        liveLocationContext = personalMemoryStore == null
+            ? "" : personalMemoryStore.getSavedLocationContext();
+
+        startListeningAfterLocation();
     }
 
     // Requests one fresh fix from available providers. It does not run
@@ -1555,6 +1686,11 @@ public class MainActivity extends Activity {
                             }
                         });
                     });
+                }
+
+                @Override
+                public void onLocationUpdateRequested(String callId) {
+                    refreshPersonalLocation(callId, sessionHolder[0]);
                 }
 
                 @Override
