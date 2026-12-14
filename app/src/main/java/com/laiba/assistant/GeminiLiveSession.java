@@ -387,10 +387,6 @@ public final class GeminiLiveSession {
                     "\nLOCATION-AWARE WEB SEARCH: For any question whose answer depends on the user's location, automatically use the resolved current city/area from this context as the default location. This includes weather, nearby places, local services, local events, traffic, routes, and local availability. When using web_search for these questions, include the resolved city/area in the search query so results are location-specific; do not send GPS coordinates or the full street address to the search engine. Do not ask the user to name their city when this current location is available. If the user explicitly names another city, country, place, or route origin/destination, that explicit place overrides the device location for that request. For current or changing information, use web_search rather than guessing. Never invent live results, distances, or business details that have not been verified.";
             }
 
-            if (favoritesStore != null) {
-                favoritesStore.ensureProtectedCreatorResponses();
-            }
-
             String favoritesInstruction =
                 "\\n\\nUSER FAVORITES RULES: " +
                 "Save and delete Favorites using the existing save_favorite " +
