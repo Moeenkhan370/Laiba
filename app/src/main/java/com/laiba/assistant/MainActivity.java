@@ -86,7 +86,7 @@ public class MainActivity extends Activity {
     private final java.util.ArrayList<ConversationTranscriptEntry>
         conversationTranscript = new java.util.ArrayList<>();
 
-    // A fresh precise device location is acquired before Call Mode starts.
+    // Saved device location is acquired once during app startup.
     private boolean locationFetchInProgress;
     private String liveLocationContext = "";
 
@@ -1167,6 +1167,20 @@ public class MainActivity extends Activity {
     // Device location is optional. Never request runtime permission.
     // Use it only if the user has already enabled precise access in App Info.
 
+    private void markInitialLocationAttemptedSafely() {
+        if (personalMemoryStore == null) return;
+
+        try {
+            personalMemoryStore.markInitialLocationAttempted();
+        } catch (Exception error) {
+            android.util.Log.e(
+                "LAIBA_LOCATION",
+                "Unable to mark initial location attempt",
+                error
+            );
+        }
+    }
+
     private void initializePersonalLocationOnce() {
         if (personalMemoryStore == null) return;
 
@@ -1177,19 +1191,10 @@ public class MainActivity extends Activity {
             return;
         }
 
-        try {
-            // Persist the one-time attempt even if location is disabled.
-            personalMemoryStore.markInitialLocationAttempted();
-        } catch (Exception error) {
-            android.util.Log.e(
-                "LAIBA_LOCATION", "Unable to mark initial location attempt", error
-            );
-            return;
-        }
-
         if (checkSelfPermission(
                 android.Manifest.permission.ACCESS_FINE_LOCATION)
                 != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            markInitialLocationAttemptedSafely();
             return;
         }
 
@@ -1200,9 +1205,11 @@ public class MainActivity extends Activity {
             if (manager == null ||
                     (!manager.isProviderEnabled(LocationManager.GPS_PROVIDER) &&
                      !manager.isProviderEnabled(LocationManager.NETWORK_PROVIDER))) {
+                markInitialLocationAttemptedSafely();
                 return;
             }
         } catch (SecurityException error) {
+            markInitialLocationAttemptedSafely();
             return;
         }
 
@@ -1217,21 +1224,28 @@ public class MainActivity extends Activity {
 
             if (location == null) {
                 locationFetchInProgress = false;
+                markInitialLocationAttemptedSafely();
                 return;
             }
 
             resolveLocationContext(location, context -> {
                 locationFetchInProgress = false;
 
-                if (context == null || context.trim().isEmpty()) return;
+                if (context == null || context.trim().isEmpty()) {
+                    markInitialLocationAttemptedSafely();
+                    return;
+                }
 
                 try {
                     personalMemoryStore.saveLocationContext(context);
                     liveLocationContext = context;
                 } catch (Exception error) {
                     android.util.Log.e(
-                        "LAIBA_LOCATION", "Unable to save initial location", error
+                        "LAIBA_LOCATION",
+                        "Unable to save initial location",
+                        error
                     );
+                    markInitialLocationAttemptedSafely();
                 }
             });
         }));

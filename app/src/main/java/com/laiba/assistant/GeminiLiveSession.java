@@ -388,8 +388,8 @@ public final class GeminiLiveSession {
 
 
             String savedLocationInstruction =
-                "\\n\\nSAVED DEVICE LOCATION RULES:\\n" +
-                "Use the saved device location supplied in this setup for location-dependent questions. It remains the user's default location across calls. Do not request or refresh device location during ordinary calls. If the user explicitly says the saved location is wrong, says they are no longer there, or directly asks to update their device location, call update_saved_device_location. Do not call this function merely because the user names another city for a one-time question. An explicitly named city overrides the saved location only for that request. After a successful update, use the new location for the rest of this call and future calls. If location permission or device location is unavailable, retain the previous saved location and never invent a replacement.\\n";
+                "\n\nSAVED DEVICE LOCATION RULES:\n" +
+                "Use the saved device location supplied in this setup for location-dependent questions. It remains the user's default location across calls. Do not request or refresh device location during ordinary calls. If the user explicitly says the saved location is wrong, says they are no longer there, or directly asks to update their device location, call update_saved_device_location. Do not call this function merely because the user names another city for a one-time question. An explicitly named city overrides the saved location only for that request. After a successful update, use the new location for the rest of this call and future calls. If location permission or device location is unavailable, retain the previous saved location and never invent a replacement.\n";
 
             String favoritesInstruction =
                 "\n\nUSER FAVORITES RULES:\n" +

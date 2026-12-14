@@ -1,6 +1,7 @@
 package com.laiba.assistant;
 
 import android.util.Log;
+import android.util.AtomicFile;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -264,25 +265,29 @@ public final class PersonalMemoryStore {
     }
 
 
+    private JSONObject readLocationData() throws Exception {
+        AtomicFile atomicFile = new AtomicFile(locationFile);
+
+        try (FileInputStream input = atomicFile.openRead();
+             ByteArrayOutputStream output = new ByteArrayOutputStream()) {
+
+            byte[] buffer = new byte[2048];
+            int count;
+
+            while ((count = input.read(buffer)) != -1) {
+                output.write(buffer, 0, count);
+            }
+
+            return new JSONObject(
+                new String(output.toByteArray(), StandardCharsets.UTF_8)
+            );
+        }
+    }
+
     public synchronized String getSavedLocationContext() {
         try {
             if (!locationFile.exists()) return "";
-
-            try (FileInputStream input = new FileInputStream(locationFile);
-                 ByteArrayOutputStream output = new ByteArrayOutputStream()) {
-                byte[] buffer = new byte[2048];
-                int count;
-
-                while ((count = input.read(buffer)) != -1) {
-                    output.write(buffer, 0, count);
-                }
-
-                JSONObject root = new JSONObject(
-                    new String(output.toByteArray(), StandardCharsets.UTF_8)
-                );
-
-                return root.optString("locationContext", "");
-            }
+            return readLocationData().optString("locationContext", "");
         } catch (Exception error) {
             Log.e(TAG, "Unable to read saved device location", error);
             return "";
@@ -292,22 +297,7 @@ public final class PersonalMemoryStore {
     public synchronized boolean isInitialLocationAttempted() {
         try {
             if (!locationFile.exists()) return false;
-
-            try (FileInputStream input = new FileInputStream(locationFile);
-                 ByteArrayOutputStream output = new ByteArrayOutputStream()) {
-                byte[] buffer = new byte[1024];
-                int count;
-
-                while ((count = input.read(buffer)) != -1) {
-                    output.write(buffer, 0, count);
-                }
-
-                JSONObject root = new JSONObject(
-                    new String(output.toByteArray(), StandardCharsets.UTF_8)
-                );
-
-                return root.optBoolean("initialAttempted", false);
-            }
+            return readLocationData().optBoolean("initialAttempted", false);
         } catch (Exception error) {
             Log.e(TAG, "Unable to read location attempt status", error);
             return true;
@@ -316,10 +306,7 @@ public final class PersonalMemoryStore {
 
     public synchronized void markInitialLocationAttempted()
             throws Exception {
-        writeLocationData(
-            getSavedLocationContext(),
-            true
-        );
+        writeLocationData(getSavedLocationContext(), true);
     }
 
     public synchronized void saveLocationContext(String context)
@@ -348,22 +335,22 @@ public final class PersonalMemoryStore {
         root.put("initialAttempted", attempted);
         root.put("updatedAt", System.currentTimeMillis());
 
-        File temporary = new File(directory, "location.json.tmp");
+        AtomicFile atomicFile = new AtomicFile(locationFile);
+        FileOutputStream output = null;
 
-        try (FileOutputStream output = new FileOutputStream(temporary, false)) {
-            output.write(root.toString(2).getBytes(StandardCharsets.UTF_8));
-            output.flush();
-            output.getFD().sync();
-        }
+        try {
+            output = atomicFile.startWrite();
+            output.write(
+                root.toString(2).getBytes(StandardCharsets.UTF_8)
+            );
+            atomicFile.finishWrite(output);
+            output = null;
 
-        if (!temporary.renameTo(locationFile)) {
-            if (locationFile.exists() && !locationFile.delete()) {
-                throw new IllegalStateException("Cannot replace saved location.");
+        } catch (Exception error) {
+            if (output != null) {
+                atomicFile.failWrite(output);
             }
-
-            if (!temporary.renameTo(locationFile)) {
-                throw new IllegalStateException("Cannot save device location.");
-            }
+            throw error;
         }
     }
 
