@@ -20,7 +20,6 @@ import com.laiba.assistant.modes.FriendsMode;
 public final class ModeManager {
 
     public enum Mode {
-        NORMAL,
         SERIOUS,
         AKADDU,
         COMEDY,
@@ -63,16 +62,8 @@ public final class ModeManager {
 
         activeMode = permanent
             ? readSavedMode()
-            : Mode.NORMAL;
+            : Mode.GEN_Z_GIRLFRIEND;
 
-        if (permanent && activeMode == Mode.NORMAL) {
-            permanent = false;
-
-            preferences.edit()
-                .remove(KEY_MODE)
-                .putBoolean(KEY_PERMANENT, false)
-                .apply();
-        }
     }
 
     /**
@@ -116,10 +107,10 @@ public final class ModeManager {
     }
 
     /**
-     * Clears permanent selection and returns to Normal Mode.
+     * Clears permanent selection and returns to the default Girlfriend Mode.
      */
     public synchronized void clearPermanentMode() {
-        activeMode = Mode.NORMAL;
+        activeMode = Mode.GEN_Z_GIRLFRIEND;
         permanent = false;
 
         preferences.edit()
@@ -138,7 +129,7 @@ public final class ModeManager {
 
     /**
      * Returns the prompt belonging to the active mode.
-     * Normal Mode returns an empty string.
+     * The default Girlfriend Mode always provides an active prompt.
      */
     public synchronized String getActivePrompt() {
         switch (activeMode) {
@@ -158,9 +149,8 @@ public final class ModeManager {
             case FRIENDS:
                 return FriendsMode.getPrompt();
 
-            case NORMAL:
             default:
-                return "";
+                return GenZGirlfriendMode.getPrompt();
         }
     }
 
@@ -171,14 +161,14 @@ public final class ModeManager {
     private Mode readSavedMode() {
         String savedMode = preferences.getString(
             KEY_MODE,
-            Mode.NORMAL.name()
+            Mode.GEN_Z_GIRLFRIEND.name()
         );
 
         try {
             return Mode.valueOf(savedMode);
         } catch (IllegalArgumentException |
                  NullPointerException error) {
-            return Mode.NORMAL;
+            return Mode.GEN_Z_GIRLFRIEND;
         }
     }
 }
