@@ -10,6 +10,10 @@ import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.Locale;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.List;
 
 public final class FavoritesMemoryStore {
     private static final String TAG = "LAIBA_FAVORITES";
@@ -304,6 +308,102 @@ public final class FavoritesMemoryStore {
         );
         result.put("responses", responses);
         return result;
+    }
+
+
+    /**
+     * Searches only saved Favorites. Returns at most three ranked entries
+     * per page. This method does not modify saved Favorites.
+     */
+    public synchronized JSONObject search(String query, int offset)
+            throws Exception {
+        String cleanQuery = query == null ? "" : query.trim();
+        MemoryAnalyzer analyzer = new MemoryAnalyzer();
+
+        if (cleanQuery.isEmpty() || !analyzer.hasSearchTerms(cleanQuery)) {
+            JSONObject invalid = result(
+                "invalid", "A specific Favorite search topic is required."
+            );
+            invalid.put("results", new JSONArray());
+            return invalid;
+        }
+
+        JSONArray entries = readEntries();
+        List<JSONObject> matches = new ArrayList<>();
+
+        for (int i = 0; i < entries.length(); i++) {
+            JSONObject item = entries.optJSONObject(i);
+            if (item == null) continue;
+
+            String text = item.optString("text", "").trim();
+            if (text.isEmpty()) continue;
+
+            String category = item.optString("category", "personal");
+            String topic = item.optString("topic", category);
+
+            double score = analyzer.score(
+                cleanQuery, topic + " " + category + " " + text
+            );
+
+            if (score <= 0) continue;
+
+            JSONObject match = new JSONObject();
+            match.put("category", category);
+            match.put("topic", topic);
+            match.put("text", text);
+            match.put("relevance", Math.round(score * 10.0) / 10.0);
+            match.put("_savedAt", item.optLong("savedAt", 0L));
+            matches.add(match);
+        }
+
+        Collections.sort(matches, new Comparator<JSONObject>() {
+            @Override
+            public int compare(JSONObject left, JSONObject right) {
+                int relevance = Double.compare(
+                    right.optDouble("relevance", 0),
+                    left.optDouble("relevance", 0)
+                );
+                if (relevance != 0) return relevance;
+
+                return Long.compare(
+                    right.optLong("_savedAt", 0L),
+                    left.optLong("_savedAt", 0L)
+                );
+            }
+        });
+
+        int start = Math.max(0, Math.min(offset, matches.size()));
+        int end = Math.min(start + 3, matches.size());
+        JSONArray results = new JSONArray();
+
+        for (int i = start; i < end; i++) {
+            JSONObject source = matches.get(i);
+            JSONObject selected = new JSONObject();
+
+            selected.put("category", source.optString("category", ""));
+            selected.put("topic", source.optString("topic", ""));
+            selected.put("text", source.optString("text", ""));
+            selected.put("relevance", source.optDouble("relevance", 0));
+
+            results.put(selected);
+        }
+
+        JSONObject response = result(
+            results.length() == 0 ? "not_found" : "found",
+            results.length() == 0
+                ? "No matching saved Favorite was found."
+                : "Matching saved Favorites retrieved."
+        );
+
+        response.put("query", cleanQuery);
+        response.put("results", results);
+        response.put("page_offset", start);
+        response.put("page_size", results.length());
+        response.put("next_offset", end);
+        response.put("total_matches", matches.size());
+        response.put("has_more", matches.size() > end);
+
+        return response;
     }
 
     private JSONArray readEntries() throws Exception {

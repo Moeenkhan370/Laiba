@@ -393,17 +393,21 @@ public final class GeminiLiveSession {
 
             String favoritesInstruction =
                 "\\n\\nUSER FAVORITES RULES: " +
-                "Use the following saved personal details and preferences " +
-                "when relevant. Respect the user's preferred name, age, " +
-                "communication style, tone and preferences. " +
-                "When the user explicitly asks to save a personal detail, " +
-                "save it using save_favorite. You may also save a clearly " +
-                "established durable personal preference or speaking style " +
-                "when relevant, but do not save temporary conversation details. " +
-                "Never delete or change a saved favorite without the user's " +
-                "clear command. Delete only the exact item requested. " +
-                "Never delete all favorites unless explicitly requested. " +
-                "";
+                "Save and delete Favorites using the existing save_favorite " +
+                "and delete_favorite functions. Do not change their behavior. " +
+                "Search Favorites only when the user explicitly asks to search, " +
+                "find, check, or retrieve something from saved Favorites. " +
+                "For that request, use search_favorites with only the topic " +
+                "or subject the user wants to find. Do not include the words " +
+                "used to ask for the search in the topic query. " +
+                "The Favorites search returns at most three results per page. " +
+                "Use only those returned results when answering. If has_more " +
+                "is true, ask whether the user wants more; continue only after " +
+                "the user asks, using the exact same query and next_offset. " +
+                "Never use search_daily_memory for Favorites. Never use " +
+                "search_favorites for the last-30-day Daily Memory. " +
+                "Do not automatically search Favorites during ordinary " +
+                "conversation.\\n";
 
             String dailyMemoryInstruction =
                 "\\n\\nDAILY MEMORY SEARCH INSTRUCTIONS: " +
@@ -542,6 +546,46 @@ public final class GeminiLiveSession {
             );
             deleteFavoriteFunction.put("parameters", deleteParameters);
 
+            JSONObject favoriteSearchFunction = new JSONObject();
+            favoriteSearchFunction.put("name", "search_favorites");
+            favoriteSearchFunction.put(
+                "description",
+                "Search only the user's locally saved Favorites. " +
+                "Use this only when the user explicitly asks to search, " +
+                "find, check, or retrieve saved Favorites. " +
+                "Search by the requested topic, not by the search-command wording. " +
+                "Returns at most three matching saved entries per page. " +
+                "For continuation, use the same query and exact next_offset. " +
+                "Never access daily memory or the internet through this function."
+            );
+            favoriteSearchFunction.put("behavior", "NON_BLOCKING");
+
+            JSONObject favoriteSearchQueryProperty = new JSONObject();
+            favoriteSearchQueryProperty.put("type", "STRING");
+            favoriteSearchQueryProperty.put(
+                "description",
+                "Only the topic or subject the user wants to find in saved Favorites."
+            );
+
+            JSONObject favoriteSearchOffsetProperty = new JSONObject();
+            favoriteSearchOffsetProperty.put("type", "INTEGER");
+            favoriteSearchOffsetProperty.put(
+                "description",
+                "Zero-based page offset. Use 0 for the first search and the exact next_offset only when the user asks for more."
+            );
+
+            JSONObject favoriteSearchProperties = new JSONObject();
+            favoriteSearchProperties.put("query", favoriteSearchQueryProperty);
+            favoriteSearchProperties.put("offset", favoriteSearchOffsetProperty);
+
+            JSONObject favoriteSearchParameters = new JSONObject();
+            favoriteSearchParameters.put("type", "OBJECT");
+            favoriteSearchParameters.put("properties", favoriteSearchProperties);
+            favoriteSearchParameters.put(
+                "required", new JSONArray().put("query")
+            );
+            favoriteSearchFunction.put("parameters", favoriteSearchParameters);
+
             JSONObject memoryQueryFunction = new JSONObject();
             memoryQueryFunction.put("name", "search_daily_memory");
             memoryQueryFunction.put(
@@ -589,6 +633,7 @@ public final class GeminiLiveSession {
             functionDeclarations.put(memoryQueryFunction);
             functionDeclarations.put(saveFavoriteFunction);
             functionDeclarations.put(deleteFavoriteFunction);
+            functionDeclarations.put(favoriteSearchFunction);
 
             JSONObject tool = new JSONObject();
             tool.put("functionDeclarations", functionDeclarations);
@@ -688,6 +733,41 @@ public final class GeminiLiveSession {
                                 result = new JSONObject();
                                 result.put("status", "error");
                                 result.put("message", "Favorites operation failed.");
+                            }
+
+                            sendFavoritesFunctionResponse(
+                                callId, functionName, result
+                            );
+                            continue;
+                        }
+
+                        if ("search_favorites".equals(functionName)) {
+                            JSONObject args = call.optJSONObject("args");
+                            String query = args == null
+                                ? "" : args.optString("query", "");
+                            int offset = args == null
+                                ? 0 : Math.max(0, args.optInt("offset", 0));
+
+                            JSONObject result;
+
+                            try {
+                                if (favoritesStore == null) {
+                                    throw new IllegalStateException(
+                                        "Favorites storage unavailable"
+                                    );
+                                }
+
+                                result = favoritesStore.search(query, offset);
+
+                            } catch (Exception error) {
+                                Log.e(TAG, "Favorites search failed", error);
+                                result = new JSONObject();
+                                result.put("status", "error");
+                                result.put(
+                                    "message",
+                                    "Favorites search is temporarily unavailable."
+                                );
+                                result.put("results", new JSONArray());
                             }
 
                             sendFavoritesFunctionResponse(
