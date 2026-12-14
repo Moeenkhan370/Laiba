@@ -238,6 +238,49 @@ public final class FavoritesMemoryStore {
     }
 
     /**
+     * Counts currently saved, numbered user Favorites.
+     * Deleted message numbers are not counted as saved entries.
+     */
+    public synchronized JSONObject countFavorites() throws Exception {
+        JSONArray entries = readEntries();
+
+        // Assign permanent numbers to legacy entries when necessary.
+        ensureMessageNumbers(entries);
+
+        int totalCount = 0;
+        int highestMessageNumber = 0;
+
+        for (int i = 0; i < entries.length(); i++) {
+            JSONObject item = entries.optJSONObject(i);
+            if (item == null) continue;
+
+            String protectedId = item.optString("protectedId", "");
+            if (item.optBoolean("protected", false) ||
+                    protectedId.startsWith("laiba_creator_response_")) {
+                continue;
+            }
+
+            String text = item.optString("text", "").trim();
+            int messageNumber = item.optInt("messageNumber", 0);
+
+            if (text.isEmpty() || messageNumber <= 0) continue;
+
+            totalCount++;
+            highestMessageNumber = Math.max(
+                highestMessageNumber, messageNumber
+            );
+        }
+
+        JSONObject response = result(
+            "ok", "Favorites count retrieved."
+        );
+        response.put("total_count", totalCount);
+        response.put("highest_message_number", highestMessageNumber);
+
+        return response;
+    }
+
+    /**
      * Searches only saved Favorites. Returns at most three ranked entries
      * per page. This method does not modify saved Favorites.
      */

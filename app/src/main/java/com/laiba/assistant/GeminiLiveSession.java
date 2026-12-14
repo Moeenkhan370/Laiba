@@ -393,6 +393,10 @@ public final class GeminiLiveSession {
                 "For multiple Favorites or message-number ranges, use " +
                 "delete_favorites_by_numbers. Delete only explicitly requested " +
                 "permanent message numbers and never renumber remaining entries. " +
+                "When the user asks how many Favorites are saved or requests their total count, " +
+                "always call count_favorites; never use search_favorites for counting. " +
+                "Report total_count as the number currently saved and highest_message_number " +
+                "as the largest active permanent message number; deleted numbers may leave gaps. " +
                 "Search Favorites only when the user explicitly asks to search, " +
                 "find, check, or retrieve something from saved Favorites. " +
                 "For every Favorites search, use search_favorites. Always send " +
@@ -664,6 +668,21 @@ public final class GeminiLiveSession {
             );
             favoriteSearchFunction.put("parameters", favoriteSearchParameters);
 
+            JSONObject favoriteCountFunction = new JSONObject();
+            favoriteCountFunction.put("name", "count_favorites");
+            favoriteCountFunction.put(
+                "description",
+                "Return the exact number of currently saved user Favorites " +
+                "and the highest active permanent message number. " +
+                "Use this for total-count questions, not search_favorites."
+            );
+            favoriteCountFunction.put("behavior", "NON_BLOCKING");
+
+            JSONObject favoriteCountParameters = new JSONObject();
+            favoriteCountParameters.put("type", "OBJECT");
+            favoriteCountParameters.put("properties", new JSONObject());
+            favoriteCountFunction.put("parameters", favoriteCountParameters);
+
             JSONObject memoryQueryFunction = new JSONObject();
             memoryQueryFunction.put("name", "search_daily_memory");
             memoryQueryFunction.put(
@@ -713,6 +732,7 @@ public final class GeminiLiveSession {
             functionDeclarations.put(deleteFavoriteFunction);
             functionDeclarations.put(deleteFavoritesByNumbersFunction);
             functionDeclarations.put(favoriteSearchFunction);
+            functionDeclarations.put(favoriteCountFunction);
 
             JSONObject tool = new JSONObject();
             tool.put("functionDeclarations", functionDeclarations);
@@ -879,6 +899,34 @@ public final class GeminiLiveSession {
                                 result = new JSONObject();
                                 result.put("status", "error");
                                 result.put("message", "Favorites operation failed.");
+                            }
+
+                            sendFavoritesFunctionResponse(
+                                callId, functionName, result
+                            );
+                            continue;
+                        }
+
+                        if ("count_favorites".equals(functionName)) {
+                            JSONObject result;
+
+                            try {
+                                if (favoritesStore == null) {
+                                    throw new IllegalStateException(
+                                        "Favorites storage unavailable"
+                                    );
+                                }
+
+                                result = favoritesStore.countFavorites();
+
+                            } catch (Exception error) {
+                                Log.e(TAG, "Favorites count failed", error);
+                                result = new JSONObject();
+                                result.put("status", "error");
+                                result.put(
+                                    "message",
+                                    "Favorites count is temporarily unavailable."
+                                );
                             }
 
                             sendFavoritesFunctionResponse(
