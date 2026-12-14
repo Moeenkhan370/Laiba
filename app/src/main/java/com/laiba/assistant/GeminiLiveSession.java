@@ -2084,6 +2084,7 @@ public final class GeminiLiveSession {
 
     private synchronized void cleanup() {
         ready = false;
+        cancelPendingModeSwitch();
 
         Runnable timeoutTask = setupTimeoutTask;
         if (timeoutTask != null) {
