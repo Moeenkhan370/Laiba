@@ -520,7 +520,7 @@ public final class MemoryAnalyzer {
         }
 
         try {
-            String timezoneValue = matcher.group(5).trim();
+            String timezoneValue = matcher.group(4).trim();
             java.util.TimeZone deviceZone = now.getTimeZone();
 
             String shortName = deviceZone.getDisplayName(
