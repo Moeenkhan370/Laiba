@@ -426,7 +426,15 @@ public final class GeminiLiveSession {
                 "17. صرف حاصل شدہ Memory Results کی بنیاد پر جواب دیں۔ کوئی تفصیل خود سے فرض نہ کریں۔ " +
                 "18. عام سوالات کے لیے Daily Memory Search استعمال نہ کریں۔ " +
                 "19. Daily Memory صرف گزشتہ 30 دن کی گفتگو تلاش کرے۔ Favorites کو اس کے متبادل کے طور پر استعمال نہ کریں۔ " +
-                "20. تاریخ اور وقت کی تمام Relative تشریحات کے لیے Android ڈیوائس کا موجودہ default local time zone استعمال کریں: " + java.util.TimeZone.getDefault().getID() + ". آج، کل، پرسوں، دن کی تبدیلی اور صبح، دوپہر، شام یا رات کے اوقات اسی ڈیوائس ٹائم زون کے مطابق طے کریں؛ کوئی دوسرا یا hard-coded time zone استعمال نہ کریں۔";
+                "20. تاریخ اور وقت کی تمام Relative تشریحات کے لیے Android ڈیوائس کا موجودہ default local time zone استعمال کریں: " + java.util.TimeZone.getDefault().getID() + ". آج، کل، پرسوں، دن کی تبدیلی اور صبح، دوپہر، شام یا رات کے اوقات اسی ڈیوائس ٹائم زون کے مطابق طے کریں؛ کوئی دوسرا یا hard-coded time zone استعمال نہ کریں۔ " +
+                "CURRENT ANDROID LOCAL DATE/TIME: " +
+                new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.ROOT).format(new java.util.Date()) +
+                " " + java.util.TimeZone.getDefault().getID() + ". " +
+                "21. جب صارف صرف Date اور Time یا Time Range کی میموری مانگے اور کوئی Topic نہ بتائے تو search_daily_memory کی query لازماً اسی ایک لائن کے عین فارمیٹ میں بنائیں: DATE=YYYY-MM-DD; START=HH:MM; END=HH:MM; TIMEZONE=<Android device default time-zone ID>. " +
+                "Relative Dates مثلاً آج، کل اور پرسوں کو اوپر دی گئی موجودہ Android local date کے مطابق مکمل Gregorian calendar date میں تبدیل کریں۔ " +
+                "تمام اوقات 24-hour format میں دیں۔ مثال: شام پانچ سے چھ بجے کا مطلب START=17:00 اور END=18:00 ہے۔ " +
+                "TIMEZONE میں اوپر دیا گیا Android time-zone ID بعینہٖ استعمال کریں۔ Query میں کوئی اضافی لفظ، وضاحت یا Relative Date نہ رکھیں۔ " +
+                "اگر صارف Topic بھی بتائے تو موجودہ Topic Search Query کا طریقہ برقرار رکھیں؛ صرف Date/Time والی ہدایت کو Topic Search پر لاگو نہ کریں۔";
 
             // Laiba's creator identity and varied identity responses.
             JSONObject systemInstruction = new JSONObject();
@@ -540,6 +548,11 @@ public final class GeminiLiveSession {
                 "description",
                 "Search only the user's local last-30-day daily memory for past-conversation recall. " +
                 "Use for requests to recall, check, find, or continue an earlier conversation. " +
+                "For a date/time-only request with no topic, query MUST use exactly: " +
+                "DATE=YYYY-MM-DD; START=HH:MM; END=HH:MM; TIMEZONE=<Android device default time-zone ID>. " +
+                "Resolve relative dates using the current Android local date/time supplied in the system instructions. " +
+                "Use 24-hour time. Do not preserve relative-time wording in this normalized query. " +
+                "For topic-based requests, preserve the existing natural-language topic query behavior. " +
                 "Never access Favorites through this tool."
             );
             memoryQueryFunction.put("behavior", "NON_BLOCKING");
@@ -548,7 +561,9 @@ public final class GeminiLiveSession {
             memoryQueryProperty.put("type", "STRING");
             memoryQueryProperty.put(
                 "description",
-                "A specific natural-language query derived from the user's request and available context. Include relevant topics, names, dates, and preserve relative-time wording."
+                "For date/time-only requests with no topic, return exactly: DATE=YYYY-MM-DD; START=HH:MM; END=HH:MM; TIMEZONE=<Android device default time-zone ID>. " +
+                "Convert relative dates to absolute dates using the current Android local date/time in system instructions, and convert times to 24-hour format. " +
+                "For topic-based requests, retain the existing natural-language topic query without changing topic-search behavior."
             );
 
             JSONObject memoryOffsetProperty = new JSONObject();

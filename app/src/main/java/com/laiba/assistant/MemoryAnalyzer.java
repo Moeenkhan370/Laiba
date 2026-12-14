@@ -214,8 +214,13 @@ public final class MemoryAnalyzer {
     public List<String> keywords(String query) {
         List<String> result = new ArrayList<>();
 
+        String keywordQuery = normalize(query).replaceAll(
+            "(?i)\\b(?:date|start|end|timezone)\\s*=\\s*[^;\\s]+",
+            " "
+        );
+
         Matcher matcher = Pattern.compile("[\\p{L}\\p{N}]+")
-            .matcher(normalize(query));
+            .matcher(keywordQuery);
 
         while (matcher.find()) {
             String word = matcher.group();
@@ -284,6 +289,13 @@ public final class MemoryAnalyzer {
         Calendar now = Calendar.getInstance();
         Calendar start = (Calendar) now.clone();
         Calendar end = (Calendar) now.clone();
+
+        DateRange normalizedRange =
+            normalizedDateTimeRange(q, now);
+
+        if (normalizedRange != null) {
+            return normalizedRange;
+        }
 
         DateRange clockRange = clockTimeRange(q, now);
         if (clockRange != null) {
@@ -490,6 +502,93 @@ public final class MemoryAnalyzer {
         }
 
         return null;
+    }
+
+    private DateRange normalizedDateTimeRange(
+            String query, Calendar now) {
+
+        Matcher matcher = Pattern.compile(
+            "\\bdate\\s*=\\s*(\\d{4}-\\d{2}-\\d{2})\\s*;\\s*" +
+            "start\\s*=\\s*(\\d{2}:\\d{2})\\s*;\\s*" +
+            "end\\s*=\\s*(\\d{2}:\\d{2})\\s*;\\s*" +
+            "timezone\\s*=\\s*([^;\\s]+)",
+            Pattern.CASE_INSENSITIVE
+        ).matcher(query);
+
+        if (!matcher.find()) {
+            return null;
+        }
+
+        try {
+            String timezoneValue = matcher.group(5).trim();
+            java.util.TimeZone deviceZone = now.getTimeZone();
+
+            String shortName = deviceZone.getDisplayName(
+                deviceZone.inDaylightTime(now.getTime()),
+                java.util.TimeZone.SHORT,
+                Locale.ROOT
+            );
+
+            String longName = deviceZone.getDisplayName(
+                deviceZone.inDaylightTime(now.getTime()),
+                java.util.TimeZone.LONG,
+                Locale.ROOT
+            );
+
+            boolean localTimezone =
+                timezoneValue.equalsIgnoreCase(deviceZone.getID()) ||
+                timezoneValue.equalsIgnoreCase(shortName) ||
+                timezoneValue.equalsIgnoreCase(longName) ||
+                timezoneValue.equalsIgnoreCase("DEVICE_LOCAL");
+
+            if (!localTimezone) {
+                return new DateRange(1L, 0L);
+            }
+
+            String[] startParts = matcher.group(2).split(":");
+            String[] endParts = matcher.group(3).split(":");
+
+            int startHour = Integer.parseInt(startParts[0]);
+            int startMinute = Integer.parseInt(startParts[1]);
+            int endHour = Integer.parseInt(endParts[0]);
+            int endMinute = Integer.parseInt(endParts[1]);
+
+            if (startHour > 23 || startMinute > 59 ||
+                    endHour > 23 || endMinute > 59) {
+                return new DateRange(1L, 0L);
+            }
+
+            Calendar rangeStart = (Calendar) now.clone();
+
+            if (!setCalendarDate(rangeStart, matcher.group(1))) {
+                return new DateRange(1L, 0L);
+            }
+
+            rangeStart.set(Calendar.HOUR_OF_DAY, startHour);
+            rangeStart.set(Calendar.MINUTE, startMinute);
+            rangeStart.set(Calendar.SECOND, 0);
+            rangeStart.set(Calendar.MILLISECOND, 0);
+
+            Calendar rangeEnd = (Calendar) rangeStart.clone();
+
+            if (endHour * 60 + endMinute <
+                    startHour * 60 + startMinute) {
+                rangeEnd.add(Calendar.DAY_OF_YEAR, 1);
+            }
+
+            rangeEnd.set(Calendar.HOUR_OF_DAY, endHour);
+            rangeEnd.set(Calendar.MINUTE, endMinute);
+            rangeEnd.set(Calendar.SECOND, 59);
+            rangeEnd.set(Calendar.MILLISECOND, 999);
+
+            return new DateRange(
+                rangeStart.getTimeInMillis(),
+                rangeEnd.getTimeInMillis()
+            );
+
+        } catch (Exception error) {
+            return new DateRange(1L, 0L);
+        }
     }
 
     private DateRange clockTimeRange(String q, Calendar now) {
