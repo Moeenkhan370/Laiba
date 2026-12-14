@@ -6,6 +6,7 @@ import android.content.SharedPreferences;
 import com.laiba.assistant.modes.SeriousMode;
 import com.laiba.assistant.modes.AkadduMode;
 import com.laiba.assistant.modes.ComedyMode;
+import com.laiba.assistant.modes.GenZGirlfriendMode;
 
 /**
  * Manages Laiba conversation modes.
@@ -21,7 +22,8 @@ public final class ModeManager {
         NORMAL,
         SERIOUS,
         AKADDU,
-        COMEDY
+        COMEDY,
+        GEN_Z_GIRLFRIEND
     }
 
     private static final String PREFS_NAME =
@@ -147,6 +149,9 @@ public final class ModeManager {
 
             case COMEDY:
                 return ComedyMode.getPrompt();
+
+            case GEN_Z_GIRLFRIEND:
+                return GenZGirlfriendMode.getPrompt();
 
             case NORMAL:
             default:
