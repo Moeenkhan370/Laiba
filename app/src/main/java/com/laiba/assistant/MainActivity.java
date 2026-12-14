@@ -1643,6 +1643,11 @@ public class MainActivity extends Activity {
                                         return;
                                     }
                                     modelSpeaking = false;
+                                    GeminiLiveSession currentSession =
+                                        sessionHolder[0];
+                                    if (currentSession != null) {
+                                        currentSession.onAudioPlaybackDrained();
+                                    }
                                     if (!modelGenerating) {
                                         if (endCallRequested) {
                                             checkAutomaticCallEnd();
@@ -1728,6 +1733,7 @@ public class MainActivity extends Activity {
                     // New model audio invalidates an older turn-complete signal.
                     endCallTurnComplete = false;
 
+                    sessionHolder[0].onAudioPlaybackQueued();
                     output.enqueue(pcmData);
 
                     if (!modelGenerating) {
@@ -1800,6 +1806,11 @@ public class MainActivity extends Activity {
                     AudioOutputManager output = audioOutputManager;
                     if (output != null) {
                         output.flush();
+                    }
+
+                    GeminiLiveSession currentSession = sessionHolder[0];
+                    if (currentSession != null) {
+                        currentSession.onAudioPlaybackDrained();
                     }
 
                     modelGenerating = false;
