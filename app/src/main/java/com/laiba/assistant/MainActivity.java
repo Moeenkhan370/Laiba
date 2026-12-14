@@ -67,6 +67,7 @@ public class MainActivity extends Activity {
     private volatile boolean listening;
     private ConversationMemoryStore conversationMemoryStore;
     private FavoritesMemoryStore favoritesMemoryStore;
+    private PersonalMemoryStore personalMemoryStore;
     private MemoryRetriever memoryRetriever;
 
     // Conversation transcripts remain in RAM only.
@@ -148,6 +149,7 @@ public class MainActivity extends Activity {
         super.onCreate(b);
         conversationMemoryStore = new ConversationMemoryStore(getFilesDir());
         favoritesMemoryStore = new FavoritesMemoryStore(getFilesDir());
+        personalMemoryStore = new PersonalMemoryStore(getFilesDir());
         memoryRetriever = new MemoryRetriever(getFilesDir());
         seedSearchTestMessages();
         getWindow().setStatusBarColor(bg);
@@ -1673,6 +1675,7 @@ public class MainActivity extends Activity {
             },
             liveLocationContext,
             favoritesMemoryStore,
+            personalMemoryStore,
             memoryRetriever
         );
 
