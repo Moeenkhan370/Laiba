@@ -27,7 +27,7 @@ public final class MemoryAnalyzer {
 
     static {
         String stopWords =
-            "the a an and or but is are was were am be been being " +
+            "the a an and or but is are was were am pm be been being " +
             "to of in on at for from with about what when where who how " +
             "did do does tell me show find remember please you your we our " +
             "i my this that it have has had can could would should " +
