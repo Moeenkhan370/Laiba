@@ -169,10 +169,19 @@ public final class FavoritesMemoryStore {
      */
     public synchronized JSONObject search(String query, int offset)
             throws Exception {
-        String cleanQuery = query == null ? "" : query.trim();
+        return search(query, "", offset, 0);
+    }
+
+    public synchronized JSONObject search(
+            String query, String keywords, int offset, int messageNumber)
+            throws Exception {
+        String topicQuery = query == null ? "" : query.trim();
+        String keywordQuery = keywords == null ? "" : keywords.trim();
+        String cleanQuery = (topicQuery + " " + keywordQuery).trim();
         MemoryAnalyzer analyzer = new MemoryAnalyzer();
 
-        if (cleanQuery.isEmpty() || !analyzer.hasSearchTerms(cleanQuery)) {
+        if (messageNumber <= 0 &&
+                (cleanQuery.isEmpty() || !analyzer.hasSearchTerms(cleanQuery))) {
             JSONObject invalid = result(
                 "invalid", "A specific Favorite search topic is required."
             );
@@ -193,9 +202,18 @@ public final class FavoritesMemoryStore {
             String category = item.optString("category", "personal");
             String topic = item.optString("topic", category);
 
-            double score = analyzer.score(
-                cleanQuery, topic + " " + category + " " + text
-            );
+            double score;
+
+            if (messageNumber > 0) {
+                if (item.optInt("messageNumber", 0) != messageNumber) {
+                    continue;
+                }
+                score = 100.0;
+            } else {
+                score = analyzer.score(
+                    cleanQuery, topic + " " + category + " " + text
+                );
+            }
 
             if (score <= 0) continue;
 

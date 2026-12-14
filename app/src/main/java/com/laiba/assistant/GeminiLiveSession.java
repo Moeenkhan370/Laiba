@@ -393,16 +393,20 @@ public final class GeminiLiveSession {
                 "and delete_favorite functions. Do not change their behavior. " +
                 "Search Favorites only when the user explicitly asks to search, " +
                 "find, check, or retrieve something from saved Favorites. " +
-                "For every Favorites search, use search_favorites and include " +
-                "the user's requested topic or subject PLUS relevant distinctive " +
-                "keywords extracted from the user's request in the query. " +
-                "Never search using the topic alone when relevant keywords are " +
-                "available. Keep the topic in the query; do not remove it. " +
-                "If the user provides a messageNumber, include that exact number " +
-                "in the query along with the topic and keywords. If no number is " +
-                "provided, search using topic and keywords, then inspect the " +
-                "messageNumber, topic, and text of the returned results to identify " +
-                "the intended saved message. Never invent a message number. " +
+                "For every Favorites search, use search_favorites. Always send " +
+                "the requested topic or subject in the query AND provide a separate " +
+                "keywords field containing 2 to 4 relevant distinctive search terms. " +
+                "You MUST derive these keywords yourself from the user's request " +
+                "and its topic, even when the user does not explicitly provide keywords. " +
+                "Do not merely repeat the topic as keywords. Never send an empty " +
+                "keywords field when a meaningful topic is available. Keep the " +
+                "original topic in the query. If the user explicitly provides a " +
+                "message number, send that exact integer in messageNumber; never " +
+                "guess or alter it. Search by that exact number, not by a guessed " +
+                "number. When only a message number is supplied, the exact number " +
+                "is sufficient for retrieval; do not invent subject keywords. " +
+                "When a topic is available, always send its relevant keywords too. " +
+                "Use returned messageNumber, topic, and text to identify results. " +
                 "Do not include words used only to ask for the search. " +
                 "Keep the query concise and preserve the user's actual meaning. " +
                 "The Favorites search returns at most three results per page. " +
@@ -576,12 +580,28 @@ public final class GeminiLiveSession {
             favoriteSearchQueryProperty.put("type", "STRING");
             favoriteSearchQueryProperty.put(
                 "description",
-                "A concise search query containing the requested Favorites topic " +
-                "or subject PLUS relevant distinctive keywords from the user's request. " +
-                "Include the exact messageNumber too when the user provides one. " +
-                "If no number is provided, keep topic and keywords so matching can " +
-                "use the saved topic, category, and full text. Do not send only the " +
-                "search-command wording or topic alone when keywords are available."
+                "The actual Favorites topic or subject the user wants to find. " +
+                "Do not include search-command wording."
+            );
+
+            JSONObject favoriteSearchKeywordsProperty = new JSONObject();
+            favoriteSearchKeywordsProperty.put("type", "STRING");
+            favoriteSearchKeywordsProperty.put(
+                "description",
+                "REQUIRED: Generate 2 to 4 relevant, distinctive search keywords " +
+                "from the user's request and topic, even if the user did not state " +
+                "keywords explicitly. Do not merely repeat the topic. These terms " +
+                "must help match the saved Favorite's full text and category. " +
+                "If the user supplied only an exact message number and no topic, " +
+                "use an empty string rather than inventing subject keywords."
+            );
+
+            JSONObject favoriteSearchMessageNumberProperty = new JSONObject();
+            favoriteSearchMessageNumberProperty.put("type", "INTEGER");
+            favoriteSearchMessageNumberProperty.put(
+                "description",
+                "Optional exact messageNumber, only when the user explicitly " +
+                "provides a saved message number. Never guess or infer a number."
             );
 
             JSONObject favoriteSearchOffsetProperty = new JSONObject();
@@ -593,13 +613,15 @@ public final class GeminiLiveSession {
 
             JSONObject favoriteSearchProperties = new JSONObject();
             favoriteSearchProperties.put("query", favoriteSearchQueryProperty);
+            favoriteSearchProperties.put("keywords", favoriteSearchKeywordsProperty);
+            favoriteSearchProperties.put("messageNumber", favoriteSearchMessageNumberProperty);
             favoriteSearchProperties.put("offset", favoriteSearchOffsetProperty);
 
             JSONObject favoriteSearchParameters = new JSONObject();
             favoriteSearchParameters.put("type", "OBJECT");
             favoriteSearchParameters.put("properties", favoriteSearchProperties);
             favoriteSearchParameters.put(
-                "required", new JSONArray().put("query")
+                "required", new JSONArray().put("query").put("keywords")
             );
             favoriteSearchFunction.put("parameters", favoriteSearchParameters);
 
@@ -762,6 +784,10 @@ public final class GeminiLiveSession {
                             JSONObject args = call.optJSONObject("args");
                             String query = args == null
                                 ? "" : args.optString("query", "");
+                            String keywords = args == null
+                                ? "" : args.optString("keywords", "");
+                            int messageNumber = args == null
+                                ? 0 : Math.max(0, args.optInt("messageNumber", 0));
                             int offset = args == null
                                 ? 0 : Math.max(0, args.optInt("offset", 0));
 
@@ -774,7 +800,9 @@ public final class GeminiLiveSession {
                                     );
                                 }
 
-                                result = favoritesStore.search(query, offset);
+                                result = favoritesStore.search(
+                                    query, keywords, offset, messageNumber
+                                );
 
                             } catch (Exception error) {
                                 Log.e(TAG, "Favorites search failed", error);
