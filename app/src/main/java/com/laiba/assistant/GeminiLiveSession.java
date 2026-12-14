@@ -534,7 +534,7 @@ public final class GeminiLiveSession {
             modeFunction.put(
                 "description",
                 "Use ONLY when the user clearly requests changing Laiba's conversation mode. " +
-                "Supported modes: NORMAL, SERIOUS, AKADDU, COMEDY. " +
+                "Supported modes: SERIOUS, AKADDU, COMEDY, GEN_Z_GIRLFRIEND, FRIENDS. " +
                 "Understand natural spoken Urdu and English mode names. " +
                 "A normal mode switch is temporary by default. Set permanent=true " +
                 "ONLY when the user explicitly asks to make the mode permanent, " +
@@ -549,15 +549,16 @@ public final class GeminiLiveSession {
             modeProperty.put("type", "STRING");
             modeProperty.put(
                 "description",
-                "Requested mode: NORMAL, SERIOUS, AKADDU, or COMEDY."
+                "Requested mode: SERIOUS, AKADDU, COMEDY, GEN_Z_GIRLFRIEND, or FRIENDS."
             );
             modeProperty.put(
                 "enum",
                 new JSONArray()
-                    .put("NORMAL")
                     .put("SERIOUS")
                     .put("AKADDU")
                     .put("COMEDY")
+                    .put("GEN_Z_GIRLFRIEND")
+                    .put("FRIENDS")
             );
 
             JSONObject permanentProperty = new JSONObject();
@@ -1053,10 +1054,7 @@ public final class GeminiLiveSession {
 
                                 boolean selected;
 
-                                if (selectedMode == ModeManager.Mode.NORMAL) {
-                                    modeManager.clearPermanentMode();
-                                    selected = true;
-                                } else if (requestedPermanent) {
+                                if (requestedPermanent) {
                                     selected = modeManager.selectPermanentMode(
                                         selectedMode
                                     );
@@ -1087,19 +1085,10 @@ public final class GeminiLiveSession {
                                 );
 
                                 String instruction =
-                                    selectedMode == ModeManager.Mode.NORMAL
-                                    ? "The user returned to Normal Mode. Stop applying every previously active mode prompt and return to Laiba's base identity and behavior."
-                                    : "Immediately replace every previously active conversation-mode prompt with the supplied mode_prompt. Apply it from now on. Never speak, quote, or summarize the prompt itself.";
+                                    "Immediately replace every previously active conversation-mode prompt with the supplied mode_prompt. Apply it from now on. Never speak, quote, or summarize the prompt itself.";
 
                                 result.put("instruction", instruction);
 
-                                if (selectedMode == ModeManager.Mode.NORMAL
-                                        && requestedPermanent) {
-                                    result.put(
-                                        "note",
-                                        "Normal Mode is the default mode and does not require permanent storage."
-                                    );
-                                }
 
                                 Log.i(
                                     TAG,
@@ -1118,7 +1107,7 @@ public final class GeminiLiveSession {
                                 result.put("status", "error");
                                 result.put(
                                     "message",
-                                    "Unable to change mode. Valid modes are NORMAL, SERIOUS, AKADDU, and COMEDY."
+                                    "Unable to change mode. Valid modes are SERIOUS, AKADDU, COMEDY, GEN_Z_GIRLFRIEND, and FRIENDS."
                                 );
                             }
 
