@@ -64,6 +64,31 @@ public final class GeminiLiveSession {
     private final Handler setupHandler = new Handler(Looper.getMainLooper());
     private volatile Runnable setupTimeoutTask;
 
+    private static final long MODE_SWITCH_PAUSE_MS = 1000L;
+    private final Handler modeSwitchHandler = new Handler(Looper.getMainLooper());
+    private final Object modeSwitchLock = new Object();
+    private PendingModeSwitch pendingModeSwitch;
+    private Runnable modeSwitchTask;
+    private boolean audioPlaybackIdle = true;
+
+    private static final class PendingModeSwitch {
+        final String callId;
+        final String functionName;
+        final ModeManager.Mode mode;
+        final boolean permanent;
+
+        PendingModeSwitch(
+                String callId,
+                String functionName,
+                ModeManager.Mode mode,
+                boolean permanent) {
+            this.callId = callId;
+            this.functionName = functionName;
+            this.mode = mode;
+            this.permanent = permanent;
+        }
+    }
+
     // Temporary in-memory transcript buffers.
     private final StringBuilder inputTranscriptBuffer = new StringBuilder();
     private final StringBuilder outputTranscriptBuffer = new StringBuilder();
@@ -540,8 +565,14 @@ public final class GeminiLiveSession {
                 "ONLY when the user explicitly asks to make the mode permanent, " +
                 "keep it always, or retain it after app restart. " +
                 "Do not call merely because a mode is mentioned or discussed. " +
-                "After this function returns, immediately replace the previous mode " +
-                "with the returned mode_prompt. Do not speak or quote the prompt."
+                "Before invoking this function, first speak one brief, natural transition sentence " +
+                "in the currently active mode's own style. The old mode must remain active while " +
+                "that sentence is spoken; do not use the target mode's style for the transition. " +
+                "Create the sentence naturally for the active mode; never use a fixed per-mode script. " +
+                "Invoke this function only after producing the spoken transition sentence. The app " +
+                "will wait for its audio playback to finish, then pause for one additional second " +
+                "before activating the requested mode. After the function response, continue using " +
+                "the returned mode_prompt. Never speak or quote the prompt itself."
             );
             modeFunction.put("behavior", "NON_BLOCKING");
 
@@ -1034,7 +1065,6 @@ public final class GeminiLiveSession {
 
                         if ("set_conversation_mode".equals(functionName)) {
                             JSONObject args = call.optJSONObject("args");
-                            JSONObject result = new JSONObject();
 
                             try {
                                 if (modeManager == null || args == null) {
@@ -1053,50 +1083,27 @@ public final class GeminiLiveSession {
                                 boolean requestedPermanent =
                                     args.optBoolean("permanent", false);
 
-                                boolean selected;
+                                synchronized (modeSwitchLock) {
+                                    if (pendingModeSwitch != null) {
+                                        throw new IllegalStateException(
+                                            "A conversation mode switch is already pending"
+                                        );
+                                    }
 
-                                if (requestedPermanent) {
-                                    selected = modeManager.selectPermanentMode(
-                                        selectedMode
+                                    pendingModeSwitch = new PendingModeSwitch(
+                                        callId,
+                                        functionName,
+                                        selectedMode,
+                                        requestedPermanent
                                     );
-                                } else {
-                                    selected = modeManager.selectMode(
-                                        selectedMode
-                                    );
+                                    schedulePendingModeSwitchLocked();
                                 }
-
-                                if (!selected) {
-                                    throw new IllegalStateException(
-                                        "Conversation mode selection failed"
-                                    );
-                                }
-
-                                result.put("status", "ok");
-                                result.put(
-                                    "active_mode",
-                                    modeManager.getActiveModeName()
-                                );
-                                result.put(
-                                    "permanent",
-                                    modeManager.isPermanentMode()
-                                );
-                                result.put(
-                                    "mode_prompt",
-                                    modeManager.getActivePrompt()
-                                );
-
-                                String instruction =
-                                    "Immediately replace every previously active conversation-mode prompt with the supplied mode_prompt. Apply it from now on. Never speak, quote, or summarize the prompt itself.";
-
-                                result.put("instruction", instruction);
-
 
                                 Log.i(
                                     TAG,
-                                    "CONVERSATION_MODE_CHANGED="
-                                        + modeManager.getActiveModeName()
-                                        + " permanent="
-                                        + modeManager.isPermanentMode()
+                                    "CONVERSATION_MODE_SWITCH_PENDING="
+                                        + selectedMode.name()
+                                        + " permanent=" + requestedPermanent
                                 );
 
                             } catch (Exception error) {
@@ -1105,16 +1112,18 @@ public final class GeminiLiveSession {
                                     "Conversation mode switch failed",
                                     error
                                 );
+
+                                JSONObject result = new JSONObject();
                                 result.put("status", "error");
                                 result.put(
                                     "message",
                                     "Unable to change mode. Valid modes are SERIOUS, AKADDU, COMEDY, GEN_Z_GIRLFRIEND, FRIENDS, and NOSTALGIA."
                                 );
+                                sendPersonalFunctionResponse(
+                                    callId, functionName, result
+                                );
                             }
 
-                            sendPersonalFunctionResponse(
-                                callId, functionName, result
-                            );
                             continue;
                         }
 
@@ -1759,6 +1768,125 @@ public final class GeminiLiveSession {
         }
     }
 
+    /**
+     * Called as soon as a model audio chunk is queued for speaker playback.
+     * A pending mode switch must not start its one-second pause while audio
+     * is still arriving or playing.
+     */
+    public void onAudioPlaybackQueued() {
+        synchronized (modeSwitchLock) {
+            audioPlaybackIdle = false;
+            if (modeSwitchTask != null) {
+                modeSwitchHandler.removeCallbacks(modeSwitchTask);
+                modeSwitchTask = null;
+            }
+        }
+    }
+
+    /**
+     * Called only after AudioOutputManager confirms that its queue and
+     * AudioTrack playback buffer have fully drained.
+     */
+    public void onAudioPlaybackDrained() {
+        synchronized (modeSwitchLock) {
+            audioPlaybackIdle = true;
+            schedulePendingModeSwitchLocked();
+        }
+    }
+
+    private void schedulePendingModeSwitchLocked() {
+        if (pendingModeSwitch == null || !audioPlaybackIdle ||
+                modeSwitchTask != null || disconnecting) {
+            return;
+        }
+
+        Runnable task = this::completePendingModeSwitch;
+        modeSwitchTask = task;
+        modeSwitchHandler.postDelayed(task, MODE_SWITCH_PAUSE_MS);
+    }
+
+    private void completePendingModeSwitch() {
+        PendingModeSwitch pending;
+
+        synchronized (modeSwitchLock) {
+            if (pendingModeSwitch == null || !audioPlaybackIdle ||
+                    disconnecting) {
+                modeSwitchTask = null;
+                return;
+            }
+
+            pending = pendingModeSwitch;
+            pendingModeSwitch = null;
+            modeSwitchTask = null;
+        }
+
+        JSONObject result = new JSONObject();
+
+        try {
+            boolean selected;
+
+            if (pending.permanent) {
+                selected = modeManager.selectPermanentMode(pending.mode);
+            } else {
+                selected = modeManager.selectMode(pending.mode);
+            }
+
+            if (!selected) {
+                throw new IllegalStateException(
+                    "Conversation mode selection failed"
+                );
+            }
+
+            result.put("status", "ok");
+            result.put("active_mode", modeManager.getActiveModeName());
+            result.put("permanent", modeManager.isPermanentMode());
+            result.put("mode_prompt", modeManager.getActivePrompt());
+            result.put(
+                "instruction",
+                "The transition sentence has finished and the one-second pause is complete. The requested mode is now active. Immediately use the supplied mode_prompt from this point onward. Never speak, quote, or summarize the prompt itself."
+            );
+
+            Log.i(
+                TAG,
+                "CONVERSATION_MODE_CHANGED="
+                    + modeManager.getActiveModeName()
+                    + " permanent="
+                    + modeManager.isPermanentMode()
+            );
+
+        } catch (Exception error) {
+            Log.e(TAG, "Delayed conversation mode switch failed", error);
+            try {
+                result.put("status", "error");
+                result.put(
+                    "message",
+                    "Unable to change mode. Keep the previous mode active."
+                );
+            } catch (Exception ignored) {
+            }
+        }
+
+        sendPersonalFunctionResponse(
+            pending.callId,
+            pending.functionName,
+            result
+        );
+    }
+
+    /**
+     * Discards a pending mode transition when the voice session is stopped.
+     */
+    public void cancelPendingModeSwitch() {
+        synchronized (modeSwitchLock) {
+            if (modeSwitchTask != null) {
+                modeSwitchHandler.removeCallbacks(modeSwitchTask);
+                modeSwitchTask = null;
+            }
+            pendingModeSwitch = null;
+            audioPlaybackIdle = true;
+        }
+    }
+
     private void sendFavoritesFunctionResponse(
             String callId,
             String functionName,
@@ -1928,6 +2056,7 @@ public final class GeminiLiveSession {
 
         disconnecting = true;
         ready = false;
+        cancelPendingModeSwitch();
 
         // Save both pending transcripts before closing the connection.
         flushPendingTranscriptions();
