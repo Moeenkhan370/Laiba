@@ -163,6 +163,80 @@ public final class FavoritesMemoryStore {
         }
     }
 
+
+    public synchronized JSONObject deleteByMessageNumbers(
+            List<Integer> requestedNumbers,
+            int rangeStart,
+            int rangeEnd) throws Exception {
+
+        java.util.HashSet<Integer> requested = new java.util.HashSet<>();
+
+        if (requestedNumbers != null) {
+            for (Integer number : requestedNumbers) {
+                if (number == null || number <= 0) {
+                    return result("invalid", "Invalid Favorite message number.");
+                }
+                requested.add(number);
+            }
+        }
+
+        boolean hasRange = rangeStart != 0 || rangeEnd != 0;
+        if (hasRange && (rangeStart <= 0 || rangeEnd < rangeStart)) {
+            return result("invalid", "Invalid Favorite message number range.");
+        }
+
+        if (requested.isEmpty() && !hasRange) {
+            return result("invalid", "No Favorite message numbers supplied.");
+        }
+
+        JSONArray entries = readEntries();
+
+        // Assign permanent numbers to any legacy entries before matching.
+        ensureMessageNumbers(entries);
+
+        JSONArray remaining = new JSONArray();
+        JSONArray deletedNumbers = new JSONArray();
+        int deletedCount = 0;
+
+        for (int i = 0; i < entries.length(); i++) {
+            JSONObject item = entries.optJSONObject(i);
+            if (item == null) continue;
+
+            int number = item.optInt("messageNumber", 0);
+            String protectedId = item.optString("protectedId", "");
+
+            boolean protectedEntry =
+                item.optBoolean("protected", false) ||
+                protectedId.startsWith("laiba_creator_response_");
+
+            boolean explicitlyRequested = requested.contains(number);
+            boolean insideRequestedRange =
+                hasRange && number >= rangeStart && number <= rangeEnd;
+
+            if (!protectedEntry && number > 0 &&
+                    (explicitlyRequested || insideRequestedRange)) {
+                deletedNumbers.put(number);
+                deletedCount++;
+            } else {
+                remaining.put(item);
+            }
+        }
+
+        if (deletedCount > 0) {
+            writeEntries(remaining);
+        }
+
+        JSONObject response = result(
+            deletedCount == 0 ? "not_found" : "deleted",
+            deletedCount == 0
+                ? "No matching Favorites found."
+                : "Requested Favorites deleted."
+        );
+        response.put("deleted_count", deletedCount);
+        response.put("deleted_message_numbers", deletedNumbers);
+        return response;
+    }
+
     /**
      * Searches only saved Favorites. Returns at most three ranked entries
      * per page. This method does not modify saved Favorites.

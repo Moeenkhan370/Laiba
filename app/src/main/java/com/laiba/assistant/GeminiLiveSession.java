@@ -389,8 +389,10 @@ public final class GeminiLiveSession {
 
             String favoritesInstruction =
                 "\\n\\nUSER FAVORITES RULES: " +
-                "Save and delete Favorites using the existing save_favorite " +
-                "and delete_favorite functions. Do not change their behavior. " +
+                "Save Favorites using save_favorite. Keep delete_favorite for one exact item only. " +
+                "For multiple Favorites or message-number ranges, use " +
+                "delete_favorites_by_numbers. Delete only explicitly requested " +
+                "permanent message numbers and never renumber remaining entries. " +
                 "Search Favorites only when the user explicitly asks to search, " +
                 "find, check, or retrieve something from saved Favorites. " +
                 "For every Favorites search, use search_favorites. Always send " +
@@ -555,6 +557,43 @@ public final class GeminiLiveSession {
             );
             deleteFavoriteFunction.put("parameters", deleteParameters);
 
+
+            JSONObject deleteFavoritesByNumbersFunction = new JSONObject();
+            deleteFavoritesByNumbersFunction.put(
+                "name", "delete_favorites_by_numbers"
+            );
+            deleteFavoritesByNumbersFunction.put(
+                "description",
+                "Delete multiple saved Favorites by permanent message numbers. "
+                + "Use messageNumbers for individually selected numbers, or "
+                + "startMessageNumber and endMessageNumber for an inclusive range. "
+                + "Only delete numbers explicitly requested by the user."
+            );
+            deleteFavoritesByNumbersFunction.put("behavior", "NON_BLOCKING");
+
+            JSONObject batchNumberItems = new JSONObject();
+            batchNumberItems.put("type", "INTEGER");
+
+            JSONObject batchNumbersProperty = new JSONObject();
+            batchNumbersProperty.put("type", "ARRAY");
+            batchNumbersProperty.put("items", batchNumberItems);
+
+            JSONObject batchStartProperty = new JSONObject();
+            batchStartProperty.put("type", "INTEGER");
+
+            JSONObject batchEndProperty = new JSONObject();
+            batchEndProperty.put("type", "INTEGER");
+
+            JSONObject batchProperties = new JSONObject();
+            batchProperties.put("messageNumbers", batchNumbersProperty);
+            batchProperties.put("startMessageNumber", batchStartProperty);
+            batchProperties.put("endMessageNumber", batchEndProperty);
+
+            JSONObject batchParameters = new JSONObject();
+            batchParameters.put("type", "OBJECT");
+            batchParameters.put("properties", batchProperties);
+            deleteFavoritesByNumbersFunction.put("parameters", batchParameters);
+
             JSONObject favoriteSearchFunction = new JSONObject();
             favoriteSearchFunction.put("name", "search_favorites");
             favoriteSearchFunction.put(
@@ -672,6 +711,7 @@ public final class GeminiLiveSession {
             functionDeclarations.put(memoryQueryFunction);
             functionDeclarations.put(saveFavoriteFunction);
             functionDeclarations.put(deleteFavoriteFunction);
+            functionDeclarations.put(deleteFavoritesByNumbersFunction);
             functionDeclarations.put(favoriteSearchFunction);
 
             JSONObject tool = new JSONObject();
@@ -744,6 +784,73 @@ public final class GeminiLiveSession {
                         String callId = call.optString("id", "");
 
                         if (callId.isEmpty()) continue;
+
+
+                        if ("delete_favorites_by_numbers".equals(functionName)) {
+                            JSONObject args = call.optJSONObject("args");
+                            JSONObject result;
+
+                            try {
+                                if (favoritesStore == null || args == null) {
+                                    throw new IllegalStateException(
+                                        "Favorites storage unavailable"
+                                    );
+                                }
+
+                                java.util.List<Integer> requestedNumbers =
+                                    new java.util.ArrayList<>();
+
+                                JSONArray suppliedNumbers =
+                                    args.optJSONArray("messageNumbers");
+
+                                if (suppliedNumbers != null) {
+                                    for (int n = 0; n < suppliedNumbers.length(); n++) {
+                                        Object value = suppliedNumbers.opt(n);
+
+                                        if (!(value instanceof Number)) {
+                                            throw new IllegalArgumentException(
+                                                "Invalid Favorite message number"
+                                            );
+                                        }
+
+                                        Number numeric = (Number) value;
+                                        double decimal = numeric.doubleValue();
+                                        int number = numeric.intValue();
+
+                                        if (decimal != number || number <= 0) {
+                                            throw new IllegalArgumentException(
+                                                "Invalid Favorite message number"
+                                            );
+                                        }
+
+                                        requestedNumbers.add(number);
+                                    }
+                                }
+
+                                int rangeStart = args.has("startMessageNumber")
+                                    ? args.optInt("startMessageNumber", -1) : 0;
+                                int rangeEnd = args.has("endMessageNumber")
+                                    ? args.optInt("endMessageNumber", -1) : 0;
+
+                                result = favoritesStore.deleteByMessageNumbers(
+                                    requestedNumbers, rangeStart, rangeEnd
+                                );
+
+                            } catch (Exception error) {
+                                Log.e(TAG, "Batch Favorites deletion failed", error);
+                                result = new JSONObject();
+                                result.put("status", "error");
+                                result.put(
+                                    "message",
+                                    "Batch Favorites deletion failed."
+                                );
+                            }
+
+                            sendFavoritesFunctionResponse(
+                                callId, functionName, result
+                            );
+                            continue;
+                        }
 
                         if ("save_favorite".equals(functionName) ||
                                 "delete_favorite".equals(functionName)) {
