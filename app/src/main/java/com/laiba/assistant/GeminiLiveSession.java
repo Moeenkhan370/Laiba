@@ -558,7 +558,14 @@ public final class GeminiLiveSession {
                 "Search only the user's locally saved Favorites. " +
                 "Use this only when the user explicitly asks to search, " +
                 "find, check, or retrieve saved Favorites. " +
-                "Search by the requested topic, not by the search-command wording. " +
+                "Build every search query using the requested topic PLUS " +
+                "relevant distinctive keywords extracted from the user's request. " +
+                "Do not search by topic alone when relevant keywords are available. " +
+                "If the user supplies a message number, include that exact number " +
+                "along with the topic and keywords. If no number is supplied, " +
+                "use topic and keywords to find the intended saved entry, then " +
+                "inspect returned messageNumber values to identify it. " +
+                "Do not include search-command wording in the query. " +
                 "Returns at most three matching saved entries per page. " +
                 "For continuation, use the same query and exact next_offset. " +
                 "Never access daily memory or the internet through this function."
@@ -569,7 +576,12 @@ public final class GeminiLiveSession {
             favoriteSearchQueryProperty.put("type", "STRING");
             favoriteSearchQueryProperty.put(
                 "description",
-                "Only the topic or subject the user wants to find in saved Favorites."
+                "A concise search query containing the requested Favorites topic " +
+                "or subject PLUS relevant distinctive keywords from the user's request. " +
+                "Include the exact messageNumber too when the user provides one. " +
+                "If no number is provided, keep topic and keywords so matching can " +
+                "use the saved topic, category, and full text. Do not send only the " +
+                "search-command wording or topic alone when keywords are available."
             );
 
             JSONObject favoriteSearchOffsetProperty = new JSONObject();
