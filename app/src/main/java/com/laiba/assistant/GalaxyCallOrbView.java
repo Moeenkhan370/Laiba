@@ -69,6 +69,16 @@ public final class GalaxyCallOrbView extends View {
     private final Random random = new Random();
     private final List<StarParticle> particles = new ArrayList<>();
 
+    // A fixed star catalogue forms the galaxy itself; stars are not drawn as
+    // continuous spiral strokes. Coordinates are normalized to the current
+    // galaxy radius and rendered with the existing on-screen footprint.
+    private static final int GALAXY_STAR_COUNT = 760;
+    private final float[] galaxyStarX = new float[GALAXY_STAR_COUNT];
+    private final float[] galaxyStarY = new float[GALAXY_STAR_COUNT];
+    private final float[] galaxyStarSize = new float[GALAXY_STAR_COUNT];
+    private final float[] galaxyStarAlpha = new float[GALAXY_STAR_COUNT];
+    private final int[] galaxyStarColor = new int[GALAXY_STAR_COUNT];
+
     private volatile float audioLevel = 0.08f;
     private float smoothAudioLevel = 0.08f;
     private CallState currentState = CallState.LISTENING;
@@ -127,6 +137,7 @@ public final class GalaxyCallOrbView extends View {
         // Keep hardware rendering; broad software blur layers can stutter on phones.
         setLayerType(View.LAYER_TYPE_HARDWARE, null);
         seedInitialParticles();
+        seedGalaxyStars();
     }
 
     private float dp(float value) {
@@ -141,6 +152,49 @@ public final class GalaxyCallOrbView extends View {
     private void seedInitialParticles() {
         particles.clear();
     }
+    
+    /**
+     * Build a dense, four-arm spiral galaxy from individually rendered stars.
+     * The diffuse outer stars stay close to the galaxy; only speaking
+     * particles travel out across the full call screen.
+     */
+    private void seedGalaxyStars() {
+        Random galaxyRandom = new Random(370L);
+        int[] colors = {
+            Color.WHITE,
+            Color.parseColor("#DCEBFF"),
+            Color.parseColor("#A9D8FF"),
+            Color.parseColor("#FFDDAA"),
+            Color.parseColor("#8FAEFF")
+        };
+        for (int i = 0; i < GALAXY_STAR_COUNT; i++) {
+            float t = (float) Math.sqrt(galaxyRandom.nextFloat());
+            float arm = galaxyRandom.nextInt(4) * (float) (Math.PI * 0.5);
+            float angle = arm + t * (float) (Math.PI * 5.0)
+                    + (galaxyRandom.nextFloat() - 0.5f) * 0.62f;
+            float radius = 0.055f + t * 0.93f;
+            float x;
+            float y;
+            if (galaxyRandom.nextFloat() < 0.22f) {
+                // A restrained diffuse halo between the spiral arms.
+                float a = galaxyRandom.nextFloat() * (float) (Math.PI * 2.0);
+                float r = (float) Math.sqrt(galaxyRandom.nextFloat()) * 0.88f;
+                x = (float) Math.cos(a) * r * 2.0f;
+                y = (float) Math.sin(a) * r * 0.92f;
+            } else {
+                x = (float) Math.cos(angle) * radius * 2.0f;
+                y = (float) Math.sin(angle) * radius * 0.92f;
+            }
+            x += (galaxyRandom.nextFloat() - 0.5f) * 0.12f;
+            y += (galaxyRandom.nextFloat() - 0.5f) * 0.10f;
+            galaxyStarX[i] = x;
+            galaxyStarY[i] = y;
+            galaxyStarSize[i] = 0.55f + galaxyRandom.nextFloat() * 1.65f;
+            galaxyStarAlpha[i] = 0.34f + galaxyRandom.nextFloat() * 0.66f;
+            galaxyStarColor[i] = colors[galaxyRandom.nextInt(colors.length)];
+        }
+    }
+
 
     private void spawnParticle(boolean randomInitialDistance) {
         float angle = random.nextFloat() * (float) (Math.PI * 2.0);
@@ -149,11 +203,12 @@ public final class GalaxyCallOrbView extends View {
         float speed = baseSpeed * (0.55f + random.nextFloat() * 1.2f)
                 * (0.6f + smoothAudioLevel * 1.1f);
         float distance = randomInitialDistance
-                ? dp(45f + random.nextFloat() * 280f) : dp(32f);
+                ? dp(55f + random.nextFloat() * 115f)
+                : dp(48f + random.nextFloat() * 42f);
         float size = dp(1.4f + random.nextFloat() * 3f);
         int[] colors = palette();
         int color = colors[random.nextInt(colors.length)];
-        boolean ray = random.nextFloat() < 0.52f;
+        boolean ray = random.nextFloat() < 0.18f;
 
         particles.add(new StarParticle(angle, speed, distance, size,
                 0.45f + random.nextFloat() * 0.55f, color, ray));
@@ -244,7 +299,6 @@ public final class GalaxyCallOrbView extends View {
         glowPaint.setShader(null);
         canvas.restore();
 
-        drawOrbitRings(canvas, cx, cy, orbRadius);
         drawGalaxyCore(canvas, cx, cy, orbRadius);
         drawBottomWaveform(canvas, width, height,
                 cy + orbRadius * 2.35f);
@@ -430,74 +484,53 @@ public final class GalaxyCallOrbView extends View {
         canvas.save();
         canvas.translate(cx, cy);
 
-        // Dark, glass-like sphere: the galaxy remains the only focal point.
-        corePaint.setStyle(Paint.Style.FILL);
-        corePaint.setShader(sphereShader);
-        canvas.drawCircle(0f, 0f, radius, corePaint);
-        corePaint.setShader(null);
+        // Keep the galaxy at the existing visual size. During listening it
+        // gently breathes with the user's microphone level while rotating.
+        float listeningPulse = currentState == CallState.LISTENING
+                ? (float) Math.sin(wavePhase * 0.72f) * 0.018f : 0f;
+        float audioPulse = currentState == CallState.LISTENING
+                ? smoothAudioLevel * 0.055f : smoothAudioLevel * 0.018f;
+        float galaxyScale = 1f + listeningPulse + audioPulse;
+        canvas.scale(galaxyScale, galaxyScale);
+        canvas.rotate(rotationAngle);
 
-        orbClipPath.reset();
-        orbClipPath.addCircle(0f, 0f, radius * 0.985f, Path.Direction.CW);
-        canvas.save();
-        canvas.clipPath(orbClipPath);
+        float halfWidth = radius * 2.12f;
+        float halfHeight = radius * 0.98f;
 
-        // Two continuous, gently curved spiral arms replace the old stack
-        // of short elliptical arcs and scattered decorative star stickers.
-        canvas.rotate(rotationAngle * 0.72f);
-        drawSpiralArm(canvas, radius, 0f, ringShaders[1]);
-        drawSpiralArm(canvas, radius, (float) Math.PI, ringShaders[2]);
-        canvas.restore();
+        // Soft, localized galactic haze — it does not cover the screen.
+        glowPaint.setShader(ambientShader);
+        glowPaint.setAlpha(190);
+        canvas.drawOval(-halfWidth, -halfHeight, halfWidth, halfHeight, glowPaint);
+        glowPaint.setShader(null);
+        glowPaint.setAlpha(255);
 
-        // A small cool-toned galactic nucleus, not a moon-like white disc.
-        corePaint.setShader(centerShader);
-        canvas.drawCircle(0f, 0f, radius * 0.28f, corePaint);
-        corePaint.setShader(null);
+        // Thousands of visual details are represented by a stable catalogue
+        // of individual stars distributed through the spiral arms and disk.
+        for (int i = 0; i < GALAXY_STAR_COUNT; i++) {
+            float x = galaxyStarX[i] * radius;
+            float y = galaxyStarY[i] * radius;
+            float size = dp(galaxyStarSize[i]);
+            float alpha = galaxyStarAlpha[i];
+            particlePaint.setStyle(Paint.Style.FILL);
+            particlePaint.setColor(adjustAlpha(galaxyStarColor[i], alpha));
+            canvas.drawCircle(x, y, size, particlePaint);
 
-        // Fine, restrained edge light keeps the orb shape defined.
-        ringPaint.setStyle(Paint.Style.STROKE);
-        ringPaint.setShader(null);
-        ringPaint.setStrokeWidth(dp(1.35f));
-        ringPaint.setColor(adjustAlpha(accentColor, 0.62f));
-        canvas.drawCircle(0f, 0f, radius * 0.992f, ringPaint);
-
-        canvas.restore();
-    }
-
-    private void drawSpiralArm(Canvas canvas, float radius, float phase, Shader shader) {
-        spiralPath.reset();
-        final int steps = 120;
-        final float turns = 2.15f;
-        for (int i = 0; i < steps; i++) {
-            float t = i / (float) (steps - 1);
-            float angle = phase + t * turns * (float) (Math.PI * 2.0);
-            // Gradually widening radius produces a genuine flowing spiral.
-            float r = radius * (0.025f + 0.88f * t);
-            float x = (float) Math.cos(angle) * r;
-            float y = (float) Math.sin(angle) * r * 0.72f;
-            if (i == 0) spiralPath.moveTo(x, y);
-            else spiralPath.lineTo(x, y);
+            // A small minority of brighter stars have a natural glint.
+            if (galaxyStarSize[i] > 1.82f && galaxyStarAlpha[i] > 0.72f) {
+                drawSparkle(canvas, x, y, size * 1.7f,
+                        galaxyStarColor[i], alpha * 0.72f,
+                        x * 0.015f + y * 0.01f, false);
+            }
         }
 
-        ringGlowPaint.setShader(shader);
-        ringGlowPaint.setStrokeCap(Paint.Cap.ROUND);
-        ringGlowPaint.setStrokeJoin(Paint.Join.ROUND);
-        ringGlowPaint.setStyle(Paint.Style.STROKE);
-        ringGlowPaint.setStrokeWidth(dp(9f + smoothAudioLevel * 2.5f));
-        ringGlowPaint.setAlpha(58);
-        canvas.drawPath(spiralPath, ringGlowPaint);
+        // Bright, compact nucleus with a soft surrounding core.
+        corePaint.setStyle(Paint.Style.FILL);
+        corePaint.setShader(centerShader);
+        canvas.drawCircle(0f, 0f, radius * 0.34f, corePaint);
+        corePaint.setShader(null);
+        canvas.drawCircle(0f, 0f, radius * 0.075f, corePaint);
 
-        ringPaint.setShader(shader);
-        ringPaint.setStrokeCap(Paint.Cap.ROUND);
-        ringPaint.setStrokeJoin(Paint.Join.ROUND);
-        ringPaint.setStyle(Paint.Style.STROKE);
-        ringPaint.setStrokeWidth(dp(3.1f + smoothAudioLevel * 1.1f));
-        ringPaint.setAlpha(205);
-        canvas.drawPath(spiralPath, ringPaint);
-
-        ringGlowPaint.setShader(null);
-        ringGlowPaint.setAlpha(255);
-        ringPaint.setShader(null);
-        ringPaint.setAlpha(255);
+        canvas.restore();
     }
 
     private void drawBottomWaveform(Canvas canvas, int width, int height,
