@@ -56,6 +56,7 @@ public class MainActivity extends Activity {
     private int setupPage = 0;
     private TextView callStatusText;
     private TextView goButton;
+    private GalaxyCallOrbView galaxyCallOrbView;
 
     // Voice-controlled navigation preview UI.
 
@@ -296,6 +297,11 @@ public class MainActivity extends Activity {
 
         root = new FrameLayout(this);
         root.setBackgroundColor(bg);
+
+        galaxyCallOrbView = new GalaxyCallOrbView(this);
+        root.addView(galaxyCallOrbView,
+            new FrameLayout.LayoutParams(-1, -1));
+
         page = column();
         page.setPadding(dp(20), dp(12), dp(20), dp(12));
         page.setGravity(Gravity.CENTER_HORIZONTAL);
@@ -1060,8 +1066,10 @@ public class MainActivity extends Activity {
         callStatusText = text("Call Mode", 14, 0xffaab8df, false);
         page.addView(callStatusText);
 
-        CallOrbView callOrbView = new CallOrbView();
-        page.addView(callOrbView,
+        // Keep the original central layout space; the Galaxy view
+        // renders the animated orb and full-screen star field behind it.
+        View orbSpace = new View(this);
+        page.addView(orbSpace,
             new LinearLayout.LayoutParams(dp(270), dp(270)));
 
         View middleSpace = new View(this);
@@ -1694,6 +1702,11 @@ public class MainActivity extends Activity {
                                     return;
                                 }
 
+                                GalaxyCallOrbView orb = galaxyCallOrbView;
+                                if (orb != null) {
+                                    orb.setAudioLevel(getPcmAudioLevel(pcmData));
+                                }
+
                                 if (!sessionHolder[0].sendAudio(pcmData)) {
                                     showListeningError(
                                         "Gemini audio connection lost"
@@ -1732,6 +1745,11 @@ public class MainActivity extends Activity {
 
                     // New model audio invalidates an older turn-complete signal.
                     endCallTurnComplete = false;
+
+                    GalaxyCallOrbView orb = galaxyCallOrbView;
+                    if (orb != null) {
+                        orb.setAudioLevel(getPcmAudioLevel(pcmData));
+                    }
 
                     sessionHolder[0].onAudioPlaybackQueued();
                     output.enqueue(pcmData);
@@ -1883,6 +1901,39 @@ public class MainActivity extends Activity {
         if (callStatusText != null) {
             callStatusText.setText(state);
         }
+
+        GalaxyCallOrbView orb = galaxyCallOrbView;
+        if (orb == null || state == null) return;
+
+        String normalized = state.toLowerCase(java.util.Locale.US);
+        if (normalized.contains("search")) {
+            orb.setCallState(GalaxyCallOrbView.CallState.SEARCHING);
+        } else if (STATE_THINKING.equals(state)
+                || normalized.contains("thinking")) {
+            orb.setCallState(GalaxyCallOrbView.CallState.THINKING);
+        } else if (STATE_SPEAKING.equals(state)
+                || normalized.contains("speaking")) {
+            orb.setCallState(GalaxyCallOrbView.CallState.SPEAKING);
+        } else {
+            orb.setCallState(GalaxyCallOrbView.CallState.LISTENING);
+        }
+    }
+
+    // Convert little-endian PCM16 audio into a smoothed visual level.
+    private float getPcmAudioLevel(byte[] pcmData) {
+        if (pcmData == null || pcmData.length < 2) return 0f;
+
+        long sumSquares = 0L;
+        int samples = pcmData.length / 2;
+        for (int i = 0; i < samples; i++) {
+            int offset = i * 2;
+            short sample = (short) ((pcmData[offset] & 0xff)
+                | (pcmData[offset + 1] << 8));
+            sumSquares += (long) sample * sample;
+        }
+
+        double rms = Math.sqrt(sumSquares / (double) samples);
+        return Math.max(0f, Math.min(1f, (float) (rms / 6500.0)));
     }
 
     private void checkAutomaticCallEnd() {
@@ -2110,66 +2161,11 @@ public class MainActivity extends Activity {
         if (callStatusText != null) {
             callStatusText.setText("Call Mode");
         }
-    }
 
-    private class CallOrbView extends View {
-        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final long start = System.currentTimeMillis();
-
-        CallOrbView() {
-            super(MainActivity.this);
-            setLayerType(View.LAYER_TYPE_SOFTWARE, null);
-        }
-
-        @Override protected void onDraw(Canvas canvas) {
-            super.onDraw(canvas);
-
-            float cx = getWidth() / 2f;
-            float cy = getHeight() / 2f;
-            float time = (System.currentTimeMillis() - start) / 1000f;
-            float pulse = 1f + .075f *
-                (float)(.5 + .5 * Math.sin(time * 2.8f));
-            float radius = dp(72) * pulse;
-
-            paint.setStyle(Paint.Style.STROKE);
-            paint.setStrokeWidth(dp(1.5f));
-            paint.setColor(0x6656c8ff);
-            canvas.drawCircle(cx, cy, radius * 1.48f, paint);
-
-            paint.setColor(0x887f7bff);
-            canvas.save();
-            canvas.rotate(time * 32f, cx, cy);
-            canvas.drawOval(new RectF(
-                cx - radius * 1.65f, cy - radius * .62f,
-                cx + radius * 1.65f, cy + radius * .62f), paint);
-            canvas.restore();
-
-            paint.setStyle(Paint.Style.FILL);
-            paint.setShadowLayer(dp(24), 0, 0, 0xff168bff);
-            paint.setShader(new RadialGradient(
-                cx - radius * .28f, cy - radius * .34f, radius * 1.55f,
-                new int[]{0xffffffff, 0xffb8efff, 0xff32aaff,
-                    0xff2863ed, 0xff5638b8},
-                null, Shader.TileMode.CLAMP));
-            canvas.drawCircle(cx, cy, radius, paint);
-            paint.setShader(null);
-            paint.clearShadowLayer();
-
-            paint.setStyle(Paint.Style.STROKE);
-            paint.setStrokeWidth(dp(2));
-            paint.setColor(0xffd8f6ff);
-            canvas.drawCircle(cx, cy, radius * 1.04f, paint);
-
-            paint.setStyle(Paint.Style.FILL);
-            paint.setColor(0x99ffffff);
-            for (int i = 0; i < 8; i++) {
-                float a = time * .7f + i * (float)Math.PI / 4f;
-                float x = cx + (float)Math.cos(a) * radius * 1.72f;
-                float y = cy + (float)Math.sin(a) * radius * 1.72f;
-                canvas.drawCircle(x, y, dp(2.2f), paint);
-            }
-
-            postInvalidateDelayed(32);
+        GalaxyCallOrbView orb = galaxyCallOrbView;
+        if (orb != null) {
+            orb.setAudioLevel(0f);
+            orb.setCallState(GalaxyCallOrbView.CallState.LISTENING);
         }
     }
 
