@@ -14,8 +14,6 @@ import android.util.AttributeSet;
 import android.view.View;
 import android.view.animation.LinearInterpolator;
 
-import androidx.annotation.Nullable;
-
 import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.List;
@@ -87,12 +85,12 @@ public final class GalaxyCallOrbView extends View {
         init();
     }
 
-    public GalaxyCallOrbView(Context context, @Nullable AttributeSet attrs) {
+    public GalaxyCallOrbView(Context context, AttributeSet attrs) {
         super(context, attrs);
         init();
     }
 
-    public GalaxyCallOrbView(Context context, @Nullable AttributeSet attrs,
+    public GalaxyCallOrbView(Context context, AttributeSet attrs,
                              int defStyleAttr) {
         super(context, attrs, defStyleAttr);
         init();
@@ -216,9 +214,12 @@ public final class GalaxyCallOrbView extends View {
         float glowRadius = orbRadius * (2.3f + smoothAudioLevel * 0.7f);
         ensureShaders(orbRadius, glowRadius);
 
+        canvas.save();
+        canvas.translate(centerX, centerY);
         glowPaint.setShader(ambientShader);
-        canvas.drawCircle(centerX, centerY, glowRadius, glowPaint);
+        canvas.drawCircle(0f, 0f, glowRadius, glowPaint);
         glowPaint.setShader(null);
+        canvas.restore();
 
         drawOrbitRings(canvas, centerX, centerY, orbRadius);
         drawGalaxyCore(canvas, centerX, centerY, orbRadius);
