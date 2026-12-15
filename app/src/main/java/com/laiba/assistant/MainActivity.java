@@ -298,10 +298,6 @@ public class MainActivity extends Activity {
         root = new FrameLayout(this);
         root.setBackgroundColor(bg);
 
-        galaxyCallOrbView = new GalaxyCallOrbView(this);
-        root.addView(galaxyCallOrbView,
-            new FrameLayout.LayoutParams(-1, -1));
-
         page = column();
         page.setPadding(dp(20), dp(12), dp(20), dp(12));
         page.setGravity(Gravity.CENTER_HORIZONTAL);
@@ -1037,6 +1033,11 @@ public class MainActivity extends Activity {
 
         root = new FrameLayout(this);
         root.setBackgroundColor(bg);
+
+        galaxyCallOrbView = new GalaxyCallOrbView(this);
+        root.addView(galaxyCallOrbView,
+            new FrameLayout.LayoutParams(-1, -1));
+
         page = column();
         page.setPadding(dp(22), dp(20), dp(22), dp(24));
         page.setGravity(Gravity.CENTER);
