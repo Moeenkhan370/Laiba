@@ -153,7 +153,7 @@ public final class GalaxyCallOrbView extends View {
 
     private void seedInnerStars() {
         innerStars.clear();
-        int[] colors = {Color.WHITE, primaryColor, fourthColor,
+        int[] colors = {Color.WHITE, primaryColor, accentColor,
                         Color.parseColor("#E9D5FF")};
         for (int i = 0; i < 42; i++) {
             float radius = 0.12f + random.nextFloat() * 0.78f;
@@ -334,7 +334,7 @@ public final class GalaxyCallOrbView extends View {
         int[][] colors = {
             {primaryColor, fourthColor},
             {secondaryColor, primaryColor},
-            {fourthColor, Color.parseColor("#EC4899")}
+            {accentColor, Color.parseColor("#EC4899")}
         };
         for (int i = 0; i < 3; i++) {
             float radius = orbRadius * factors[i];
@@ -479,8 +479,6 @@ public final class GalaxyCallOrbView extends View {
             else wavePath.lineTo(x, y);
         }
 
-        canvas.save();
-        canvas.translate(0f, yCenter);
         waveGlowPaint.setShader(waveShader);
         waveGlowPaint.setStrokeWidth(dp(9f + smoothAudioLevel * 3f));
         waveGlowPaint.setAlpha(65);
@@ -489,8 +487,6 @@ public final class GalaxyCallOrbView extends View {
         wavePaint.setStrokeWidth(dp(3.2f));
         wavePaint.setAlpha(245);
         canvas.drawPath(wavePath, wavePaint);
-        canvas.restore();
-
         waveGlowPaint.setShader(null);
         waveGlowPaint.setAlpha(255);
         wavePaint.setShader(null);
