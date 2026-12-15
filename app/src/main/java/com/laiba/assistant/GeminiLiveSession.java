@@ -498,9 +498,11 @@ public final class GeminiLiveSession {
                 "Use ONLY when the user clearly requests changing Laiba's conversation mode. " +
                 "Supported modes: SERIOUS, AKADDU, COMEDY, GEN_Z_GIRLFRIEND, FRIENDS, NOSTALGIA. " +
                 "Understand natural spoken Urdu and English mode names. " +
-                "A normal mode switch is temporary by default. Set permanent=true " +
-                "ONLY when the user explicitly asks to make the mode permanent, " +
-                "keep it always, or retain it after app restart. " +
+                "A normal mode switch is temporary by default until a permanent mode is established. " +
+                "Set permanent=true when the user explicitly asks to make the mode permanent, " +
+                "keep it always, or retain it after app restart. Once a permanent mode is active, " +
+                "every later explicit mode switch must preserve the permanent setting and save " +
+                "the newly selected mode; never downgrade or clear that setting during a mode switch. " +
                 "Do not call merely because a mode is mentioned or discussed. " +
                 "Before invoking this function, first speak one brief, natural transition sentence " +
                 "in the currently active mode's own style. The old mode must remain active while " +
@@ -546,7 +548,7 @@ public final class GeminiLiveSession {
             modeParameters.put("properties", modeProperties);
             modeParameters.put(
                 "required",
-                new JSONArray().put("mode")
+                new JSONArray().put("mode").put("permanent")
             );
             modeFunction.put("parameters", modeParameters);
 
@@ -1015,8 +1017,21 @@ public final class GeminiLiveSession {
                                 ModeManager.Mode selectedMode =
                                     ModeManager.Mode.valueOf(requestedMode);
 
+                                if (!args.has("permanent") || args.isNull("permanent")) {
+                                    throw new IllegalArgumentException(
+                                        "The permanent flag is required for every mode switch"
+                                    );
+                                }
+
+                                Object permanentValue = args.opt("permanent");
+                                if (!(permanentValue instanceof Boolean)) {
+                                    throw new IllegalArgumentException(
+                                        "The permanent flag must be a boolean"
+                                    );
+                                }
+
                                 boolean requestedPermanent =
-                                    args.optBoolean("permanent", false);
+                                    (Boolean) permanentValue;
 
                                 synchronized (modeSwitchLock) {
                                     if (pendingModeSwitch != null) {

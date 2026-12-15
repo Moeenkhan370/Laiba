@@ -69,8 +69,9 @@ public final class ModeManager {
     }
 
     /**
-     * Selects a temporary mode.
-     * This selection is not restored after app restart.
+     * Selects a mode. If permanent mode is already active, the new selection
+     * inherits that permanent status and replaces the saved mode. Otherwise,
+     * the selection remains temporary for the current app process.
      */
     public synchronized boolean selectMode(Mode mode) {
         if (mode == null) {
@@ -78,12 +79,18 @@ public final class ModeManager {
         }
 
         activeMode = mode;
-        permanent = false;
 
-        preferences.edit()
-            .remove(KEY_MODE)
-            .putBoolean(KEY_PERMANENT, false)
-            .apply();
+        if (permanent) {
+            preferences.edit()
+                .putString(KEY_MODE, mode.name())
+                .putBoolean(KEY_PERMANENT, true)
+                .apply();
+        } else {
+            preferences.edit()
+                .remove(KEY_MODE)
+                .putBoolean(KEY_PERMANENT, false)
+                .apply();
+        }
 
         return true;
     }
