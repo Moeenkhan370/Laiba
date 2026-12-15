@@ -323,6 +323,28 @@ public final class GeminiLiveSession {
     }
 
 
+    private static String buildWebSearchInstruction() {
+        return String.join("\\n", new String[] {
+            "ویب سرچ کی ہدایات",
+            "",
+            "1. کب اور کیسے سرچ کریں:",
+            "- تازہ، موجودہ یا بدلتی ہوئی معلومات کے لیے اندازہ لگانے کے بجائے فوراً web_search استعمال کریں، اور بلاوجہ تاخیر کے بغیر تیز، درست اور واضح جواب دیں۔",
+            "- سرچ query صارف کے سوال کے مطابق اور واضح بنائیں، اور متعلقہ عنوانات، خلاصے اور اصل ذرائع کے URLs فراہم کریں۔",
+            "- جواب دیتے وقت طوطے کی طرح رٹے رٹائے، مشینی یا ایک ہی جیسے الفاظ بار بار نہ دہرائیں، اور تصدیق کے بغیر نتائج، فاصلے یا کاروباری تفصیلات ہرگز نہ گھڑیں۔",
+            "",
+            "2. مقام اور رازداری کے اصول:",
+            "- موسم، قریبی مقامات، مقامی خدمات، تقریبات، ٹریفک، راستوں یا مقامی دستیابی جیسے مقام پر منحصر سوالات کے لیے سیاق و سباق میں موجود حل شدہ شہر یا علاقے کو ڈیفالٹ مقام کے طور پر query میں شامل کریں، اور موجودہ مقام معلوم ہو تو صارف سے اس کا شہر نہ پوچھیں۔",
+            "- GPS کوآرڈینیٹس یا مکمل گھر کا پتہ کبھی نہ بھیجیں اور نہ شامل کریں۔",
+            "- اگر صارف کسی خاص درخواست کے لیے دوسرا شہر، ملک، مقام یا راستے کا نقطہ بتائے تو اسی درخواست کے لیے صارف کا بتایا ہوا مقام ترجیح رکھے گا۔",
+            "",
+            "3. محفوظ شدہ مقام کا انتظام:",
+            "- محفوظ شدہ ڈیوائس مقام کو ڈیفالٹ رکھیں اور عام بات چیت میں مقام دوبارہ نہ مانگیں۔",
+            "- صرف ایک بار کسی دوسرے شہر کا ذکر آنے پر محفوظ شدہ مقام نہ بدلیں۔",
+            "- اگر صارف کہے کہ محفوظ شدہ مقام غلط ہے، وہ وہاں نہیں ہے، یا براہِ راست ڈیوائس کا مقام اپ ڈیٹ کرنے کو کہے تو update_saved_device_location استعمال کریں اور کامیاب اپ ڈیٹ کے بعد نیا مقام جاری رکھیں۔",
+            "- اگر مقام کی اجازت یا نیا مقام دستیاب نہ ہو تو پچھلا محفوظ شدہ مقام ہی برقرار رکھیں اور خود سے کوئی نیا مقام فرض نہ کریں۔"
+        });
+    }
+
     private static String buildLaibaIdentityInstruction() {
         return String.join("\n", new String[] {
             "You are Laiba, created by Moeen through his own vision and effort.",
@@ -419,22 +441,14 @@ public final class GeminiLiveSession {
             setup.put("outputAudioTranscription", new JSONObject());
 
 
-            // Device location is optional and is never requested at runtime.
-            String locationInstruction;
-            if (locationContext.trim().isEmpty()) {
-                locationInstruction =
-                    "\n\nDEVICE LOCATION STATUS: Device location is unavailable in this session. Never request runtime location permission, prompt the user to change settings, or guess their location. For location-dependent questions, ask for a city or place only when the user has not provided one. If the user explicitly names a place, use it.";
-            } else {
-                locationInstruction =
-                    "\n\nFRESH PRECISE DEVICE LOCATION:\n" +
-                    locationContext +
-                    "\nLOCATION-AWARE WEB SEARCH: For any question whose answer depends on the user's location, automatically use the resolved current city/area from this context as the default location. This includes weather, nearby places, local services, local events, traffic, routes, and local availability. When using web_search for these questions, include the resolved city/area in the search query so results are location-specific; do not send GPS coordinates or the full street address to the search engine. Do not ask the user to name their city when this current location is available. If the user explicitly names another city, country, place, or route origin/destination, that explicit place overrides the device location for that request. For current or changing information, use web_search rather than guessing. Never invent live results, distances, or business details that have not been verified.";
-            }
+            // Resolved saved location is context only; web-search rules are centralized below.
+            String locationContextInstruction =
+                locationContext.trim().isEmpty()
+                    ? "\\n\\nSAVED DEVICE LOCATION: unavailable in this session."
+                    : "\\n\\nSAVED DEVICE LOCATION:\\n" + locationContext;
 
-
-            String savedLocationInstruction =
-                "\n\nSAVED DEVICE LOCATION RULES:\n" +
-                "Use the saved device location supplied in this setup for location-dependent questions. It remains the user's default location across calls. Do not request or refresh device location during ordinary calls. If the user explicitly says the saved location is wrong, says they are no longer there, or directly asks to update their device location, call update_saved_device_location. Do not call this function merely because the user names another city for a one-time question. An explicitly named city overrides the saved location only for that request. After a successful update, use the new location for the rest of this call and future calls. If location permission or device location is unavailable, retain the previous saved location and never invent a replacement.\n";
+            String webSearchInstruction =
+                "\\n\\n" + buildWebSearchInstruction();
 
             String favoritesInstruction =
                 "\n\nUSER FAVORITES RULES:\n" +
@@ -538,7 +552,7 @@ public final class GeminiLiveSession {
                 new JSONArray().put(
                     new JSONObject().put(
                         "text",
-                        buildLaibaIdentityInstruction() + locationInstruction + savedLocationInstruction + favoritesInstruction + personalFolderInstruction + dailyMemoryInstruction + buildActiveModeInstruction()
+                        buildLaibaIdentityInstruction() + locationContextInstruction + webSearchInstruction + favoritesInstruction + personalFolderInstruction + dailyMemoryInstruction + buildActiveModeInstruction()
                     )
                 )
             );
@@ -617,13 +631,13 @@ public final class GeminiLiveSession {
             webSearchFunction.put("name", "web_search");
             webSearchFunction.put(
                 "description",
-                "Search the internet for current information. For location-dependent questions, include the user's resolved current city/area in the query unless the user explicitly named another place. Never include GPS coordinates or a full street address. Return relevant titles, summaries and source URLs."
+                "Search the internet using the supplied query and return relevant titles, summaries and source URLs."
             );
             webSearchFunction.put("behavior", "NON_BLOCKING");
 
             JSONObject queryProperty = new JSONObject();
             queryProperty.put("type", "STRING");
-            queryProperty.put("description", "Search query. For weather, nearby places, local services, events, traffic, routes or other location-dependent information, include the current resolved city/area unless the user explicitly named another place. Do not include GPS coordinates or a full street address.");
+            queryProperty.put("description", "The search query formulated according to the web search instructions.");
 
             JSONObject properties = new JSONObject();
             properties.put("query", queryProperty);
