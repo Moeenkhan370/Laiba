@@ -20,8 +20,11 @@ import java.util.List;
 import java.util.Random;
 
 /**
- * Full-screen animated galaxy visual for Laiba Call Mode.
- * Audio amplitude is supplied by MainActivity from live PCM16 audio.
+ * Enhanced Galaxy Call Mode visual.
+ *
+ * This view is presentation-only. MainActivity continues to own call,
+ * microphone, mute, listening, thinking, searching and speaking behavior.
+ * Live PCM amplitude is supplied through setAudioLevel().
  */
 public final class GalaxyCallOrbView extends View {
 
@@ -36,29 +39,47 @@ public final class GalaxyCallOrbView extends View {
         float size;
         float alpha;
         int color;
-        boolean trail;
+        boolean ray;
 
         StarParticle(float angle, float speed, float distance,
-                     float size, float alpha, int color, boolean trail) {
+                     float size, float alpha, int color, boolean ray) {
             this.angle = angle;
             this.speed = speed;
             this.distance = distance;
             this.size = size;
             this.alpha = alpha;
             this.color = color;
-            this.trail = trail;
+            this.ray = ray;
+        }
+    }
+
+    private static final class InnerStar {
+        float radiusRatio;
+        float angle;
+        float size;
+        int color;
+
+        InnerStar(float radiusRatio, float angle, float size, int color) {
+            this.radiusRatio = radiusRatio;
+            this.angle = angle;
+            this.size = size;
+            this.color = color;
         }
     }
 
     private final Paint glowPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint corePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint ringPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint ringGlowPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint particlePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint wavePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint waveGlowPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+
     private final Path wavePath = new Path();
     private final RectF ovalRect = new RectF();
     private final Random random = new Random();
     private final List<StarParticle> particles = new ArrayList<>();
+    private final List<InnerStar> innerStars = new ArrayList<>();
 
     private volatile float audioLevel = 0.08f;
     private float smoothAudioLevel = 0.08f;
@@ -67,18 +88,27 @@ public final class GalaxyCallOrbView extends View {
     private float wavePhase;
 
     private int primaryColor = Color.parseColor("#38BDF8");
-    private int secondaryColor = Color.parseColor("#A855F7");
-    private int accentColor = Color.parseColor("#FBBF24");
+    private int secondaryColor = Color.parseColor("#6366F1");
+    private int accentColor = Color.parseColor("#93C5FD");
+    private int fourthColor = Color.parseColor("#FBBF24");
 
     private ValueAnimator animator;
     private long lastFrameTime;
 
+    // Reuse shaders between frames to avoid continuous GPU/heap allocations.
     private RadialGradient ambientShader;
-    private RadialGradient coreShader;
+    private RadialGradient sphereShader;
+    private RadialGradient centerShader;
+    private final LinearGradient[] ringShaders = new LinearGradient[3];
+    private final float[] cachedRingRadii = {-1f, -1f, -1f};
+    private LinearGradient waveShader;
     private float cachedGlowRadius = -1f;
-    private float cachedCoreRadius = -1f;
+    private float cachedSphereRadius = -1f;
+    private float cachedCenterRadius = -1f;
     private int cachedPrimary;
     private int cachedSecondary;
+    private int cachedAccent;
+    private int cachedWaveWidth = -1;
 
     public GalaxyCallOrbView(Context context) {
         super(context);
@@ -99,9 +129,16 @@ public final class GalaxyCallOrbView extends View {
     private void init() {
         ringPaint.setStyle(Paint.Style.STROKE);
         ringPaint.setStrokeCap(Paint.Cap.ROUND);
+        ringGlowPaint.setStyle(Paint.Style.STROKE);
+        ringGlowPaint.setStrokeCap(Paint.Cap.ROUND);
         wavePaint.setStyle(Paint.Style.STROKE);
         wavePaint.setStrokeCap(Paint.Cap.ROUND);
+        waveGlowPaint.setStyle(Paint.Style.STROKE);
+        waveGlowPaint.setStrokeCap(Paint.Cap.ROUND);
+
+        // Keep hardware rendering; broad software blur layers can stutter on phones.
         setLayerType(View.LAYER_TYPE_HARDWARE, null);
+        seedInnerStars();
         seedInitialParticles();
     }
 
@@ -109,31 +146,44 @@ public final class GalaxyCallOrbView extends View {
         return value * getResources().getDisplayMetrics().density;
     }
 
+    private int[] palette() {
+        return new int[] {primaryColor, secondaryColor, accentColor,
+                          fourthColor, Color.WHITE};
+    }
+
+    private void seedInnerStars() {
+        innerStars.clear();
+        int[] colors = {Color.WHITE, primaryColor, fourthColor,
+                        Color.parseColor("#E9D5FF")};
+        for (int i = 0; i < 42; i++) {
+            float radius = 0.12f + random.nextFloat() * 0.78f;
+            float angle = random.nextFloat() * (float) (Math.PI * 2.0);
+            float size = dp(1.2f + random.nextFloat() * 2.6f);
+            innerStars.add(new InnerStar(radius, angle, size,
+                colors[random.nextInt(colors.length)]));
+        }
+    }
+
     private void seedInitialParticles() {
         particles.clear();
-        for (int i = 0; i < 48; i++) {
-            spawnParticle(true);
-        }
+        for (int i = 0; i < 65; i++) spawnParticle(true);
     }
 
     private void spawnParticle(boolean randomInitialDistance) {
         float angle = random.nextFloat() * (float) (Math.PI * 2.0);
-        float baseSpeed =
-            (currentState == CallState.SPEAKING ||
-             currentState == CallState.SEARCHING) ? dp(135f) : dp(75f);
-        float speed = baseSpeed * (0.6f + random.nextFloat() * 1.1f)
-            * (0.65f + smoothAudioLevel);
+        float baseSpeed = (currentState == CallState.SPEAKING
+                || currentState == CallState.SEARCHING) ? dp(155f) : dp(85f);
+        float speed = baseSpeed * (0.55f + random.nextFloat() * 1.2f)
+                * (0.6f + smoothAudioLevel * 1.1f);
         float distance = randomInitialDistance
-            ? dp(35f + random.nextFloat() * 240f) : dp(25f);
-        float size = dp(1.6f + random.nextFloat() * 3.2f);
-        float alpha = 0.45f + random.nextFloat() * 0.55f;
+                ? dp(45f + random.nextFloat() * 280f) : dp(32f);
+        float size = dp(1.4f + random.nextFloat() * 3f);
+        int[] colors = palette();
+        int color = colors[random.nextInt(colors.length)];
+        boolean ray = random.nextFloat() < 0.52f;
 
-        int[] palette = {primaryColor, secondaryColor, accentColor, Color.WHITE};
-        int color = palette[random.nextInt(palette.length)];
-        boolean trail = random.nextFloat() < 0.45f;
-
-        particles.add(new StarParticle(
-            angle, speed, distance, size, alpha, color, trail));
+        particles.add(new StarParticle(angle, speed, distance, size,
+                0.45f + random.nextFloat() * 0.55f, color, ray));
     }
 
     @Override
@@ -162,281 +212,338 @@ public final class GalaxyCallOrbView extends View {
     }
 
     private void updateSimulation(float dt) {
-        smoothAudioLevel +=
-            (audioLevel - smoothAudioLevel) * Math.min(1f, dt * 10f);
+        smoothAudioLevel += (audioLevel - smoothAudioLevel)
+                * Math.min(1f, dt * 10f);
 
-        float speedMultiplier =
-            (currentState == CallState.THINKING ||
-             currentState == CallState.SEARCHING)
-                ? 2.1f : (1f + smoothAudioLevel * 1.4f);
+        float stateSpeed = (currentState == CallState.THINKING
+                || currentState == CallState.SEARCHING) ? 2.2f : 1f;
+        float audioSpeed = 1f + smoothAudioLevel * 1.4f;
 
-        rotationAngle = (rotationAngle + dt * 36f * speedMultiplier) % 360f;
-        wavePhase += dt * (4.5f + smoothAudioLevel * 8f);
+        rotationAngle = (rotationAngle + dt * 32f * stateSpeed * audioSpeed)
+                % 360f;
+        wavePhase += dt * (5f + smoothAudioLevel * 8.5f);
 
         float maxRadius = Math.max(getWidth(), getHeight()) * 0.65f;
-        if (maxRadius <= 0f) maxRadius = dp(600f);
+        if (maxRadius <= 0f) maxRadius = dp(650f);
 
         Iterator<StarParticle> iterator = particles.iterator();
         while (iterator.hasNext()) {
-            StarParticle particle = iterator.next();
-            particle.distance += particle.speed * dt
-                * (0.5f + smoothAudioLevel * 1.5f);
-            particle.angle += dt * 0.18f * (particle.speed / dp(100f));
-
-            float progress = particle.distance / maxRadius;
-            particle.alpha = Math.max(0f,
-                (1f - progress) * (0.55f + smoothAudioLevel * 0.45f));
-
-            if (particle.distance >= maxRadius || particle.alpha <= 0.02f) {
+            StarParticle p = iterator.next();
+            p.distance += p.speed * dt * (0.5f + smoothAudioLevel * 1.6f);
+            p.angle += dt * 0.14f * (p.speed / dp(110f));
+            float progress = p.distance / maxRadius;
+            p.alpha = Math.max(0f, (1f - progress)
+                    * (0.55f + smoothAudioLevel * 0.45f));
+            if (p.distance >= maxRadius || p.alpha <= 0.02f) {
                 iterator.remove();
             }
         }
 
-        int targetCount = 45 + Math.round(smoothAudioLevel * 45f);
+        int targetCount = 55 + Math.round(smoothAudioLevel * 50f);
         while (particles.size() < targetCount) spawnParticle(false);
     }
 
     @Override
     protected void onDraw(Canvas canvas) {
         super.onDraw(canvas);
-
         int width = getWidth();
         int height = getHeight();
         if (width <= 0 || height <= 0) return;
 
-        float centerX = width * 0.5f;
-        float centerY = height * 0.44f;
-        float baseRadius = Math.min(width, height) * 0.18f;
-        float orbRadius = baseRadius * (1f + smoothAudioLevel * 0.18f);
+        float cx = width * 0.5f;
+        float cy = height * 0.44f;
+        float baseRadius = Math.min(width, height) * 0.17f;
+        float orbRadius = baseRadius * (1f + smoothAudioLevel * 0.16f);
 
-        drawStarParticles(canvas, centerX, centerY);
+        drawStarParticles(canvas, cx, cy);
 
-        float glowRadius = orbRadius * (2.3f + smoothAudioLevel * 0.7f);
-        ensureShaders(orbRadius, glowRadius);
+        float auraRadius = orbRadius * (2.5f + smoothAudioLevel * 0.6f);
+        ensureShaders(width, orbRadius, auraRadius);
 
         canvas.save();
-        canvas.translate(centerX, centerY);
+        canvas.translate(cx, cy);
         glowPaint.setShader(ambientShader);
-        canvas.drawCircle(0f, 0f, glowRadius, glowPaint);
+        canvas.drawCircle(0f, 0f, auraRadius, glowPaint);
         glowPaint.setShader(null);
         canvas.restore();
 
-        drawOrbitRings(canvas, centerX, centerY, orbRadius);
-        drawGalaxyCore(canvas, centerX, centerY, orbRadius);
+        drawOrbitRings(canvas, cx, cy, orbRadius);
+        drawGalaxyCore(canvas, cx, cy, orbRadius);
         drawBottomWaveform(canvas, width, height,
-            centerY + orbRadius * 2.25f);
+                cy + orbRadius * 2.35f);
     }
 
-    private void ensureShaders(float orbRadius, float glowRadius) {
+    private void ensureShaders(int width, float orbRadius, float auraRadius) {
         boolean colorsChanged = cachedPrimary != primaryColor
-            || cachedSecondary != secondaryColor;
+                || cachedSecondary != secondaryColor
+                || cachedAccent != accentColor;
 
         if (ambientShader == null || colorsChanged
-                || Math.abs(cachedGlowRadius - glowRadius) > dp(2f)) {
-            ambientShader = new RadialGradient(
-                0f, 0f, glowRadius,
-                new int[] {
-                    adjustAlpha(primaryColor, 0.34f),
-                    adjustAlpha(secondaryColor, 0.16f),
-                    Color.TRANSPARENT
-                },
-                new float[] {0f, 0.55f, 1f},
-                Shader.TileMode.CLAMP
-            );
-            cachedGlowRadius = glowRadius;
+                || Math.abs(cachedGlowRadius - auraRadius) > dp(2f)) {
+            ambientShader = new RadialGradient(0f, 0f, auraRadius,
+                    new int[] {adjustAlpha(secondaryColor, 0.34f),
+                            adjustAlpha(primaryColor, 0.18f),
+                            Color.TRANSPARENT},
+                    new float[] {0f, 0.58f, 1f}, Shader.TileMode.CLAMP);
+            cachedGlowRadius = auraRadius;
         }
 
-        if (coreShader == null || colorsChanged
-                || Math.abs(cachedCoreRadius - orbRadius) > dp(2f)) {
-            coreShader = new RadialGradient(
-                0f, 0f, orbRadius,
-                new int[] {
-                    Color.WHITE,
-                    Color.parseColor("#93C5FD"),
-                    secondaryColor,
-                    Color.parseColor("#0F172A")
-                },
-                new float[] {0f, 0.28f, 0.72f, 1f},
-                Shader.TileMode.CLAMP
-            );
-            cachedCoreRadius = orbRadius;
+        if (sphereShader == null || colorsChanged
+                || Math.abs(cachedSphereRadius - orbRadius) > dp(2f)) {
+            sphereShader = new RadialGradient(-orbRadius * 0.25f,
+                    -orbRadius * 0.25f, orbRadius * 1.15f,
+                    new int[] {Color.parseColor("#93C5FD"),
+                            Color.parseColor("#3B2878"),
+                            Color.parseColor("#181038"),
+                            Color.parseColor("#090B1A")},
+                    new float[] {0f, 0.45f, 0.8f, 1f},
+                    Shader.TileMode.CLAMP);
+            cachedSphereRadius = orbRadius;
+        }
+
+        float centerRadius = orbRadius * 0.65f;
+        if (centerShader == null || colorsChanged
+                || Math.abs(cachedCenterRadius - centerRadius) > dp(2f)) {
+            centerShader = new RadialGradient(0f, 0f, centerRadius,
+                    new int[] {Color.WHITE, Color.parseColor("#FDE68A"),
+                            adjustAlpha(secondaryColor, 0.45f),
+                            Color.TRANSPARENT},
+                    new float[] {0f, 0.25f, 0.65f, 1f},
+                    Shader.TileMode.CLAMP);
+            cachedCenterRadius = centerRadius;
+        }
+
+        if (cachedWaveWidth != width || waveShader == null || colorsChanged) {
+            waveShader = new LinearGradient(width * 0.12f, 0f,
+                    width * 0.88f, 0f,
+                    new int[] {Color.TRANSPARENT, primaryColor,
+                            secondaryColor, fourthColor, Color.TRANSPARENT},
+                    new float[] {0f, 0.25f, 0.5f, 0.75f, 1f},
+                    Shader.TileMode.CLAMP);
+            cachedWaveWidth = width;
         }
 
         cachedPrimary = primaryColor;
         cachedSecondary = secondaryColor;
+        cachedAccent = accentColor;
+        ensureRingShaders(orbRadius, colorsChanged);
+    }
+
+    private void ensureRingShaders(float orbRadius, boolean colorsChanged) {
+        float[] factors = {1.62f, 1.88f, 2.12f};
+        int[][] colors = {
+            {primaryColor, fourthColor},
+            {secondaryColor, primaryColor},
+            {fourthColor, Color.parseColor("#EC4899")}
+        };
+        for (int i = 0; i < 3; i++) {
+            float radius = orbRadius * factors[i];
+            if (ringShaders[i] == null || colorsChanged
+                    || Math.abs(cachedRingRadii[i] - radius) > dp(2f)) {
+                ringShaders[i] = new LinearGradient(-radius, 0f, radius, 0f,
+                        new int[] {adjustAlpha(colors[i][0], 0.25f),
+                                adjustAlpha(colors[i][0], 0.85f),
+                                Color.WHITE,
+                                adjustAlpha(colors[i][1], 0.85f),
+                                adjustAlpha(colors[i][1], 0.25f)},
+                        new float[] {0f, 0.25f, 0.5f, 0.75f, 1f},
+                        Shader.TileMode.CLAMP);
+                cachedRingRadii[i] = radius;
+            }
+        }
     }
 
     private void drawStarParticles(Canvas canvas, float cx, float cy) {
-        for (StarParticle particle : particles) {
-            float x2 = cx + (float) Math.cos(particle.angle)
-                * particle.distance;
-            float y2 = cy + (float) Math.sin(particle.angle)
-                * particle.distance;
-
-            particlePaint.setColor(adjustAlpha(
-                particle.color, particle.alpha));
-
-            if (particle.trail) {
-                float trailLength = dp(12f + smoothAudioLevel * 28f);
-                float priorDistance =
-                    Math.max(0f, particle.distance - trailLength);
-                float x1 = cx + (float) Math.cos(particle.angle)
-                    * priorDistance;
-                float y1 = cy + (float) Math.sin(particle.angle)
-                    * priorDistance;
-                particlePaint.setStrokeWidth(
-                    Math.max(dp(1.2f), particle.size * 0.65f));
+        for (StarParticle p : particles) {
+            float x2 = cx + (float) Math.cos(p.angle) * p.distance;
+            float y2 = cy + (float) Math.sin(p.angle) * p.distance;
+            particlePaint.setColor(adjustAlpha(p.color, p.alpha));
+            if (p.ray) {
+                float rayLength = dp(14f + smoothAudioLevel * 32f);
+                float prior = Math.max(0f, p.distance - rayLength);
+                float x1 = cx + (float) Math.cos(p.angle) * prior;
+                float y1 = cy + (float) Math.sin(p.angle) * prior;
+                particlePaint.setStrokeWidth(Math.max(dp(1.3f), p.size * 0.65f));
                 particlePaint.setStrokeCap(Paint.Cap.ROUND);
                 canvas.drawLine(x1, y1, x2, y2, particlePaint);
             } else {
-                canvas.drawCircle(x2, y2, particle.size, particlePaint);
+                canvas.drawCircle(x2, y2, p.size, particlePaint);
             }
         }
     }
 
     private void drawOrbitRings(Canvas canvas, float cx, float cy,
-                                float orbRadius) {
-        drawOrbitRing(canvas, cx, cy, orbRadius,
-            1.55f, 0.38f, 22f, primaryColor, 3.2f);
-        drawOrbitRing(canvas, cx, cy, orbRadius,
-            1.82f, 0.52f, -34f, secondaryColor, 2.6f);
-        drawOrbitRing(canvas, cx, cy, orbRadius,
-            2.10f, 0.32f, 48f, accentColor, 2f);
+                                float radius) {
+        drawSingleRing(canvas, cx, cy, radius * 1.62f,
+                radius * 0.52f, -24f, 0, 1f, 3.2f);
+        drawSingleRing(canvas, cx, cy, radius * 1.88f,
+                radius * 0.72f, 36f, 1, -0.75f, 2.8f);
+        drawSingleRing(canvas, cx, cy, radius * 2.12f,
+                radius * 0.42f, 68f, 2, 0.55f, 2.2f);
     }
 
-    private void drawOrbitRing(Canvas canvas, float cx, float cy,
-                               float orbRadius, float xScale, float yScale,
-                               float tilt, int color, float stroke) {
-        float rx = orbRadius * xScale;
-        float ry = rx * yScale;
-
+    private void drawSingleRing(Canvas canvas, float cx, float cy,
+                                float rx, float ry, float tilt,
+                                int shaderIndex, float spinDirection,
+                                float stroke) {
         canvas.save();
         canvas.translate(cx, cy);
-        canvas.rotate(rotationAngle * 0.65f + tilt);
-
+        canvas.rotate(tilt + rotationAngle * 0.35f * spinDirection);
         ovalRect.set(-rx, -ry, rx, ry);
-        ringPaint.setStrokeWidth(dp(stroke)
-            * (0.9f + smoothAudioLevel * 0.35f));
-        ringPaint.setColor(adjustAlpha(color, 0.68f));
+
+        Shader shader = ringShaders[shaderIndex];
+        float activeStroke = dp(stroke) * (0.9f + smoothAudioLevel * 0.35f);
+
+        // Broad translucent pass creates a soft glow without software blur.
+        ringGlowPaint.setShader(shader);
+        ringGlowPaint.setStrokeWidth(activeStroke * 2.6f);
+        ringGlowPaint.setAlpha(75);
+        canvas.drawOval(ovalRect, ringGlowPaint);
+
+        ringPaint.setShader(shader);
+        ringPaint.setStrokeWidth(activeStroke);
+        ringPaint.setAlpha(235);
         canvas.drawOval(ovalRect, ringPaint);
 
-        ringPaint.setStrokeWidth(dp(stroke) * 1.45f);
-        ringPaint.setColor(adjustAlpha(Color.WHITE, 0.72f));
-        canvas.drawArc(ovalRect, -25f, 55f, false, ringPaint);
-
+        ringGlowPaint.setShader(null);
+        ringGlowPaint.setAlpha(255);
+        ringPaint.setShader(null);
+        ringPaint.setAlpha(255);
         canvas.restore();
     }
 
     private void drawGalaxyCore(Canvas canvas, float cx, float cy,
-                                float orbRadius) {
+                                float radius) {
         canvas.save();
         canvas.translate(cx, cy);
-        canvas.rotate(rotationAngle);
 
-        corePaint.setShader(coreShader);
-        canvas.drawCircle(0f, 0f, orbRadius, corePaint);
+        corePaint.setShader(sphereShader);
+        canvas.drawCircle(0f, 0f, radius, corePaint);
         corePaint.setShader(null);
 
-        ringPaint.setStrokeWidth(Math.max(dp(2f), orbRadius * 0.055f));
+        canvas.save();
+        canvas.rotate(rotationAngle);
+
+        corePaint.setShader(centerShader);
+        canvas.drawCircle(0f, 0f, radius * 0.65f, corePaint);
+        corePaint.setShader(null);
+
+        ringPaint.setStrokeWidth(Math.max(dp(2f), radius * 0.045f));
         for (int arm = 0; arm < 2; arm++) {
-            float startDegrees = arm * 180f;
-            for (int step = 0; step < 5; step++) {
-                float radius = orbRadius * (0.18f + step * 0.15f);
-                ovalRect.set(-radius, -radius * 0.72f,
-                    radius, radius * 0.72f);
-                ringPaint.setColor(adjustAlpha(
-                    arm == 0 ? primaryColor : accentColor,
-                    0.55f - step * 0.08f));
-                canvas.drawArc(ovalRect,
-                    startDegrees + step * 28f, 68f, false, ringPaint);
+            float baseDegrees = arm * 180f;
+            for (int i = 0; i < 6; i++) {
+                float r = radius * (0.16f + i * 0.13f);
+                ovalRect.set(-r, -r * 0.68f, r, r * 0.68f);
+                int color = (i % 2 == 0) ? primaryColor : fourthColor;
+                ringPaint.setColor(adjustAlpha(color, 0.55f - i * 0.07f));
+                canvas.drawArc(ovalRect, baseDegrees + i * 32f,
+                        75f, false, ringPaint);
             }
         }
 
-        ringPaint.setStrokeWidth(dp(2.5f));
-        ringPaint.setColor(adjustAlpha(primaryColor, 0.85f));
-        canvas.drawCircle(0f, 0f, orbRadius, ringPaint);
+        for (InnerStar star : innerStars) {
+            float distance = radius * star.radiusRatio;
+            float sx = (float) Math.cos(star.angle) * distance;
+            float sy = (float) Math.sin(star.angle) * distance * 0.78f;
+            particlePaint.setColor(adjustAlpha(star.color, 0.85f));
+            canvas.drawCircle(sx, sy, star.size, particlePaint);
+        }
 
+        canvas.restore();
+
+        ringPaint.setStrokeWidth(dp(2.6f));
+        ringPaint.setColor(adjustAlpha(primaryColor, 0.9f));
+        canvas.drawCircle(0f, 0f, radius, ringPaint);
         canvas.restore();
     }
 
     private void drawBottomWaveform(Canvas canvas, int width, int height,
                                     float yCenter) {
         if (yCenter > height - dp(24f)) yCenter = height - dp(48f);
-
         float left = width * 0.12f;
         float right = width * 0.88f;
         float span = right - left;
-        float amplitude = dp(6f + smoothAudioLevel * 24f);
+        float amplitude = dp(5f + smoothAudioLevel * 22f);
 
         wavePath.reset();
-        int steps = 80;
+        int steps = 90;
         for (int i = 0; i <= steps; i++) {
             float t = i / (float) steps;
             float x = left + span * t;
             float envelope = (float) Math.sin(Math.PI * t);
             float y = yCenter + (float) (
-                Math.sin(t * Math.PI * 5.0 + wavePhase)
-                * Math.cos(t * Math.PI * 2.0 - wavePhase * 0.5)
-                * amplitude * envelope
-            );
-
+                    Math.sin(t * Math.PI * 5f + wavePhase)
+                    * Math.cos(t * Math.PI * 2f - wavePhase * 0.5f)
+                    * amplitude * envelope);
             if (i == 0) wavePath.moveTo(x, y);
             else wavePath.lineTo(x, y);
         }
 
-        LinearGradient gradient = new LinearGradient(
-            left, yCenter, right, yCenter,
-            new int[] {
-                Color.TRANSPARENT, primaryColor, secondaryColor,
-                primaryColor, Color.TRANSPARENT
-            },
-            new float[] {0f, 0.25f, 0.5f, 0.75f, 1f},
-            Shader.TileMode.CLAMP
-        );
-
-        wavePaint.setShader(gradient);
+        canvas.save();
+        canvas.translate(0f, yCenter);
+        waveGlowPaint.setShader(waveShader);
+        waveGlowPaint.setStrokeWidth(dp(9f + smoothAudioLevel * 3f));
+        waveGlowPaint.setAlpha(65);
+        canvas.drawPath(wavePath, waveGlowPaint);
+        wavePaint.setShader(waveShader);
         wavePaint.setStrokeWidth(dp(3.2f));
+        wavePaint.setAlpha(245);
         canvas.drawPath(wavePath, wavePaint);
+        canvas.restore();
+
+        waveGlowPaint.setShader(null);
+        waveGlowPaint.setAlpha(255);
         wavePaint.setShader(null);
+        wavePaint.setAlpha(255);
     }
 
     private int adjustAlpha(int color, float factor) {
         int alpha = Math.max(0, Math.min(255,
-            Math.round(Color.alpha(color) * factor)));
+                Math.round(Color.alpha(color) * factor)));
         return Color.argb(alpha, Color.red(color),
-            Color.green(color), Color.blue(color));
+                Color.green(color), Color.blue(color));
     }
 
+    /** Update visual palette only; call-state logic remains in MainActivity. */
     public void setCallState(CallState state) {
         if (state == null || state == currentState) return;
-
         currentState = state;
         switch (state) {
             case LISTENING:
                 primaryColor = Color.parseColor("#38BDF8");
                 secondaryColor = Color.parseColor("#6366F1");
                 accentColor = Color.parseColor("#93C5FD");
+                fourthColor = Color.parseColor("#FBBF24");
                 break;
             case THINKING:
                 primaryColor = Color.parseColor("#A855F7");
                 secondaryColor = Color.parseColor("#EC4899");
                 accentColor = Color.parseColor("#FBBF24");
+                fourthColor = Color.parseColor("#38BDF8");
                 break;
             case SEARCHING:
                 primaryColor = Color.parseColor("#22D3EE");
                 secondaryColor = Color.parseColor("#3B82F6");
                 accentColor = Color.parseColor("#34D399");
+                fourthColor = Color.parseColor("#FBBF24");
                 break;
             case SPEAKING:
                 primaryColor = Color.parseColor("#38BDF8");
                 secondaryColor = Color.parseColor("#A855F7");
                 accentColor = Color.parseColor("#FBBF24");
+                fourthColor = Color.parseColor("#EC4899");
                 break;
         }
 
         ambientShader = null;
-        coreShader = null;
-        seedInitialParticles();
+        sphereShader = null;
+        centerShader = null;
+        waveShader = null;
+        for (int i = 0; i < ringShaders.length; i++) {
+            ringShaders[i] = null;
+            cachedRingRadii[i] = -1f;
+        }
+        seedInnerStars();
         invalidate();
     }
 
