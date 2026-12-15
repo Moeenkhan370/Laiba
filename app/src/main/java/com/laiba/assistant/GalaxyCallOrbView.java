@@ -53,20 +53,6 @@ public final class GalaxyCallOrbView extends View {
         }
     }
 
-    private static final class InnerStar {
-        float radiusRatio;
-        float angle;
-        float size;
-        int color;
-
-        InnerStar(float radiusRatio, float angle, float size, int color) {
-            this.radiusRatio = radiusRatio;
-            this.angle = angle;
-            this.size = size;
-            this.color = color;
-        }
-    }
-
     private final Paint glowPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint corePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint ringPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -77,10 +63,11 @@ public final class GalaxyCallOrbView extends View {
 
     private final Path wavePath = new Path();
     private final Path starPath = new Path();
+    private final Path spiralPath = new Path();
+    private final Path orbClipPath = new Path();
     private final RectF ovalRect = new RectF();
     private final Random random = new Random();
     private final List<StarParticle> particles = new ArrayList<>();
-    private final List<InnerStar> innerStars = new ArrayList<>();
 
     private volatile float audioLevel = 0.08f;
     private float smoothAudioLevel = 0.08f;
@@ -139,7 +126,6 @@ public final class GalaxyCallOrbView extends View {
 
         // Keep hardware rendering; broad software blur layers can stutter on phones.
         setLayerType(View.LAYER_TYPE_HARDWARE, null);
-        seedInnerStars();
         seedInitialParticles();
     }
 
@@ -150,19 +136,6 @@ public final class GalaxyCallOrbView extends View {
     private int[] palette() {
         return new int[] {primaryColor, secondaryColor, accentColor,
                           fourthColor, Color.WHITE};
-    }
-
-    private void seedInnerStars() {
-        innerStars.clear();
-        int[] colors = {Color.WHITE, primaryColor, accentColor,
-                        Color.parseColor("#E9D5FF")};
-        for (int i = 0; i < 42; i++) {
-            float radius = 0.12f + random.nextFloat() * 0.78f;
-            float angle = random.nextFloat() * (float) (Math.PI * 2.0);
-            float size = dp(1.2f + random.nextFloat() * 2.6f);
-            innerStars.add(new InnerStar(radius, angle, size,
-                colors[random.nextInt(colors.length)]));
-        }
     }
 
     private void seedInitialParticles() {
@@ -214,33 +187,37 @@ public final class GalaxyCallOrbView extends View {
 
     private void updateSimulation(float dt) {
         smoothAudioLevel += (audioLevel - smoothAudioLevel)
-                * Math.min(1f, dt * 10f);
+                * Math.min(1f, dt * 9f);
 
-        float stateSpeed = (currentState == CallState.THINKING
-                || currentState == CallState.SEARCHING) ? 2.2f : 1f;
-        float audioSpeed = 1f + smoothAudioLevel * 1.4f;
-
-        rotationAngle = (rotationAngle + dt * 32f * stateSpeed * audioSpeed)
+        float stateSpeed = currentState == CallState.THINKING
+                || currentState == CallState.SEARCHING ? 1.35f : 1f;
+        float audioSpeed = 1f + smoothAudioLevel * 1.25f;
+        rotationAngle = (rotationAngle + dt * 19f * stateSpeed * audioSpeed)
                 % 360f;
-        wavePhase += dt * (5f + smoothAudioLevel * 8.5f);
+        wavePhase += dt * (3.8f + smoothAudioLevel * 7f);
 
-        float maxRadius = Math.max(getWidth(), getHeight()) * 0.65f;
-        if (maxRadius <= 0f) maxRadius = dp(650f);
+        if (currentState != CallState.SPEAKING) {
+            particles.clear();
+            return;
+        }
+
+        float maxRadius = Math.max(getWidth(), getHeight()) * 0.72f;
+        if (maxRadius <= 0f) maxRadius = dp(700f);
 
         Iterator<StarParticle> iterator = particles.iterator();
         while (iterator.hasNext()) {
             StarParticle p = iterator.next();
-            p.distance += p.speed * dt * (0.5f + smoothAudioLevel * 1.6f);
-            p.angle += dt * 0.14f * (p.speed / dp(110f));
+            p.distance += p.speed * dt * (0.65f + smoothAudioLevel * 1.35f);
+            p.angle += dt * 0.08f * (p.speed / Math.max(1f, dp(110f)));
             float progress = p.distance / maxRadius;
             p.alpha = Math.max(0f, (1f - progress)
-                    * (0.55f + smoothAudioLevel * 0.45f));
-            if (p.distance >= maxRadius || p.alpha <= 0.02f) {
+                    * (0.48f + smoothAudioLevel * 0.52f));
+            if (p.distance >= maxRadius || p.alpha <= 0.025f) {
                 iterator.remove();
             }
         }
 
-        int targetCount = 55 + Math.round(smoothAudioLevel * 50f);
+        int targetCount = 24 + Math.round(smoothAudioLevel * 18f);
         while (particles.size() < targetCount) spawnParticle(false);
     }
 
@@ -302,14 +279,15 @@ public final class GalaxyCallOrbView extends View {
             cachedSphereRadius = orbRadius;
         }
 
-        float centerRadius = orbRadius * 0.65f;
+        float centerRadius = orbRadius * 0.28f;
         if (centerShader == null || colorsChanged
                 || Math.abs(cachedCenterRadius - centerRadius) > dp(2f)) {
             centerShader = new RadialGradient(0f, 0f, centerRadius,
-                    new int[] {Color.WHITE, Color.parseColor("#FDE68A"),
-                            adjustAlpha(secondaryColor, 0.45f),
+                    new int[] {Color.parseColor("#B8F7FF"),
+                            adjustAlpha(primaryColor, 0.78f),
+                            adjustAlpha(secondaryColor, 0.24f),
                             Color.TRANSPARENT},
-                    new float[] {0f, 0.25f, 0.65f, 1f},
+                    new float[] {0f, 0.30f, 0.72f, 1f},
                     Shader.TileMode.CLAMP);
             cachedCenterRadius = centerRadius;
         }
@@ -355,21 +333,23 @@ public final class GalaxyCallOrbView extends View {
     }
 
     private void drawStarParticles(Canvas canvas, float cx, float cy) {
+        if (currentState != CallState.SPEAKING) return;
+
         for (StarParticle p : particles) {
-            float x2 = cx + (float) Math.cos(p.angle) * p.distance;
-            float y2 = cy + (float) Math.sin(p.angle) * p.distance;
-            particlePaint.setColor(adjustAlpha(p.color, p.alpha));
+            float x = cx + (float) Math.cos(p.angle) * p.distance;
+            float y = cy + (float) Math.sin(p.angle) * p.distance;
             if (p.ray) {
-                float rayLength = dp(14f + smoothAudioLevel * 32f);
+                float rayLength = dp(10f + smoothAudioLevel * 25f);
                 float prior = Math.max(0f, p.distance - rayLength);
                 float x1 = cx + (float) Math.cos(p.angle) * prior;
                 float y1 = cy + (float) Math.sin(p.angle) * prior;
-                particlePaint.setStrokeWidth(Math.max(dp(1.3f), p.size * 0.65f));
+                particlePaint.setColor(adjustAlpha(p.color, p.alpha * 0.82f));
+                particlePaint.setStrokeWidth(Math.max(dp(0.8f), p.size * 0.48f));
                 particlePaint.setStrokeCap(Paint.Cap.ROUND);
-                canvas.drawLine(x1, y1, x2, y2, particlePaint);
+                canvas.drawLine(x1, y1, x, y, particlePaint);
             } else {
-                // Real pointed sparkle instead of a round dot.
-                drawSparkle(canvas, x2, y2, p.size * 2.5f, p.color, p.alpha, p.angle, false);
+                drawSparkle(canvas, x, y, p.size * 1.75f,
+                        p.color, p.alpha, p.angle, false);
             }
         }
     }
@@ -451,44 +431,75 @@ public final class GalaxyCallOrbView extends View {
         canvas.save();
         canvas.translate(cx, cy);
 
+        // Dark, glass-like sphere: the galaxy remains the only focal point.
+        corePaint.setStyle(Paint.Style.FILL);
         corePaint.setShader(sphereShader);
         canvas.drawCircle(0f, 0f, radius, corePaint);
         corePaint.setShader(null);
 
+        orbClipPath.reset();
+        orbClipPath.addCircle(0f, 0f, radius * 0.985f, Path.Direction.CW);
         canvas.save();
-        canvas.rotate(rotationAngle);
+        canvas.clipPath(orbClipPath);
 
+        // Two continuous, gently curved spiral arms replace the old stack
+        // of short elliptical arcs and scattered decorative star stickers.
+        canvas.rotate(rotationAngle * 0.72f);
+        drawSpiralArm(radius, 0f, ringShaders[1]);
+        drawSpiralArm(radius, (float) Math.PI, ringShaders[2]);
+        canvas.restore();
+
+        // A small cool-toned galactic nucleus, not a moon-like white disc.
         corePaint.setShader(centerShader);
-        canvas.drawCircle(0f, 0f, radius * 0.65f, corePaint);
+        canvas.drawCircle(0f, 0f, radius * 0.28f, corePaint);
         corePaint.setShader(null);
 
-        ringPaint.setStrokeWidth(Math.max(dp(2f), radius * 0.045f));
-        for (int arm = 0; arm < 2; arm++) {
-            float baseDegrees = arm * 180f;
-            for (int i = 0; i < 6; i++) {
-                float r = radius * (0.16f + i * 0.13f);
-                ovalRect.set(-r, -r * 0.68f, r, r * 0.68f);
-                int color = (i % 2 == 0) ? primaryColor : fourthColor;
-                ringPaint.setColor(adjustAlpha(color, 0.55f - i * 0.07f));
-                canvas.drawArc(ovalRect, baseDegrees + i * 32f,
-                        75f, false, ringPaint);
-            }
-        }
-
-        for (InnerStar star : innerStars) {
-            float distance = radius * star.radiusRatio;
-            float sx = (float) Math.cos(star.angle) * distance;
-            float sy = (float) Math.sin(star.angle) * distance * 0.78f;
-            float twinkle = 0.58f + 0.42f * (0.5f + 0.5f * (float) Math.sin(wavePhase * 1.35f + star.angle * 2.7f));
-            drawSparkle(canvas, sx, sy, star.size * 2.8f, star.color, twinkle, star.angle, star.size > dp(2.7f));
-        }
+        // Fine, restrained edge light keeps the orb shape defined.
+        ringPaint.setStyle(Paint.Style.STROKE);
+        ringPaint.setShader(null);
+        ringPaint.setStrokeWidth(dp(1.35f));
+        ringPaint.setColor(adjustAlpha(accentColor, 0.62f));
+        canvas.drawCircle(0f, 0f, radius * 0.992f, ringPaint);
 
         canvas.restore();
-
-        ringPaint.setStrokeWidth(dp(2.6f));
-        ringPaint.setColor(adjustAlpha(primaryColor, 0.9f));
-        canvas.drawCircle(0f, 0f, radius, ringPaint);
         canvas.restore();
+    }
+
+    private void drawSpiralArm(float radius, float phase, Shader shader) {
+        spiralPath.reset();
+        final int steps = 120;
+        final float turns = 2.15f;
+        for (int i = 0; i < steps; i++) {
+            float t = i / (float) (steps - 1);
+            float angle = phase + t * turns * (float) (Math.PI * 2.0);
+            // Gradually widening radius produces a genuine flowing spiral.
+            float r = radius * (0.025f + 0.88f * t);
+            float x = (float) Math.cos(angle) * r;
+            float y = (float) Math.sin(angle) * r * 0.72f;
+            if (i == 0) spiralPath.moveTo(x, y);
+            else spiralPath.lineTo(x, y);
+        }
+
+        ringGlowPaint.setShader(shader);
+        ringGlowPaint.setStrokeCap(Paint.Cap.ROUND);
+        ringGlowPaint.setStrokeJoin(Paint.Join.ROUND);
+        ringGlowPaint.setStyle(Paint.Style.STROKE);
+        ringGlowPaint.setStrokeWidth(dp(9f + smoothAudioLevel * 2.5f));
+        ringGlowPaint.setAlpha(58);
+        canvas.drawPath(spiralPath, ringGlowPaint);
+
+        ringPaint.setShader(shader);
+        ringPaint.setStrokeCap(Paint.Cap.ROUND);
+        ringPaint.setStrokeJoin(Paint.Join.ROUND);
+        ringPaint.setStyle(Paint.Style.STROKE);
+        ringPaint.setStrokeWidth(dp(3.1f + smoothAudioLevel * 1.1f));
+        ringPaint.setAlpha(205);
+        canvas.drawPath(spiralPath, ringPaint);
+
+        ringGlowPaint.setShader(null);
+        ringGlowPaint.setAlpha(255);
+        ringPaint.setShader(null);
+        ringPaint.setAlpha(255);
     }
 
     private void drawBottomWaveform(Canvas canvas, int width, int height,
@@ -573,7 +584,10 @@ public final class GalaxyCallOrbView extends View {
             ringShaders[i] = null;
             cachedRingRadii[i] = -1f;
         }
-        seedInnerStars();
+        particles.clear();
+        if (state == CallState.SPEAKING) {
+            for (int i = 0; i < 12; i++) spawnParticle(true);
+        }
         invalidate();
     }
 
