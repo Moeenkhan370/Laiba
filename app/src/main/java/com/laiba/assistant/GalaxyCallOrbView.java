@@ -461,7 +461,6 @@ public final class GalaxyCallOrbView extends View {
         canvas.drawCircle(0f, 0f, radius * 0.992f, ringPaint);
 
         canvas.restore();
-        canvas.restore();
     }
 
     private void drawSpiralArm(Canvas canvas, float radius, float phase, Shader shader) {
