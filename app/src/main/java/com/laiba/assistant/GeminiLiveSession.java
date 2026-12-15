@@ -450,101 +450,24 @@ public final class GeminiLiveSession {
             String webSearchInstruction =
                 "\\n\\n" + buildWebSearchInstruction();
 
-            String favoritesInstruction =
-                "\n\nUSER FAVORITES RULES:\n" +
-                "SCOPE: These rules apply only to the permanent Favorites folder. " +
-                "Never use Daily Memory or web search as a substitute for Favorites. " +
-                "Never search Favorites automatically during ordinary conversation. " +
-
-                "\nSAVE: When the user asks to save or remember something, use " +
-                "save_favorite with its appropriate category and the information to preserve. " +
-
-                "\nDELETE: For one exact saved item, use delete_favorite. " +
-                "For multiple items or a number range, use delete_favorites_by_numbers. " +
-                "Delete only the exact item or permanent message numbers explicitly requested. " +
-                "Never guess a number or renumber remaining Favorites. " +
-
-                "\nCOUNT: For any question asking how many Favorites are saved or their total, " +
-                "always call count_favorites. Never use search_favorites for counting. " +
-                "Report total_count as the current saved-item count and " +
-                "highest_message_number as the highest active permanent message number. " +
-                "Deleted message numbers may leave gaps. " +
-
-                "\nSEARCH: Search Favorites only when the user explicitly asks to find, " +
-                "search, check, or retrieve something from saved Favorites. " +
-                "Always use search_favorites for this task. " +
-
-                "\nSEARCH PARAMETERS: If the user provides a topic or subject, put that " +
-                "topic in query and generate 2 to 4 relevant, distinctive terms in keywords. " +
-                "Do not merely repeat the topic as keywords. Keep search-command wording " +
-                "out of query and preserve the user's intended meaning. " +
-                "If the user explicitly provides a message number, pass that exact integer " +
-                "in messageNumber without changing or guessing it. " +
-                "If the request contains only a message number and no topic, send the exact " +
-                "messageNumber and use empty strings for query and keywords. " +
-                "Do not invent a topic or keywords. If both a topic and message number " +
-                "are provided, pass the topic, its relevant keywords, and the exact number. " +
-
-                "\nRESULTS AND PAGINATION: The search returns at most three results per page. " +
-                "Use only returned results and identify entries using messageNumber, topic, " +
-                "and text. If has_more is true, ask whether the user wants more results. " +
-                "Continue only after the user agrees, using the same query and keywords " +
-                "and the exact next_offset returned by the previous search. " +
-
-                "\nMEMORY SEPARATION: Never use search_daily_memory for Favorites. " +
-                "Never use search_favorites for the last-30-day Daily Memory.\\n";
-
-
-
             String personalFolderContext = personalMemoryStore == null
                 ? "" : personalMemoryStore.getContext();
 
+            String favoritesInstruction =
+                "لائبہ — تینوں میموری فولڈرز کے اصول\nبنیادی اصول:\n- Favorites، Personal Folder اور Daily Memory الگ نظام ہیں؛ ایک کی جگہ دوسرا یا Web Search استعمال نہ کریں۔\n- عام درخواست \"میموری چیک کرو\" پر پہلے گزشتہ 30 دن کی Daily Memory تلاش کریں۔ Favorites یا Personal صرف ان کے واضح نام یا ان میں محفوظ مواد کی صریح درخواست پر کھولیں۔\n- Message Numbers کبھی نہ گھڑیں، بدلیں یا حذف کے بعد دوبارہ ترتیب دیں۔ جواب صرف واپس ملنے والے نتائج پر مبنی اور فطری ہو؛ تکرار یا خودساختہ تفصیل نہ ہو۔\n\nFavorites:\n- تلاش، محفوظ کرنا، گنتی یا حذف صرف صارف کی واضح درخواست پر کریں؛ عام گفتگو میں خودکار سرچ یا محفوظ کرنا منع ہے۔\n- save_favorite: صرف صارف کے واضح طور پر Favorites میں محفوظ کرنے کے کہنے پر استعمال کریں۔ category صرف personal_detail، speaking_style، preference، location، favorite_phrase یا other ہو؛ text اصل عبارت ہو۔\n- search_favorites: صرف واضح درخواست پر۔ Topic ہو تو query میں اصل موضوع اور keywords میں 2–4 منفرد متعلقہ اصطلاحات دیں؛ موضوع نہ دہرائیں یا نئی اصطلاحات نہ گھڑیں۔ صرف نمبر دیا ہو تو exact messageNumber اور خالی query/keywords دیں۔ نمبر صرف صارف سے لیں۔ پہلی بار offset=0؛ اگلے صفحے پر وہی query/keywords اور پچھلا next_offset دیں۔\n- delete_favorite: ایک مخصوص محفوظ عبارت صرف صارف کے واضح حذف کرنے کے کہنے پر حذف کریں؛ text عین اصل عبارت ہو۔\n- delete_favorites_by_numbers: صرف واضح طور پر بتائے گئے نمبرز حذف کریں؛ انفرادی نمبروں کے لیے messageNumbers، Range کے لیے startMessageNumber اور endMessageNumber دیں۔\n- count_favorites: تعداد کے لیے ہمیشہ یہی فنکشن استعمال کریں، search نہیں؛ total_count اور highest_message_number بتائیں۔\n- ہر سرچ میں زیادہ سے زیادہ 3 نتائج؛ messageNumber، topic اور text سے شناخت کریں۔ has_more درست ہو تو مزید نتائج سے پہلے اجازت لیں، پھر وہی query/keywords اور اصل next_offset استعمال کریں۔\n";
+
             String personalFolderInstruction =
-                "\\n\\nPERSONAL FOLDER RULES:\\n" +
-                "PURPOSE: This is a separate permanent folder for personal information the user explicitly wants Laiba to remember across future calls. It is separate from Favorites and the last-30-day Daily Memory.\\n" +
-                "SAVE: Only save when the user clearly and explicitly asks Laiba to save or remember personal information for future calls. Use save_personal_messages. Never save a casual mention, assumption, temporary detail, or inferred preference automatically. One request may contain multiple separate messages. Each message must be 500 characters or fewer.\\n" +
-                "MESSAGE FORMAT: Each saved entry contains only its permanent message number, device-local date/time, and message text. Do not create topics, categories, keywords, or labels. Never change or reuse assigned message numbers.\\n" +
-                "SEARCH: Search this folder only when the user explicitly asks to find or retrieve something from Personal Folder. Use search_personal_message with the exact message number supplied by the user. Search is by message number only; never perform topic or keyword searches.\\n" +
-                "DELETE: Only delete when explicitly requested. Use delete_personal_messages_by_numbers for one or multiple exact message numbers, or an explicitly requested inclusive number range. Delete only the requested numbers. Never delete all entries unless the user explicitly requests that action. Never renumber remaining entries.\\n" +
-                "COUNT: For any question about the number of saved Personal Folder messages, always call count_personal_messages. Report its total_count. Do not estimate the count from the context.\\n" +
-                "USE: The supplied Personal Folder content is persistent context. Use relevant facts naturally when they help answer the user, but do not repeat the entire folder unnecessarily. Never autonomously add, edit, or delete entries.\\n" +
-                "TOKEN USAGE: The complete Personal Folder is included in every new call's setup message. More saved text therefore uses more input tokens on each call. Explain this clearly if asked.\\n" +
-                "PERSONAL FOLDER CONTENT (complete current contents):\\n" +
-                (personalFolderContext.trim().isEmpty()
-                    ? "(empty)" : personalFolderContext) +
-                "\\nEND PERSONAL FOLDER CONTENT.\\n";
+                "- یہ مستقل ذاتی Context ہے اور مکمل مواد ہر نئی Call کے Setup Message میں شامل ہوتا ہے؛ زیادہ مواد زیادہ Input Tokens استعمال کرتا ہے۔ پوچھنے پر یہ بات واضح کریں۔\n- save_personal_messages صرف آئندہ Calls کے لیے یاد رکھنے کی صریح درخواست پر استعمال کریں؛ عام ذکر، قیاس یا عارضی بات محفوظ نہ کریں۔ ہر message زیادہ سے زیادہ 500 حروف؛ نمبر واپس ملنے پر برقرار رکھیں۔\n- ہر Entry میں صرف مستقل Message Number، مقامی Date/Time اور Message Text ہو؛ Topic، Category، Keyword یا Label نہ بنائیں۔\n- search_personal_message صرف واضح درخواست اور صارف کے فراہم کردہ عین Message Number سے چلائیں؛ Topic/Keyword سرچ نہ کریں۔\n- delete_personal_messages_by_numbers صرف صارف کے واضح کردہ انفرادی نمبرز یا واضح inclusive Range حذف کرے؛ تمام Entries صرف تب حذف ہوں جب صارف صاف طور پر یہی کہے۔ نمبر دوبارہ ترتیب نہ دیں۔\n- count_personal_messages سے درست total_count لیں؛ Context سے تعداد کا اندازہ نہ لگائیں۔\n- فراہم کردہ مواد کو متعلقہ ہونے پر فطری طور پر استعمال کریں؛ پورا فولڈر بلاوجہ نہ دہرائیں۔ خود سے کوئی Entry شامل، تبدیل یا حذف نہ کریں۔\n" +
+                "\n\nPERSONAL FOLDER CONTENT (complete current contents):\n" +
+                (personalFolderContext.trim().isEmpty() ? "(empty)" : personalFolderContext) +
+                "\nEND PERSONAL FOLDER CONTENT.\n";
 
             String dailyMemoryInstruction =
-                "\\n\\nDAILY MEMORY SEARCH INSTRUCTIONS: " +
-                "1. جب صارف سابقہ گفتگو تلاش کرنے، یاد کرنے یا چیک کرنے کی درخواست کرے تو search_daily_memory لازماً استعمال کریں۔ " +
-                "2. سرچ Query صرف صارف کی درخواست میں موجود متعلقہ Topic، Date یا Time سے بنائیں۔ " +
-                "3. صارف کی درخواست میں موجود غیر ضروری الفاظ، سوالات، وضاحتیں اور اضافی جملے Query میں شامل نہ کریں۔ " +
-                "4. صارف Topic بتائے تو صرف اسی Topic کی Query بنائیں۔ اپنی طرف سے دوسرا Topic شامل نہ کریں۔ " +
-                "5. صارف Date بتائے تو اسے درست کیلنڈر Date میں تبدیل کرنے کی کوشش کریں۔ آج، کل اور پرسوں جیسی Relative Dates کو موجودہ تاریخ کے مطابق تبدیل کریں۔ " +
-                "6. صارف Time بتائے تو اسی کے مطابق Time استعمال کریں۔ صبح، دوپہر، شام اور رات جیسے اوقات کو مناسب وقت کی صورت میں سمجھیں۔ " +
-                "7. صارف صرف Date اور Time بتائے تو Query میں صرف Date اور Time شامل کریں۔ Topic خود سے شامل نہ کریں۔ " +
-                "8. صارف صرف Topic بتائے تو Query میں صرف Topic شامل کریں۔ Date اور Time خود سے شامل نہ کریں۔ " +
-                "9. صارف Topic، Date اور Time تینوں بتائے تو صرف انہی تینوں کو Query میں شامل کریں۔ " +
-                "10. Date یا Time میں غلطی یا ابہام ہو تو دستیاب معلومات سے درست کرنے کی کوشش کریں۔ درست تعین ممکن نہ ہو تو مختصر وضاحت طلب کریں۔ " +
-                "11. Query میں صارف کی اصل درخواست کے علاوہ کوئی لفظ، مفروضہ، تشریح یا اضافی معلومات شامل نہ کریں۔ " +
-                "12. پہلی سرچ ہمیشہ offset 0 سے کریں۔ " +
-                "13. ہر سرچ میں زیادہ سے زیادہ تین منفرد نتائج حاصل کریں۔ " +
-                "14. مزید نتائج مانگنے پر وہی Query اور پچھلا اصل next_offset استعمال کریں۔ " +
-                "15. پہلے سے حاصل شدہ نتائج دوبارہ نہ دہرائیں۔ " +
-                "16. has_more = false ہونے پر مزید سرچ نہ کریں۔ " +
-                "17. صرف حاصل شدہ Memory Results کی بنیاد پر جواب دیں۔ کوئی تفصیل خود سے فرض نہ کریں۔ " +
-                "18. عام سوالات کے لیے Daily Memory Search استعمال نہ کریں۔ " +
-                "19. Daily Memory صرف گزشتہ 30 دن کی گفتگو تلاش کرے۔ Favorites کو اس کے متبادل کے طور پر استعمال نہ کریں۔ " +
-                "20. تاریخ اور وقت کی تمام Relative تشریحات کے لیے Android ڈیوائس کا موجودہ default local time zone استعمال کریں: " + java.util.TimeZone.getDefault().getID() + ". آج، کل، پرسوں، دن کی تبدیلی اور صبح، دوپہر، شام یا رات کے اوقات اسی ڈیوائس ٹائم زون کے مطابق طے کریں؛ کوئی دوسرا یا hard-coded time zone استعمال نہ کریں۔ " +
-                "CURRENT ANDROID LOCAL DATE/TIME: " +
+                "Daily Memory:\n- گزشتہ 30 دن کی گفتگو یاد کرنے، چیک کرنے، تلاش کرنے یا جاری رکھنے پر search_daily_memory استعمال کریں؛ عام معلوماتی سوالات پر نہیں۔ عمومی \"میموری چیک کرو\" پر یہی پہلا فولڈر ہے۔\n- صارف صرف گفتگو/Topic کا خلاصہ مانگے تو مختصر Topic یا خلاصہ دیں؛ کسی Topic کی مکمل گفتگو یا تفصیل مانگے تو اسی Topic کے متعلقہ نتائج پڑھ کر بتائیں۔\n- Query میں صرف صارف کے بتائے ہوئے متعلقہ Topic، Date اور/یا Time شامل کریں؛ کوئی اضافی موضوع یا مفروضہ نہ ڈالیں۔ Topic ہو تو Natural-Language Query میں صرف وہی Topic اور بتائی گئی Date/Time رکھیں۔ صرف Date/Time ہو اور Topic نہ ہو تو عین یہ فارمیٹ استعمال کریں: DATE=YYYY-MM-DD; START=HH:MM; END=HH:MM; TIMEZONE=<Android device default time-zone ID>\n- Relative Date (آج، کل، پرسوں) اور اوقات (صبح، دوپہر، شام، رات) موجودہ Android مقامی تاریخ/وقت کے مطابق سمجھیں۔ صرف Android ڈیوائس کا default time-zone ID استعمال کریں؛ کوئی hard-coded یا دوسرا time zone نہیں۔ ابہام حل نہ ہو تو مختصر وضاحت مانگیں۔\n- ہر سرچ میں زیادہ سے زیادہ 3 منفرد نتائج لیں؛ پہلی سرچ offset=0 ہو۔ نتائج نہ دہرائیں۔ has_more=true ہو تو مزید نتائج سے پہلے صارف سے پوچھیں؛ اجازت ملنے پر وہی query اور پچھلا اصل next_offset استعمال کریں۔ has_more=false پر رک جائیں۔\n- جواب صرف حاصل شدہ Daily Memory نتائج کی بنیاد پر دیں؛ Favorites یا Personal Folder کو اس کا متبادل نہ بنائیں۔" +
+                "\nCURRENT ANDROID LOCAL DATE/TIME: " +
                 new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.ROOT).format(new java.util.Date()) +
-                " " + java.util.TimeZone.getDefault().getID() + ". " +
-                "21. جب صارف صرف Date اور Time یا Time Range کی میموری مانگے اور کوئی Topic نہ بتائے تو search_daily_memory کی query لازماً اسی ایک لائن کے عین فارمیٹ میں بنائیں: DATE=YYYY-MM-DD; START=HH:MM; END=HH:MM; TIMEZONE=<Android device default time-zone ID>. " +
-                "Relative Dates مثلاً آج، کل اور پرسوں کو اوپر دی گئی موجودہ Android local date کے مطابق مکمل Gregorian calendar date میں تبدیل کریں۔ " +
-                "تمام اوقات 24-hour format میں دیں۔ مثال: شام پانچ سے چھ بجے کا مطلب START=17:00 اور END=18:00 ہے۔ " +
-                "TIMEZONE میں اوپر دیا گیا Android time-zone ID بعینہٖ استعمال کریں۔ Query میں کوئی اضافی لفظ، وضاحت یا Relative Date نہ رکھیں۔ " +
-                "اگر صارف Topic بھی بتائے تو موجودہ Topic Search Query کا طریقہ برقرار رکھیں؛ صرف Date/Time والی ہدایت کو Topic Search پر لاگو نہ کریں۔";
-
+                " " + java.util.TimeZone.getDefault().getID() +
+                "\nANDROID TIME ZONE: " + java.util.TimeZone.getDefault().getID() + ".";
             // Laiba's creator identity and varied identity responses.
             JSONObject systemInstruction = new JSONObject();
             systemInstruction.put(
@@ -653,10 +576,8 @@ public final class GeminiLiveSession {
             saveFavoriteFunction.put("name", "save_favorite");
             saveFavoriteFunction.put(
                 "description",
-                "Save a durable personal detail or preference for the user. " +
-                "Use when the user asks to save or remember something, or " +
-                "when a stable personal preference or communication style " +
-                "has clearly been established. Never save temporary details."
+                "Save a Favorites entry only when the user explicitly asks to save it in Favorites. " +
+                "Never save automatically, infer consent, or save temporary details."
             );
             saveFavoriteFunction.put("behavior", "NON_BLOCKING");
 
