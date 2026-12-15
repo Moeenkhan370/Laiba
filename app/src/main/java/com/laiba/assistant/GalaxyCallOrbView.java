@@ -76,6 +76,7 @@ public final class GalaxyCallOrbView extends View {
     private final Paint waveGlowPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
 
     private final Path wavePath = new Path();
+    private final Path starPath = new Path();
     private final RectF ovalRect = new RectF();
     private final Random random = new Random();
     private final List<StarParticle> particles = new ArrayList<>();
@@ -367,11 +368,44 @@ public final class GalaxyCallOrbView extends View {
                 particlePaint.setStrokeCap(Paint.Cap.ROUND);
                 canvas.drawLine(x1, y1, x2, y2, particlePaint);
             } else {
-                canvas.drawCircle(x2, y2, p.size, particlePaint);
+                // Real pointed sparkle instead of a round dot.
+                drawSparkle(canvas, x2, y2, p.size * 2.5f, p.color, p.alpha, p.angle, false);
             }
         }
     }
 
+    /** Draw a crisp four/eight-point celestial star rather than a circular dot. */
+    private void drawSparkle(Canvas canvas, float x, float y, float size,
+                             int color, float alpha, float rotation, boolean eightPoint) {
+        float outer = Math.max(dp(2.2f), size);
+        float inner = outer * (eightPoint ? 0.22f : 0.16f);
+        float diagonal = outer * (eightPoint ? 0.48f : 0.34f);
+        starPath.reset();
+        starPath.moveTo(0f, -outer);
+        starPath.quadTo(-inner * 0.42f, -inner * 0.42f, -diagonal, -diagonal);
+        starPath.quadTo(-inner * 0.42f, -inner * 0.42f, -outer, 0f);
+        starPath.quadTo(-inner * 0.42f, inner * 0.42f, -diagonal, diagonal);
+        starPath.quadTo(-inner * 0.42f, inner * 0.42f, 0f, outer);
+        starPath.quadTo(inner * 0.42f, inner * 0.42f, diagonal, diagonal);
+        starPath.quadTo(inner * 0.42f, inner * 0.42f, outer, 0f);
+        starPath.quadTo(inner * 0.42f, -inner * 0.42f, diagonal, -diagonal);
+        starPath.close();
+        canvas.save();
+        canvas.translate(x, y);
+        canvas.rotate(rotation * 57.29578f);
+        particlePaint.setStyle(Paint.Style.FILL);
+        particlePaint.setColor(adjustAlpha(color, alpha * 0.30f));
+        canvas.drawCircle(0f, 0f, outer * 1.45f, particlePaint);
+        particlePaint.setColor(adjustAlpha(color, alpha));
+        canvas.drawPath(starPath, particlePaint);
+        if (eightPoint) {
+            particlePaint.setColor(adjustAlpha(Color.WHITE, alpha * 0.82f));
+            particlePaint.setStrokeWidth(Math.max(dp(0.65f), outer * 0.075f));
+            particlePaint.setStrokeCap(Paint.Cap.ROUND);
+            canvas.drawLine(0f, -outer * 1.22f, 0f, outer * 1.22f, particlePaint);
+        }
+        canvas.restore();
+    }
     private void drawOrbitRings(Canvas canvas, float cx, float cy,
                                 float radius) {
         drawSingleRing(canvas, cx, cy, radius * 1.62f,
@@ -445,8 +479,8 @@ public final class GalaxyCallOrbView extends View {
             float distance = radius * star.radiusRatio;
             float sx = (float) Math.cos(star.angle) * distance;
             float sy = (float) Math.sin(star.angle) * distance * 0.78f;
-            particlePaint.setColor(adjustAlpha(star.color, 0.85f));
-            canvas.drawCircle(sx, sy, star.size, particlePaint);
+            float twinkle = 0.58f + 0.42f * (0.5f + 0.5f * (float) Math.sin(wavePhase * 1.35f + star.angle * 2.7f));
+            drawSparkle(canvas, sx, sy, star.size * 2.8f, star.color, twinkle, star.angle, star.size > dp(2.7f));
         }
 
         canvas.restore();
