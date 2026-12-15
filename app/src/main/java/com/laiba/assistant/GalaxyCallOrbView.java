@@ -140,7 +140,6 @@ public final class GalaxyCallOrbView extends View {
 
     private void seedInitialParticles() {
         particles.clear();
-        for (int i = 0; i < 65; i++) spawnParticle(true);
     }
 
     private void spawnParticle(boolean randomInitialDistance) {
@@ -445,8 +444,8 @@ public final class GalaxyCallOrbView extends View {
         // Two continuous, gently curved spiral arms replace the old stack
         // of short elliptical arcs and scattered decorative star stickers.
         canvas.rotate(rotationAngle * 0.72f);
-        drawSpiralArm(radius, 0f, ringShaders[1]);
-        drawSpiralArm(radius, (float) Math.PI, ringShaders[2]);
+        drawSpiralArm(canvas, radius, 0f, ringShaders[1]);
+        drawSpiralArm(canvas, radius, (float) Math.PI, ringShaders[2]);
         canvas.restore();
 
         // A small cool-toned galactic nucleus, not a moon-like white disc.
@@ -465,7 +464,7 @@ public final class GalaxyCallOrbView extends View {
         canvas.restore();
     }
 
-    private void drawSpiralArm(float radius, float phase, Shader shader) {
+    private void drawSpiralArm(Canvas canvas, float radius, float phase, Shader shader) {
         spiralPath.reset();
         final int steps = 120;
         final float turns = 2.15f;
