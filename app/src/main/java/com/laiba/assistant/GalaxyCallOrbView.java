@@ -180,13 +180,13 @@ public final class GalaxyCallOrbView extends View {
                 float a = galaxyRandom.nextFloat() * (float) (Math.PI * 2.0);
                 float r = (float) Math.sqrt(galaxyRandom.nextFloat()) * 0.88f;
                 x = (float) Math.cos(a) * r * 2.0f;
-                y = (float) Math.sin(a) * r * 0.92f;
+                y = (float) Math.sin(a) * r * 0.68f;
             } else {
                 x = (float) Math.cos(angle) * radius * 2.0f;
-                y = (float) Math.sin(angle) * radius * 0.92f;
+                y = (float) Math.sin(angle) * radius * 0.68f;
             }
             x += (galaxyRandom.nextFloat() - 0.5f) * 0.12f;
-            y += (galaxyRandom.nextFloat() - 0.5f) * 0.10f;
+            y += (galaxyRandom.nextFloat() - 0.5f) * 0.07f;
             galaxyStarX[i] = x;
             galaxyStarY[i] = y;
             galaxyStarSize[i] = 0.55f + galaxyRandom.nextFloat() * 1.65f;
@@ -495,7 +495,7 @@ public final class GalaxyCallOrbView extends View {
         canvas.rotate(rotationAngle);
 
         float halfWidth = radius * 2.12f;
-        float halfHeight = radius * 0.98f;
+        float halfHeight = radius * 0.76f;
 
         // Soft, localized galactic haze — it does not cover the screen.
         glowPaint.setShader(ambientShader);
@@ -528,6 +528,7 @@ public final class GalaxyCallOrbView extends View {
         corePaint.setShader(centerShader);
         canvas.drawCircle(0f, 0f, radius * 0.34f, corePaint);
         corePaint.setShader(null);
+        corePaint.setColor(Color.WHITE);
         canvas.drawCircle(0f, 0f, radius * 0.075f, corePaint);
 
         canvas.restore();
