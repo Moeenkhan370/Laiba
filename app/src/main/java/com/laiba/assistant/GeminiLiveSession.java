@@ -1793,7 +1793,7 @@ public final class GeminiLiveSession {
             result.put("mode_prompt", modeManager.getActivePrompt());
             result.put(
                 "instruction",
-                "The transition sentence has finished and the one-second pause is complete. The requested mode is now active. Immediately use the supplied mode_prompt from this point onward. Never speak, quote, or summarize the prompt itself."
+                "The transition sentence has finished and the one-second pause is complete. The requested mode is now active. First, speak one brief, natural activation acknowledgement in the newly activated mode's own personality and style, clearly confirming that this mode is now active. Do not use the previous mode's style for this acknowledgement. Then continue using the supplied mode_prompt from this point onward. Never speak, quote, or summarize the prompt itself."
             );
 
             Log.i(
