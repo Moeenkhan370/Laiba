@@ -50,14 +50,40 @@ float fbm(vec2 p) {
 void main(void) {
     vec2 uv = gl_FragCoord.xy / resolution.xy;
 
-    vec2 p = uv - 0.5;
-    p.x *= resolution.x / resolution.y;
+    // Match the Canvas Galaxy center while keeping the orb circular
+    // and the same physical size on portrait and landscape screens.
+    float minDimension = min(resolution.x, resolution.y);
+    vec2 p = uv - vec2(0.5, 0.56);
+    p *= resolution / minDimension;
 
     float t = time;
     float audio = clamp(audioLevel * 3.8, 0.0, 1.0);
     float radius = length(p);
 
     vec3 color = vec3(0.003, 0.006, 0.018);
+
+    // A slow, drifting nebula and tiny moving stars animate the full
+    // background without adding a second rendering engine.
+    vec2 nebulaUv = uv * vec2(7.0, 12.0)
+            + vec2(t * 0.018, -t * 0.024);
+    float nebulaA = noise(nebulaUv);
+    float nebulaB = noise(nebulaUv * 1.73
+            + vec2(-t * 0.013, t * 0.019));
+    float nebulaFlow = smoothstep(0.34, 0.82,
+            nebulaA * 0.62 + nebulaB * 0.38);
+    color += vec3(0.006, 0.025, 0.075) * nebulaFlow;
+
+    vec2 starGrid = uv * vec2(115.0, 205.0)
+            + vec2(t * 0.22, -t * 0.34);
+    vec2 starCell = floor(starGrid);
+    float starSeed = hash(starCell);
+    float starShape = 1.0 - smoothstep(0.018, 0.075,
+            length(fract(starGrid) - 0.5));
+    float starTwinkle = 0.55 + 0.45
+            * sin(t * (1.1 + starSeed * 2.4) + starSeed * 31.0);
+    float movingStars = step(0.994, starSeed)
+            * starShape * starTwinkle;
+    color += vec3(0.30, 0.58, 1.0) * movingStars * 0.72;
 
     float halo = exp(-radius * 5.5);
     color += vec3(0.005, 0.035, 0.12) * halo * 0.5;
