@@ -1017,6 +1017,12 @@ public final class GeminiLiveSession {
                                 ModeManager.Mode selectedMode =
                                     ModeManager.Mode.valueOf(requestedMode);
 
+                                if (!modeManager.consumeExplicitModeSwitchRequest(selectedMode)) {
+                                    throw new IllegalArgumentException(
+                                        "No explicit mode-switch command was found in the latest user utterance. Keep the current mode active."
+                                    );
+                                }
+
                                 if (!args.has("permanent") || args.isNull("permanent")) {
                                     throw new IllegalArgumentException(
                                         "The permanent flag is required for every mode switch"
