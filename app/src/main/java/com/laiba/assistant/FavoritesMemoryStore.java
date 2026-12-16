@@ -85,6 +85,7 @@ public final class FavoritesMemoryStore {
         item.put("text", cleanText);
         item.put("savedAt", System.currentTimeMillis());
         entries.put(item);
+        lastAssignedMessageNumber = nextMessageNumber;
 
         writeEntries(entries);
 
