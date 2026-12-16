@@ -1671,6 +1671,13 @@ public class MainActivity extends Activity {
                                         return;
                                     }
                                     modelSpeaking = true;
+                                    LaibaOrbTextureView shaderOrb =
+                                        laibaOrbTextureView;
+                                    if (shaderOrb != null) {
+                                        // Keep the shader pulse active for the
+                                        // full duration of actual speaker playback.
+                                        shaderOrb.setAudioLevel(0.35f);
+                                    }
                                     setConversationState(STATE_SPEAKING);
                                 });
                             }
@@ -1683,6 +1690,11 @@ public class MainActivity extends Activity {
                                         return;
                                     }
                                     modelSpeaking = false;
+                                    LaibaOrbTextureView shaderOrb =
+                                        laibaOrbTextureView;
+                                    if (shaderOrb != null) {
+                                        shaderOrb.setAudioLevel(0f);
+                                    }
                                     GeminiLiveSession currentSession =
                                         sessionHolder[0];
                                     if (currentSession != null) {
@@ -1791,11 +1803,9 @@ public class MainActivity extends Activity {
                     if (orb != null) {
                         orb.setAudioLevel(visualLevel);
                     }
-                    LaibaOrbTextureView shaderOrb = laibaOrbTextureView;
-                    if (shaderOrb != null) {
-                        shaderOrb.setAudioLevel(visualLevel);
-                    }
-
+                    // Shader animation follows actual AudioTrack playback
+                    // through onPlaybackStarted/onPlaybackDrained, not the
+                    // faster incoming PCM delivery rate.
                     sessionHolder[0].onAudioPlaybackQueued();
                     output.enqueue(pcmData);
 
