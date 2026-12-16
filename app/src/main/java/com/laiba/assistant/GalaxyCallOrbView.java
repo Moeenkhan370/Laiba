@@ -227,9 +227,10 @@ public final class GalaxyCallOrbView extends View {
                 || currentState == CallState.SEARCHING) ? dp(155f) : dp(85f);
         float speed = baseSpeed * (0.55f + random.nextFloat() * 1.2f)
                 * (0.6f + smoothAudioLevel * 1.1f);
+        // Begin particles just below the orb so their source is visible.
         float distance = randomInitialDistance
-                ? dp(55f + random.nextFloat() * 115f)
-                : dp(48f + random.nextFloat() * 42f);
+                ? dp(random.nextFloat() * 14f)
+                : dp(random.nextFloat() * 10f);
         float size = dp(1.4f + random.nextFloat() * 3f);
         int[] colors = palette();
         int color = colors[random.nextInt(colors.length)];
@@ -406,14 +407,18 @@ public final class GalaxyCallOrbView extends View {
     private void drawStarParticles(Canvas canvas, float cx, float cy) {
         if (currentState != CallState.SPEAKING) return;
 
+        // The shader orb is centered at 44% of the screen height and
+        // has a radius of 28% of its square TextureView size.
+        float originY = cy + Math.min(getWidth(), getHeight()) * 0.28f;
+
         for (StarParticle p : particles) {
             float x = cx + (float) Math.cos(p.angle) * p.distance;
-            float y = cy + (float) Math.sin(p.angle) * p.distance;
+            float y = originY + (float) Math.sin(p.angle) * p.distance;
             if (p.ray) {
                 float rayLength = dp(10f + smoothAudioLevel * 25f);
                 float prior = Math.max(0f, p.distance - rayLength);
                 float x1 = cx + (float) Math.cos(p.angle) * prior;
-                float y1 = cy + (float) Math.sin(p.angle) * prior;
+                float y1 = originY + (float) Math.sin(p.angle) * prior;
                 particlePaint.setColor(adjustAlpha(p.color, p.alpha * 0.82f));
                 particlePaint.setStrokeWidth(Math.max(dp(0.8f), p.size * 0.48f));
                 particlePaint.setStrokeCap(Paint.Cap.ROUND);

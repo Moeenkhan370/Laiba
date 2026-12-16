@@ -62,7 +62,10 @@ void main(void) {
     float halo = exp(-radius * 5.5);
     color += vec3(0.005, 0.035, 0.12) * halo * 0.5;
 
-    float orbRadius = ORB_RADIUS * (1.0 + audio * 0.10);
+    // Keep the orb gently breathing for the entire live session, even
+    // between PCM callbacks; microphone/speaker amplitude adds to the pulse.
+    float breathing = 0.035 * sin(t * 2.8);
+    float orbRadius = ORB_RADIUS * (1.0 + breathing + audio * 0.10);
     float orb = 1.0 - smoothstep(
         orbRadius - 0.004,
         orbRadius + 0.004,
