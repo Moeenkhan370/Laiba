@@ -73,6 +73,7 @@ public final class GalaxyCallOrbView extends View {
     private final RectF ovalRect = new RectF();
     private final Random random = new Random();
     private final List<StarParticle> particles = new ArrayList<>();
+    private final Paint ambientBackgroundPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
 
     // A fixed star catalogue forms the galaxy itself; stars are not drawn as
     // continuous spiral strokes. Coordinates are normalized to the current
@@ -325,6 +326,10 @@ public final class GalaxyCallOrbView extends View {
         float baseRadius = Math.min(width, height) * 0.17f;
         float orbRadius = baseRadius * (1f + smoothAudioLevel * 0.16f);
 
+        // Full-screen Canvas fallback keeps Call Mode visibly animated even
+        // before the GLSL TextureView's first frame or if EGL is unavailable.
+        drawAmbientBackground(canvas, width, height);
+
         // Preserve the original speaking-star particles as a transparent Canvas overlay.
         drawStarParticles(canvas, cx, cy);
 
@@ -333,6 +338,48 @@ public final class GalaxyCallOrbView extends View {
         ensureShaders(width, orbRadius, auraRadius);
         drawBottomWaveform(canvas, width, height,
                 cy + orbRadius * 2.35f);
+    }
+
+    private void drawAmbientBackground(Canvas canvas, int width, int height) {
+        float time = wavePhase;
+        float max = Math.max(width, height);
+
+        // Subtle drifting nebula clouds; translucent so the GLSL scene remains visible.
+        ambientBackgroundPaint.setStyle(Paint.Style.FILL);
+        ambientBackgroundPaint.setShader(new RadialGradient(
+                width * (0.24f + 0.035f * (float) Math.sin(time * 0.17f)),
+                height * (0.28f + 0.045f * (float) Math.cos(time * 0.13f)),
+                max * 0.62f,
+                new int[] {0x26305dff, 0x14201870, Color.TRANSPARENT},
+                new float[] {0f, 0.48f, 1f}, Shader.TileMode.CLAMP));
+        canvas.drawRect(0f, 0f, width, height, ambientBackgroundPaint);
+
+        ambientBackgroundPaint.setShader(new RadialGradient(
+                width * (0.78f + 0.04f * (float) Math.cos(time * 0.11f)),
+                height * (0.68f + 0.035f * (float) Math.sin(time * 0.15f)),
+                max * 0.55f,
+                new int[] {0x1d9b3cff, 0x102c1a78, Color.TRANSPARENT},
+                new float[] {0f, 0.5f, 1f}, Shader.TileMode.CLAMP));
+        canvas.drawRect(0f, 0f, width, height, ambientBackgroundPaint);
+        ambientBackgroundPaint.setShader(null);
+
+        // Deterministic star positions drift slowly across the entire display.
+        for (int i = 0; i < 150; i++) {
+            float baseX = ((i * 73) % 997) / 997f;
+            float baseY = ((i * 191 + 37) % 991) / 991f;
+            float speed = 0.0025f + (i % 7) * 0.00075f;
+            float x = baseX * width + (float) Math.sin(time * 0.12f + i) * dp(3f);
+            float y = (baseY * height + time * dp(12f) * speed * 18f)
+                    % (height + dp(2f));
+            float twinkle = 0.45f + 0.55f
+                    * (float) Math.sin(time * (0.45f + (i % 5) * 0.08f) + i * 1.7f);
+            int alpha = Math.max(18, Math.min(150,
+                    Math.round((0.25f + 0.75f * twinkle) * (i % 9 == 0 ? 145f : 78f))));
+            ambientBackgroundPaint.setColor(Color.argb(alpha,
+                    150 + (i % 3) * 35, 185 + (i % 2) * 35, 255));
+            float radius = dp(i % 13 == 0 ? 1.8f : 0.75f + (i % 4) * 0.18f);
+            canvas.drawCircle(x, y, radius, ambientBackgroundPaint);
+        }
     }
 
     private void ensureShaders(int width, float orbRadius, float auraRadius) {

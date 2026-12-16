@@ -35,6 +35,10 @@ public final class LaibaOrbTextureView extends TextureView
 
     public LaibaOrbTextureView(Context context) {
         super(context);
+        // Keep the Canvas Galaxy fallback visible until the first GL frame
+        // is presented, and if the device cannot create an EGL surface.
+        setOpaque(false);
+        setBackgroundColor(android.graphics.Color.TRANSPARENT);
         setSurfaceTextureListener(this);
         setFocusable(false);
     }
@@ -164,11 +168,11 @@ public final class LaibaOrbTextureView extends TextureView
                     EGL14.EGL_SURFACE_TYPE, EGL14.EGL_WINDOW_BIT,
                     EGL14.EGL_NONE
             };
-            EGLConfig[] configs = new EGLConfig[1];
+            EGLConfig[] configs = new EGLConfig[16];
             int[] count = new int[1];
             if (!EGL14.eglChooseConfig(display, configAttributes, 0,
-                    configs, 0, 1, count, 0) || count[0] == 0) {
-                throw new IllegalStateException("No GLES2 EGL config");
+                    configs, 0, configs.length, count, 0) || count[0] == 0) {
+                throw new IllegalStateException("No RGBA GLES2 window EGL config");
             }
 
             context = EGL14.eglCreateContext(display, configs[0],

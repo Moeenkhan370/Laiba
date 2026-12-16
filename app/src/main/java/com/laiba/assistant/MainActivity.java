@@ -1069,6 +1069,11 @@ public class MainActivity extends Activity {
         root.addView(page, new FrameLayout.LayoutParams(-1, -1));
         setContentView(root);
 
+        // Start the visual scene as soon as Call Mode opens. The renderer
+        // remains enabled until stopListening() handles call end/drop.
+        galaxyCallOrbView.setAnimationEnabled(true);
+        laibaOrbTextureView.setAnimationEnabled(true);
+
         TextView exitArrow = createBackButton();
         exitArrow.setText("←");
         exitArrow.setTextSize(21);
