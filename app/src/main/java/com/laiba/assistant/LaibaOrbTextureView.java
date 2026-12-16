@@ -22,8 +22,8 @@ public final class LaibaOrbTextureView extends TextureView
 
     private static final String TAG = "LaibaOrbRenderer";
     private static final String VERTEX_SHADER =
-            "attribute vec2 aPosition;\\n" +
-            "void main() { gl_Position = vec4(aPosition, 0.0, 1.0); }\\n";
+            "attribute vec2 aPosition;\n" +
+            "void main() { gl_Position = vec4(aPosition, 0.0, 1.0); }\n";
 
     private volatile boolean rendering;
     private volatile float audioLevel;
