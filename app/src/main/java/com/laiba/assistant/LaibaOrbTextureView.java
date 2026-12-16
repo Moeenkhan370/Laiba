@@ -236,6 +236,7 @@ public final class LaibaOrbTextureView extends TextureView
 
             int resolution = GLES20.glGetUniformLocation(program, "resolution");
             int time = GLES20.glGetUniformLocation(program, "time");
+            int orbTimeLocation = GLES20.glGetUniformLocation(program, "orbTime");
             int audio = GLES20.glGetUniformLocation(program, "audioLevel");
             int visual = GLES20.glGetUniformLocation(program, "visualState");
 
@@ -278,10 +279,12 @@ public final class LaibaOrbTextureView extends TextureView
                             * Math.min(1f, delta * response);
 
                     GLES20.glUniform2f(resolution, width, height);
-                    float shaderTime = motionEnabled
+                    float shaderTime = (now - start) / 1_000_000_000f;
+                    float orbTime = motionEnabled
                             ? (now - motionStartNanos) / 1_000_000_000f
                             : frozenShaderTime;
                     GLES20.glUniform1f(time, shaderTime);
+                    GLES20.glUniform1f(orbTimeLocation, orbTime);
                     GLES20.glUniform1f(audio, smoothedAudio);
                     GLES20.glUniform1f(visual, visualState);
                     GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4);

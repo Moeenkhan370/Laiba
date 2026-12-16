@@ -6,6 +6,7 @@ precision mediump float;
 
 uniform vec2 resolution;
 uniform float time;
+uniform float orbTime;
 uniform float audioLevel;
 uniform float visualState;
 
@@ -58,6 +59,7 @@ void main(void) {
     p *= resolution / minDimension;
 
     float t = time;
+    float orbT = orbTime;
     float audio = clamp(audioLevel * 3.8, 0.0, 1.0);
     float state = clamp(floor(visualState + 0.5), 0.0, 3.0);
     float stateMotion = (state == 1.0 || state == 2.0) ? 1.35
@@ -95,10 +97,10 @@ void main(void) {
     // Internal fluid motion continues independently, but the outer orb
     // only breathes while real microphone/speaker audio is active.
     float audioActivity = smoothstep(0.12, 0.42, audio);
-    float statePulse = state == 1.0 ? 0.035 * sin(t * 2.6)
-            : (state == 2.0 ? 0.045 * sin(t * 4.0) : 0.0);
-    float breathing = (0.075 * sin(t * 5.0)
-            + 0.025 * sin(t * 8.2 + 0.6)) * audioActivity;
+    float statePulse = state == 1.0 ? 0.035 * sin(orbT * 2.6)
+            : (state == 2.0 ? 0.045 * sin(orbT * 4.0) : 0.0);
+    float breathing = (0.075 * sin(orbT * 5.0)
+            + 0.025 * sin(orbT * 8.2 + 0.6)) * audioActivity;
     float orbRadius = ORB_RADIUS * (1.0 + statePulse + breathing
             + audio * 0.20 * audioActivity);
     float orb = 1.0 - smoothstep(
@@ -111,26 +113,26 @@ void main(void) {
     float r = length(q);
     float angle = atan(q.y, q.x);
 
-    float rotation = angle + t * ROTATION_SPEED * stateMotion;
+    float rotation = angle + orbT * ROTATION_SPEED * stateMotion;
     vec2 flow = q * 3.0;
 
     flow += vec2(
-        sin(rotation * 2.0 + t * FLOW_SPEED),
-        cos(rotation * 3.0 - t * FLOW_SPEED)
+        sin(rotation * 2.0 + orbT * FLOW_SPEED),
+        cos(rotation * 3.0 - orbT * FLOW_SPEED)
     ) * 0.35;
 
-    flow += vec2(sin(t * 0.3), cos(t * 0.25));
+    flow += vec2(sin(orbT * 0.3), cos(orbT * 0.25));
 
     float n1 = fbm(
-        flow * 2.0 + vec2(t * 0.35, -t * 0.25)
+        flow * 2.0 + vec2(orbT * 0.35, -orbT * 0.25)
     );
 
     float n2 = fbm(
-        flow * 3.2 - vec2(t * 0.2, t * 0.4)
+        flow * 3.2 - vec2(orbT * 0.2, orbT * 0.4)
     );
 
     float waves = sin(
-        rotation * 3.0 + n1 * 8.0 + t * FLOW_SPEED * 2.0
+        rotation * 3.0 + n1 * 8.0 + orbT * FLOW_SPEED * 2.0
     );
 
     float fluid = n1 * 0.55 + n2 * 0.25 + waves * 0.20;
