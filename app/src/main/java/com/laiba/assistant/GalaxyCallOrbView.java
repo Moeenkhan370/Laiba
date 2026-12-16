@@ -227,10 +227,9 @@ public final class GalaxyCallOrbView extends View {
                 || currentState == CallState.SEARCHING) ? dp(155f) : dp(85f);
         float speed = baseSpeed * (0.55f + random.nextFloat() * 1.2f)
                 * (0.6f + smoothAudioLevel * 1.1f);
-        // Begin particles just below the orb so their source is visible.
-        float distance = randomInitialDistance
-                ? dp(random.nextFloat() * 14f)
-                : dp(random.nextFloat() * 10f);
+        // Start particles inside the orb; the orb masks them until
+        // they emerge naturally beyond its outer edge.
+        float distance = dp(random.nextFloat() * 2f);
         float size = dp(1.4f + random.nextFloat() * 3f);
         int[] colors = palette();
         int color = colors[random.nextInt(colors.length)];
@@ -407,18 +406,23 @@ public final class GalaxyCallOrbView extends View {
     private void drawStarParticles(Canvas canvas, float cx, float cy) {
         if (currentState != CallState.SPEAKING) return;
 
-        // The shader orb is centered at 44% of the screen height and
-        // has a radius of 28% of its square TextureView size.
-        float originY = cy + Math.min(getWidth(), getHeight()) * 0.28f;
+        // Particles originate at the orb center, behind its visible surface.
+        // Mask the orb itself so stars appear only after emerging past its edge.
+        float orbRadius = Math.min(getWidth(), getHeight()) * 0.32f;
+        Path orbMask = new Path();
+        orbMask.addCircle(cx, cy, orbRadius, Path.Direction.CW);
+
+        canvas.save();
+        canvas.clipPath(orbMask, android.graphics.Region.Op.DIFFERENCE);
 
         for (StarParticle p : particles) {
             float x = cx + (float) Math.cos(p.angle) * p.distance;
-            float y = originY + (float) Math.sin(p.angle) * p.distance;
+            float y = cy + (float) Math.sin(p.angle) * p.distance;
             if (p.ray) {
                 float rayLength = dp(10f + smoothAudioLevel * 25f);
                 float prior = Math.max(0f, p.distance - rayLength);
                 float x1 = cx + (float) Math.cos(p.angle) * prior;
-                float y1 = originY + (float) Math.sin(p.angle) * prior;
+                float y1 = cy + (float) Math.sin(p.angle) * prior;
                 particlePaint.setColor(adjustAlpha(p.color, p.alpha * 0.82f));
                 particlePaint.setStrokeWidth(Math.max(dp(0.8f), p.size * 0.48f));
                 particlePaint.setStrokeCap(Paint.Cap.ROUND);
@@ -428,6 +432,7 @@ public final class GalaxyCallOrbView extends View {
                         p.color, p.alpha, p.angle, false);
             }
         }
+        canvas.restore();
     }
 
     /** Draw a crisp four/eight-point celestial star rather than a circular dot. */
