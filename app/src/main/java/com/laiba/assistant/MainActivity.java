@@ -1054,11 +1054,15 @@ public class MainActivity extends Activity {
         // Render the animated GLSL nebula across the entire Call Mode
         // background, with the existing Canvas Galaxy orb above it.
         laibaOrbTextureView = new LaibaOrbTextureView(this);
+        // Enable before attachment: its SurfaceTexture callback starts EGL
+        // only after Android has created the native window surface.
+        laibaOrbTextureView.setAnimationEnabled(true);
         root.addView(laibaOrbTextureView,
             new FrameLayout.LayoutParams(-1, -1));
 
         // Keep the existing Canvas particle view above the shader.
         galaxyCallOrbView = new GalaxyCallOrbView(this);
+        galaxyCallOrbView.setAnimationEnabled(true);
         root.addView(galaxyCallOrbView,
             new FrameLayout.LayoutParams(-1, -1));
         positionLaibaOrb();
@@ -1068,11 +1072,6 @@ public class MainActivity extends Activity {
         page.setGravity(Gravity.CENTER);
         root.addView(page, new FrameLayout.LayoutParams(-1, -1));
         setContentView(root);
-
-        // Start the visual scene as soon as Call Mode opens. The renderer
-        // remains enabled until stopListening() handles call end/drop.
-        galaxyCallOrbView.setAnimationEnabled(true);
-        laibaOrbTextureView.setAnimationEnabled(true);
 
         TextView exitArrow = createBackButton();
         exitArrow.setText("←");
