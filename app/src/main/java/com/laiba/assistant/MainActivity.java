@@ -1606,7 +1606,7 @@ public class MainActivity extends Activity {
 
         LaibaOrbTextureView activeShaderOrb = laibaOrbTextureView;
         if (activeShaderOrb != null) {
-            activeShaderOrb.setAnimationEnabled(true);
+            activeShaderOrb.setMotionEnabled(true);
         }
 
         synchronized (conversationTranscriptLock) {
@@ -2158,7 +2158,7 @@ public class MainActivity extends Activity {
 
         LaibaOrbTextureView stoppedShaderOrb = laibaOrbTextureView;
         if (stoppedShaderOrb != null) {
-            stoppedShaderOrb.setAnimationEnabled(false);
+            stoppedShaderOrb.setMotionEnabled(false);
         }
 
         modelGenerating = false;

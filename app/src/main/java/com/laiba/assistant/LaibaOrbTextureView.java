@@ -27,6 +27,9 @@ public final class LaibaOrbTextureView extends TextureView
 
     private volatile boolean rendering;
     private volatile boolean animationEnabled;
+    private volatile boolean motionEnabled;
+    private volatile long motionStartNanos;
+    private volatile float frozenShaderTime;
     private volatile float audioLevel;
     private volatile int visualState = STATE_LISTENING;
 
@@ -54,6 +57,20 @@ public final class LaibaOrbTextureView extends TextureView
             state = STATE_LISTENING;
         }
         visualState = state;
+    }
+
+    // Keep EGL rendering alive while freezing all shader motion outside a call.
+    public synchronized void setMotionEnabled(boolean enabled) {
+        if (motionEnabled == enabled) return;
+
+        long now = System.nanoTime();
+        if (enabled) {
+            motionStartNanos = now - (long) (frozenShaderTime * 1_000_000_000L);
+        } else {
+            frozenShaderTime = Math.max(0f,
+                    (now - motionStartNanos) / 1_000_000_000f);
+        }
+        motionEnabled = enabled;
     }
 
     @Override
@@ -261,7 +278,10 @@ public final class LaibaOrbTextureView extends TextureView
                             * Math.min(1f, delta * response);
 
                     GLES20.glUniform2f(resolution, width, height);
-                    GLES20.glUniform1f(time, (now - start) / 1_000_000_000f);
+                    float shaderTime = motionEnabled
+                            ? (now - motionStartNanos) / 1_000_000_000f
+                            : frozenShaderTime;
+                    GLES20.glUniform1f(time, shaderTime);
                     GLES20.glUniform1f(audio, smoothedAudio);
                     GLES20.glUniform1f(visual, visualState);
                     GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4);
