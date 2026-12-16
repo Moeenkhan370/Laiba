@@ -28,6 +28,12 @@ public final class LaibaOrbTextureView extends TextureView
     private volatile boolean rendering;
     private volatile boolean animationEnabled;
     private volatile float audioLevel;
+    private volatile int visualState = STATE_LISTENING;
+
+    public static final int STATE_LISTENING = 0;
+    public static final int STATE_THINKING = 1;
+    public static final int STATE_SEARCHING = 2;
+    public static final int STATE_SPEAKING = 3;
     private volatile int surfaceWidth = 1;
     private volatile int surfaceHeight = 1;
     private volatile int generation;
@@ -41,6 +47,13 @@ public final class LaibaOrbTextureView extends TextureView
 
     public void setAudioLevel(float level) {
         audioLevel = Math.max(0f, Math.min(1f, level));
+    }
+
+    public void setVisualState(int state) {
+        if (state < STATE_LISTENING || state > STATE_SPEAKING) {
+            state = STATE_LISTENING;
+        }
+        visualState = state;
     }
 
     @Override
@@ -207,6 +220,7 @@ public final class LaibaOrbTextureView extends TextureView
             int resolution = GLES20.glGetUniformLocation(program, "resolution");
             int time = GLES20.glGetUniformLocation(program, "time");
             int audio = GLES20.glGetUniformLocation(program, "audioLevel");
+            int visual = GLES20.glGetUniformLocation(program, "visualState");
 
             float[] vertices = {-1f, -1f, 1f, -1f, -1f, 1f, 1f, 1f};
             FloatBuffer buffer = ByteBuffer.allocateDirect(vertices.length * 4)
@@ -249,6 +263,7 @@ public final class LaibaOrbTextureView extends TextureView
                     GLES20.glUniform2f(resolution, width, height);
                     GLES20.glUniform1f(time, (now - start) / 1_000_000_000f);
                     GLES20.glUniform1f(audio, smoothedAudio);
+                    GLES20.glUniform1f(visual, visualState);
                     GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4);
 
                     if (!EGL14.eglSwapBuffers(display, surface)) {

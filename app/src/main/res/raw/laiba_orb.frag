@@ -7,6 +7,7 @@ precision mediump float;
 uniform vec2 resolution;
 uniform float time;
 uniform float audioLevel;
+uniform float visualState;
 
 #define ORB_RADIUS 0.28
 #define ROTATION_SPEED 0.32
@@ -58,6 +59,9 @@ void main(void) {
 
     float t = time;
     float audio = clamp(audioLevel * 3.8, 0.0, 1.0);
+    float state = clamp(floor(visualState + 0.5), 0.0, 3.0);
+    float stateMotion = (state == 1.0 || state == 2.0) ? 1.35
+            : (state == 3.0 ? 1.12 : 1.0);
     float radius = length(p);
 
     vec3 color = vec3(0.003, 0.006, 0.018);
@@ -91,10 +95,12 @@ void main(void) {
     // Internal fluid motion continues independently, but the outer orb
     // only breathes while real microphone/speaker audio is active.
     float audioActivity = smoothstep(0.12, 0.42, audio);
+    float statePulse = state == 1.0 ? 0.035 * sin(t * 2.6)
+            : (state == 2.0 ? 0.045 * sin(t * 4.0) : 0.0);
     float breathing = (0.075 * sin(t * 5.0)
             + 0.025 * sin(t * 8.2 + 0.6)) * audioActivity;
-    float orbRadius = ORB_RADIUS
-            * (1.0 + breathing + audio * 0.20 * audioActivity);
+    float orbRadius = ORB_RADIUS * (1.0 + statePulse + breathing
+            + audio * 0.20 * audioActivity);
     float orb = 1.0 - smoothstep(
         orbRadius - 0.004,
         orbRadius + 0.004,
@@ -105,7 +111,7 @@ void main(void) {
     float r = length(q);
     float angle = atan(q.y, q.x);
 
-    float rotation = angle + t * ROTATION_SPEED;
+    float rotation = angle + t * ROTATION_SPEED * stateMotion;
     vec2 flow = q * 3.0;
 
     flow += vec2(
@@ -135,6 +141,19 @@ void main(void) {
     vec3 electricBlue = vec3(0.015, 0.32, 1.0);
     vec3 cyan = vec3(0.12, 0.78, 1.0);
     vec3 white = vec3(0.88, 0.96, 1.0);
+    if (state == 1.0) {
+        deepBlue = vec3(0.10, 0.015, 0.22);
+        electricBlue = vec3(0.55, 0.08, 0.95);
+        cyan = vec3(1.0, 0.22, 0.66);
+    } else if (state == 2.0) {
+        deepBlue = vec3(0.0, 0.12, 0.20);
+        electricBlue = vec3(0.0, 0.55, 0.95);
+        cyan = vec3(0.15, 1.0, 0.62);
+    } else if (state == 3.0) {
+        deepBlue = vec3(0.025, 0.025, 0.22);
+        electricBlue = vec3(0.12, 0.28, 1.0);
+        cyan = vec3(0.72, 0.35, 1.0);
+    }
 
     vec3 fluidColor = mix(
         deepBlue,
@@ -171,7 +190,11 @@ void main(void) {
     color = mix(color, fluidColor * lighting, orb);
 
     float glow = exp(-pow((radius - orbRadius) * 18.0, 2.0));
-    color += vec3(0.015, 0.16, 0.65) * glow * GLOW_POWER;
+    vec3 glowColor = state == 1.0 ? vec3(0.48, 0.08, 0.82)
+            : (state == 2.0 ? vec3(0.0, 0.58, 0.62)
+            : (state == 3.0 ? vec3(0.18, 0.12, 0.78)
+            : vec3(0.015, 0.16, 0.65)));
+    color += glowColor * glow * GLOW_POWER;
 
     gl_FragColor = vec4(color, 1.0);
 }

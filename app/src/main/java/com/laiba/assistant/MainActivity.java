@@ -56,7 +56,6 @@ public class MainActivity extends Activity {
     private int setupPage = 0;
     private TextView callStatusText;
     private TextView goButton;
-    private GalaxyCallOrbView galaxyCallOrbView;
     private LaibaOrbTextureView laibaOrbTextureView;
 
     // Voice-controlled navigation preview UI.
@@ -184,8 +183,7 @@ public class MainActivity extends Activity {
         LaibaOrbTextureView currentOrb = laibaOrbTextureView;
         if (currentRoot == null || currentOrb == null) return;
 
-        // The shader now covers the entire Call Mode background. The
-        // transparent Canvas Galaxy view remains layered above it.
+        // Orbit is the single full-screen Call Mode visual renderer.
         FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -1051,19 +1049,11 @@ public class MainActivity extends Activity {
         // Match the shader's near-black base so its square viewport blends into the call screen.
         root.setBackgroundColor(Color.rgb(1, 2, 5));
 
-        // Render the animated GLSL nebula across the entire Call Mode
-        // background, with the existing Canvas Galaxy orb above it.
+        // Orbit is the only Call Mode visual. Enable it before attachment
+        // so EGL starts only after Android creates its SurfaceTexture.
         laibaOrbTextureView = new LaibaOrbTextureView(this);
-        // Enable before attachment: its SurfaceTexture callback starts EGL
-        // only after Android has created the native window surface.
         laibaOrbTextureView.setAnimationEnabled(true);
         root.addView(laibaOrbTextureView,
-            new FrameLayout.LayoutParams(-1, -1));
-
-        // Keep the existing Canvas particle view above the shader.
-        galaxyCallOrbView = new GalaxyCallOrbView(this);
-        galaxyCallOrbView.setAnimationEnabled(true);
-        root.addView(galaxyCallOrbView,
             new FrameLayout.LayoutParams(-1, -1));
         positionLaibaOrb();
 
@@ -1096,8 +1086,7 @@ public class MainActivity extends Activity {
         callStatusText = text("Call Mode", 14, 0xffaab8df, false);
         page.addView(callStatusText);
 
-        // Keep the original central layout space; the Galaxy view
-        // renders the animated orb and full-screen star field behind it.
+        // Keep the original central layout space for the Orbit visual.
         View orbSpace = new View(this);
         page.addView(orbSpace,
             new LinearLayout.LayoutParams(dp(270), dp(270)));
@@ -1615,11 +1604,6 @@ public class MainActivity extends Activity {
 
         listening = true;
 
-        GalaxyCallOrbView activeGalaxyOrb = galaxyCallOrbView;
-        if (activeGalaxyOrb != null) {
-            activeGalaxyOrb.setAnimationEnabled(true);
-        }
-
         LaibaOrbTextureView activeShaderOrb = laibaOrbTextureView;
         if (activeShaderOrb != null) {
             activeShaderOrb.setAnimationEnabled(true);
@@ -1755,10 +1739,6 @@ public class MainActivity extends Activity {
                                 }
 
                                 float visualLevel = getPcmAudioLevel(pcmData);
-                                GalaxyCallOrbView orb = galaxyCallOrbView;
-                                if (orb != null) {
-                                    orb.setAudioLevel(visualLevel);
-                                }
                                 LaibaOrbTextureView shaderOrb = laibaOrbTextureView;
                                 if (shaderOrb != null) {
                                     shaderOrb.setAudioLevel(visualLevel);
@@ -1807,10 +1787,6 @@ public class MainActivity extends Activity {
                     endCallTurnComplete = false;
 
                     float visualLevel = getPcmAudioLevel(pcmData);
-                    GalaxyCallOrbView orb = galaxyCallOrbView;
-                    if (orb != null) {
-                        orb.setAudioLevel(visualLevel);
-                    }
                     // Shader animation follows actual AudioTrack playback
                     // through onPlaybackStarted/onPlaybackDrained, not the
                     // faster incoming PCM delivery rate.
@@ -1964,21 +1940,22 @@ public class MainActivity extends Activity {
         if (callStatusText != null) {
             callStatusText.setText(state);
         }
+        if (state == null) return;
 
-        GalaxyCallOrbView orb = galaxyCallOrbView;
-        if (orb == null || state == null) return;
+        LaibaOrbTextureView orb = laibaOrbTextureView;
+        if (orb == null) return;
 
         String normalized = state.toLowerCase(java.util.Locale.US);
         if (normalized.contains("search")) {
-            orb.setCallState(GalaxyCallOrbView.CallState.SEARCHING);
+            orb.setVisualState(LaibaOrbTextureView.STATE_SEARCHING);
         } else if (STATE_THINKING.equals(state)
                 || normalized.contains("thinking")) {
-            orb.setCallState(GalaxyCallOrbView.CallState.THINKING);
+            orb.setVisualState(LaibaOrbTextureView.STATE_THINKING);
         } else if (STATE_SPEAKING.equals(state)
                 || normalized.contains("speaking")) {
-            orb.setCallState(GalaxyCallOrbView.CallState.SPEAKING);
+            orb.setVisualState(LaibaOrbTextureView.STATE_SPEAKING);
         } else {
-            orb.setCallState(GalaxyCallOrbView.CallState.LISTENING);
+            orb.setVisualState(LaibaOrbTextureView.STATE_LISTENING);
         }
     }
 
@@ -2179,11 +2156,6 @@ public class MainActivity extends Activity {
     private void stopListening() {
         listening = false;
 
-        GalaxyCallOrbView stoppedGalaxyOrb = galaxyCallOrbView;
-        if (stoppedGalaxyOrb != null) {
-            stoppedGalaxyOrb.setAnimationEnabled(false);
-        }
-
         LaibaOrbTextureView stoppedShaderOrb = laibaOrbTextureView;
         if (stoppedShaderOrb != null) {
             stoppedShaderOrb.setAnimationEnabled(false);
@@ -2236,14 +2208,10 @@ public class MainActivity extends Activity {
             callStatusText.setText("Call Mode");
         }
 
-        GalaxyCallOrbView orb = galaxyCallOrbView;
-        if (orb != null) {
-            orb.setAudioLevel(0f);
-            orb.setCallState(GalaxyCallOrbView.CallState.LISTENING);
-        }
         LaibaOrbTextureView shaderOrb = laibaOrbTextureView;
         if (shaderOrb != null) {
             shaderOrb.setAudioLevel(0f);
+            shaderOrb.setVisualState(LaibaOrbTextureView.STATE_LISTENING);
         }
     }
 
