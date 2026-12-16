@@ -184,18 +184,13 @@ public class MainActivity extends Activity {
         LaibaOrbTextureView currentOrb = laibaOrbTextureView;
         if (currentRoot == null || currentOrb == null) return;
 
-        currentRoot.post(() -> {
-            if (root != currentRoot || laibaOrbTextureView != currentOrb) return;
-            int width = currentRoot.getWidth();
-            int height = currentRoot.getHeight();
-            int size = Math.min(width, height);
-            if (size <= 0) return;
-
-            FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(
-                    size, size, Gravity.TOP | Gravity.CENTER_HORIZONTAL);
-            params.topMargin = Math.round(height * 0.44f - size * 0.5f);
-            currentOrb.setLayoutParams(params);
-        });
+        // The shader now covers the entire Call Mode background. The
+        // transparent Canvas Galaxy view remains layered above it.
+        FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                Gravity.TOP | Gravity.START);
+        currentOrb.setLayoutParams(params);
     }
 
     @Override protected void onDestroy() {
@@ -1056,12 +1051,11 @@ public class MainActivity extends Activity {
         // Match the shader's near-black base so its square viewport blends into the call screen.
         root.setBackgroundColor(Color.rgb(1, 2, 5));
 
-        // Render the approved GLSL orb in a square viewport. This preserves
-        // the shader's circular proportions in both portrait and landscape.
+        // Render the animated GLSL nebula across the entire Call Mode
+        // background, with the existing Canvas Galaxy orb above it.
         laibaOrbTextureView = new LaibaOrbTextureView(this);
         root.addView(laibaOrbTextureView,
-            new FrameLayout.LayoutParams(1, 1,
-                Gravity.TOP | Gravity.CENTER_HORIZONTAL));
+            new FrameLayout.LayoutParams(-1, -1));
 
         // Keep the existing Canvas particle view above the shader.
         galaxyCallOrbView = new GalaxyCallOrbView(this);
