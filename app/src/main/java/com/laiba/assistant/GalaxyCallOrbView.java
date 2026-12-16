@@ -104,6 +104,7 @@ public final class GalaxyCallOrbView extends View {
 
     private ValueAnimator animator;
     private long lastFrameTime;
+    private boolean animationEnabled;
 
     // Reuse shaders between frames to avoid continuous GPU/heap allocations.
     private RadialGradient ambientShader;
@@ -242,10 +243,22 @@ public final class GalaxyCallOrbView extends View {
     @Override
     protected void onAttachedToWindow() {
         super.onAttachedToWindow();
-        startAnimationLoop();
+        if (animationEnabled) startAnimationLoop();
+    }
+
+    public void setAnimationEnabled(boolean enabled) {
+        if (animationEnabled == enabled) return;
+        animationEnabled = enabled;
+
+        if (enabled) {
+            if (isAttachedToWindow()) startAnimationLoop();
+        } else {
+            stopAnimationLoop();
+        }
     }
 
     private void startAnimationLoop() {
+        if (!animationEnabled) return;
         if (animator != null && animator.isRunning()) return;
 
         lastFrameTime = System.nanoTime();
@@ -708,12 +721,16 @@ public final class GalaxyCallOrbView extends View {
         audioLevel = Math.max(0f, Math.min(1f, level));
     }
 
-    @Override
-    protected void onDetachedFromWindow() {
+    private void stopAnimationLoop() {
         if (animator != null) {
             animator.cancel();
             animator = null;
         }
+    }
+
+    @Override
+    protected void onDetachedFromWindow() {
+        stopAnimationLoop();
         super.onDetachedFromWindow();
     }
 }

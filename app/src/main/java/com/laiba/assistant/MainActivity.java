@@ -1617,6 +1617,16 @@ public class MainActivity extends Activity {
 
         listening = true;
 
+        GalaxyCallOrbView activeGalaxyOrb = galaxyCallOrbView;
+        if (activeGalaxyOrb != null) {
+            activeGalaxyOrb.setAnimationEnabled(true);
+        }
+
+        LaibaOrbTextureView activeShaderOrb = laibaOrbTextureView;
+        if (activeShaderOrb != null) {
+            activeShaderOrb.setAnimationEnabled(true);
+        }
+
         synchronized (conversationTranscriptLock) {
             conversationTranscript.clear();
         }
@@ -2170,6 +2180,17 @@ public class MainActivity extends Activity {
 
     private void stopListening() {
         listening = false;
+
+        GalaxyCallOrbView stoppedGalaxyOrb = galaxyCallOrbView;
+        if (stoppedGalaxyOrb != null) {
+            stoppedGalaxyOrb.setAnimationEnabled(false);
+        }
+
+        LaibaOrbTextureView stoppedShaderOrb = laibaOrbTextureView;
+        if (stoppedShaderOrb != null) {
+            stoppedShaderOrb.setAnimationEnabled(false);
+        }
+
         modelGenerating = false;
         modelSpeaking = false;
         endCallRequested = false;

@@ -26,6 +26,7 @@ public final class LaibaOrbTextureView extends TextureView
             "void main() { gl_Position = vec4(aPosition, 0.0, 1.0); }\n";
 
     private volatile boolean rendering;
+    private volatile boolean animationEnabled;
     private volatile float audioLevel;
     private volatile int surfaceWidth = 1;
     private volatile int surfaceHeight = 1;
@@ -47,7 +48,7 @@ public final class LaibaOrbTextureView extends TextureView
             SurfaceTexture texture, int width, int height) {
         surfaceWidth = Math.max(1, width);
         surfaceHeight = Math.max(1, height);
-        startRenderer(texture);
+        if (animationEnabled) startRenderer(texture);
     }
 
     @Override
@@ -71,7 +72,7 @@ public final class LaibaOrbTextureView extends TextureView
     @Override
     protected void onWindowVisibilityChanged(int visibility) {
         super.onWindowVisibilityChanged(visibility);
-        if (visibility == VISIBLE) {
+        if (visibility == VISIBLE && animationEnabled) {
             SurfaceTexture texture = getSurfaceTexture();
             Thread thread = renderThread;
             if (texture != null && (thread == null || !thread.isAlive())) {
@@ -82,6 +83,21 @@ public final class LaibaOrbTextureView extends TextureView
         }
     }
 
+    public void setAnimationEnabled(boolean enabled) {
+        if (animationEnabled == enabled) return;
+        animationEnabled = enabled;
+
+        if (!enabled) {
+            stopRenderer();
+            return;
+        }
+
+        if (isAttachedToWindow() && getWindowVisibility() == VISIBLE) {
+            SurfaceTexture texture = getSurfaceTexture();
+            if (texture != null) startRenderer(texture);
+        }
+    }
+
     @Override
     protected void onDetachedFromWindow() {
         stopRenderer();
@@ -89,6 +105,7 @@ public final class LaibaOrbTextureView extends TextureView
     }
 
     private synchronized void startRenderer(SurfaceTexture texture) {
+        if (!animationEnabled) return;
         Thread active = renderThread;
         if (active != null && active.isAlive()) return;
 
@@ -204,7 +221,8 @@ public final class LaibaOrbTextureView extends TextureView
             long previous = start;
             float smoothedAudio = 0f;
 
-            while (rendering && myGeneration == generation
+            while (rendering && animationEnabled
+                    && myGeneration == generation
                     && !Thread.currentThread().isInterrupted()) {
                 int width = surfaceWidth;
                 int height = surfaceHeight;
