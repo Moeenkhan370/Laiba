@@ -585,9 +585,18 @@ public final class GeminiLiveSession {
 
             JSONObject categoryProperty = new JSONObject();
             categoryProperty.put("type", "STRING");
+            categoryProperty.put(
+                "enum",
+                new JSONArray()
+                    .put("personal_detail")
+                    .put("speaking_style")
+                    .put("preference")
+                    .put("location")
+                    .put("favorite_phrase")
+                    .put("other")
+            );
             categoryProperty.put("description",
-                "Category: personal_detail, speaking_style, preference, " +
-                "location, favorite_phrase, or other.");
+                "Choose exactly one allowed Favorites category.");
 
             JSONObject textProperty = new JSONObject();
             textProperty.put("type", "STRING");
