@@ -312,19 +312,12 @@ public final class GalaxyCallOrbView extends View {
         float baseRadius = Math.min(width, height) * 0.17f;
         float orbRadius = baseRadius * (1f + smoothAudioLevel * 0.16f);
 
+        // Preserve the original speaking-star particles as a transparent Canvas overlay.
         drawStarParticles(canvas, cx, cy);
 
+        // Preserve the existing waveform; the new GLSL view renders the central orb.
         float auraRadius = orbRadius * (2.5f + smoothAudioLevel * 0.6f);
         ensureShaders(width, orbRadius, auraRadius);
-
-        canvas.save();
-        canvas.translate(cx, cy);
-        glowPaint.setShader(ambientShader);
-        canvas.drawCircle(0f, 0f, auraRadius, glowPaint);
-        glowPaint.setShader(null);
-        canvas.restore();
-
-        drawGalaxyCore(canvas, cx, cy, orbRadius);
         drawBottomWaveform(canvas, width, height,
                 cy + orbRadius * 2.35f);
     }

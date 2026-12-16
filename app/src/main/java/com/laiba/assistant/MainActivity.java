@@ -57,6 +57,7 @@ public class MainActivity extends Activity {
     private TextView callStatusText;
     private TextView goButton;
     private GalaxyCallOrbView galaxyCallOrbView;
+    private LaibaOrbTextureView laibaOrbTextureView;
 
     // Voice-controlled navigation preview UI.
 
@@ -175,6 +176,26 @@ public class MainActivity extends Activity {
     // Rotation is handled in-place; do not reload the app or restart Call Mode.
     @Override public void onConfigurationChanged(Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
+        positionLaibaOrb();
+    }
+
+    private void positionLaibaOrb() {
+        FrameLayout currentRoot = root;
+        LaibaOrbTextureView currentOrb = laibaOrbTextureView;
+        if (currentRoot == null || currentOrb == null) return;
+
+        currentRoot.post(() -> {
+            if (root != currentRoot || laibaOrbTextureView != currentOrb) return;
+            int width = currentRoot.getWidth();
+            int height = currentRoot.getHeight();
+            int size = Math.min(width, height);
+            if (size <= 0) return;
+
+            FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(
+                    size, size, Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+            params.topMargin = Math.round(height * 0.44f - size * 0.5f);
+            currentOrb.setLayoutParams(params);
+        });
     }
 
     @Override protected void onDestroy() {
@@ -1032,11 +1053,21 @@ public class MainActivity extends Activity {
         );
 
         root = new FrameLayout(this);
-        root.setBackgroundColor(bg);
+        // Match the shader's near-black base so its square viewport blends into the call screen.
+        root.setBackgroundColor(Color.rgb(1, 2, 5));
 
+        // Render the approved GLSL orb in a square viewport. This preserves
+        // the shader's circular proportions in both portrait and landscape.
+        laibaOrbTextureView = new LaibaOrbTextureView(this);
+        root.addView(laibaOrbTextureView,
+            new FrameLayout.LayoutParams(1, 1,
+                Gravity.TOP | Gravity.CENTER_HORIZONTAL));
+
+        // Keep the existing Canvas particle view above the shader.
         galaxyCallOrbView = new GalaxyCallOrbView(this);
         root.addView(galaxyCallOrbView,
             new FrameLayout.LayoutParams(-1, -1));
+        positionLaibaOrb();
 
         page = column();
         page.setPadding(dp(22), dp(20), dp(22), dp(24));
@@ -1703,9 +1734,14 @@ public class MainActivity extends Activity {
                                     return;
                                 }
 
+                                float visualLevel = getPcmAudioLevel(pcmData);
                                 GalaxyCallOrbView orb = galaxyCallOrbView;
                                 if (orb != null) {
-                                    orb.setAudioLevel(getPcmAudioLevel(pcmData));
+                                    orb.setAudioLevel(visualLevel);
+                                }
+                                LaibaOrbTextureView shaderOrb = laibaOrbTextureView;
+                                if (shaderOrb != null) {
+                                    shaderOrb.setAudioLevel(visualLevel);
                                 }
 
                                 if (!sessionHolder[0].sendAudio(pcmData)) {
@@ -1750,9 +1786,14 @@ public class MainActivity extends Activity {
                     // New model audio invalidates an older turn-complete signal.
                     endCallTurnComplete = false;
 
+                    float visualLevel = getPcmAudioLevel(pcmData);
                     GalaxyCallOrbView orb = galaxyCallOrbView;
                     if (orb != null) {
-                        orb.setAudioLevel(getPcmAudioLevel(pcmData));
+                        orb.setAudioLevel(visualLevel);
+                    }
+                    LaibaOrbTextureView shaderOrb = laibaOrbTextureView;
+                    if (shaderOrb != null) {
+                        shaderOrb.setAudioLevel(visualLevel);
                     }
 
                     sessionHolder[0].onAudioPlaybackQueued();
@@ -2170,6 +2211,10 @@ public class MainActivity extends Activity {
         if (orb != null) {
             orb.setAudioLevel(0f);
             orb.setCallState(GalaxyCallOrbView.CallState.LISTENING);
+        }
+        LaibaOrbTextureView shaderOrb = laibaOrbTextureView;
+        if (shaderOrb != null) {
+            shaderOrb.setAudioLevel(0f);
         }
     }
 
