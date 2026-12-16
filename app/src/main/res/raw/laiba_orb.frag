@@ -8,7 +8,7 @@ uniform vec2 resolution;
 uniform float time;
 uniform float audioLevel;
 
-#define ORB_RADIUS 0.345
+#define ORB_RADIUS 0.28
 #define ROTATION_SPEED 0.32
 #define FLOW_SPEED 0.65
 #define GLOW_POWER 1.5
@@ -54,7 +54,7 @@ void main(void) {
     p.x *= resolution.x / resolution.y;
 
     float t = time;
-    float audio = clamp(audioLevel, 0.0, 1.0);
+    float audio = clamp(audioLevel * 2.5, 0.0, 1.0);
     float radius = length(p);
 
     vec3 color = vec3(0.003, 0.006, 0.018);
@@ -62,7 +62,7 @@ void main(void) {
     float halo = exp(-radius * 5.5);
     color += vec3(0.005, 0.035, 0.12) * halo * 0.5;
 
-    float orbRadius = ORB_RADIUS + audio * 0.012;
+    float orbRadius = ORB_RADIUS * (1.0 + audio * 0.10);
     float orb = 1.0 - smoothstep(
         orbRadius - 0.004,
         orbRadius + 0.004,
