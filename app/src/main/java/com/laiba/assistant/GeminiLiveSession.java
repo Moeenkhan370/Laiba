@@ -324,7 +324,7 @@ public final class GeminiLiveSession {
 
 
     private static String buildWebSearchInstruction() {
-        return String.join("\\n", new String[] {
+        return String.join("\n", new String[] {
             "ویب سرچ کی ہدایات",
             "",
             "1. کب اور کیسے سرچ کریں:",
@@ -381,9 +381,9 @@ public final class GeminiLiveSession {
             return "";
         }
 
-        return "\\n\\nACTIVE CONVERSATION MODE ("
+        return "\n\nACTIVE CONVERSATION MODE ("
             + modeManager.getActiveModeName()
-            + "):\\n"
+            + "):\n"
             + prompt;
     }
 
@@ -444,11 +444,11 @@ public final class GeminiLiveSession {
             // Resolved saved location is context only; web-search rules are centralized below.
             String locationContextInstruction =
                 locationContext.trim().isEmpty()
-                    ? "\\n\\nSAVED DEVICE LOCATION: unavailable in this session."
-                    : "\\n\\nSAVED DEVICE LOCATION:\\n" + locationContext;
+                    ? "\n\nSAVED DEVICE LOCATION: unavailable in this session."
+                    : "\n\nSAVED DEVICE LOCATION:\n" + locationContext;
 
             String webSearchInstruction =
-                "\\n\\n" + buildWebSearchInstruction();
+                "\n\n" + buildWebSearchInstruction();
 
             String personalFolderContext = personalMemoryStore == null
                 ? "" : personalMemoryStore.getContext();
@@ -1124,10 +1124,44 @@ public final class GeminiLiveSession {
                                     }
                                 }
 
-                                int rangeStart = args.has("startMessageNumber")
-                                    ? args.optInt("startMessageNumber", -1) : 0;
-                                int rangeEnd = args.has("endMessageNumber")
-                                    ? args.optInt("endMessageNumber", -1) : 0;
+                                boolean hasRangeStart = args.has("startMessageNumber");
+                                boolean hasRangeEnd = args.has("endMessageNumber");
+
+                                if (hasRangeStart != hasRangeEnd ||
+                                        (suppliedNumbers != null &&
+                                        (hasRangeStart || hasRangeEnd))) {
+                                    throw new IllegalArgumentException(
+                                        "Supply either individual messageNumbers or both range endpoints."
+                                    );
+                                }
+
+                                int rangeStart = 0;
+                                int rangeEnd = 0;
+
+                                if (hasRangeStart) {
+                                    Object startValue = args.opt("startMessageNumber");
+                                    Object endValue = args.opt("endMessageNumber");
+
+                                    if (!(startValue instanceof Number) ||
+                                            !(endValue instanceof Number)) {
+                                        throw new IllegalArgumentException(
+                                            "Invalid Favorite message number range."
+                                        );
+                                    }
+
+                                    Number startNumeric = (Number) startValue;
+                                    Number endNumeric = (Number) endValue;
+                                    rangeStart = startNumeric.intValue();
+                                    rangeEnd = endNumeric.intValue();
+
+                                    if (startNumeric.doubleValue() != rangeStart ||
+                                            endNumeric.doubleValue() != rangeEnd ||
+                                            rangeStart <= 0 || rangeEnd < rangeStart) {
+                                        throw new IllegalArgumentException(
+                                            "Invalid Favorite message number range."
+                                        );
+                                    }
+                                }
 
                                 result = favoritesStore.deleteByMessageNumbers(
                                     requestedNumbers, rangeStart, rangeEnd
@@ -1387,6 +1421,17 @@ public final class GeminiLiveSession {
                                             "Invalid Personal Folder range end"
                                         );
                                     }
+                                }
+
+                                boolean hasRangeStart = args.has("startMessageNumber");
+                                boolean hasRangeEnd = args.has("endMessageNumber");
+
+                                if (hasRangeStart != hasRangeEnd ||
+                                        (suppliedNumbers != null &&
+                                        (hasRangeStart || hasRangeEnd))) {
+                                    throw new IllegalArgumentException(
+                                        "Supply either individual messageNumbers or both range endpoints."
+                                    );
                                 }
 
                                 result = personalMemoryStore.deleteByMessageNumbers(
