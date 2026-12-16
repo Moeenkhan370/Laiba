@@ -262,7 +262,7 @@ public final class LaibaOrbTextureView extends TextureView
                 }
 
                 try {
-                    Thread.sleep(16L);
+                    Thread.sleep(33L);
                 } catch (InterruptedException error) {
                     Thread.currentThread().interrupt();
                     break;
