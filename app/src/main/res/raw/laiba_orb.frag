@@ -62,12 +62,13 @@ void main(void) {
     float halo = exp(-radius * 5.5);
     color += vec3(0.005, 0.035, 0.12) * halo * 0.5;
 
-    // Keep the orb gently breathing for the entire live session, even
-    // between PCM callbacks; microphone/speaker amplitude adds to the pulse.
-    // More expressive, continuous breathing with a stronger live-audio response.
-    float breathing = 0.075 * sin(t * 5.0)
-            + 0.025 * sin(t * 8.2 + 0.6);
-    float orbRadius = ORB_RADIUS * (1.0 + breathing + audio * 0.20);
+    // Internal fluid motion continues independently, but the outer orb
+    // only breathes while real microphone/speaker audio is active.
+    float audioActivity = smoothstep(0.12, 0.42, audio);
+    float breathing = (0.075 * sin(t * 5.0)
+            + 0.025 * sin(t * 8.2 + 0.6)) * audioActivity;
+    float orbRadius = ORB_RADIUS
+            * (1.0 + breathing + audio * 0.20 * audioActivity);
     float orb = 1.0 - smoothstep(
         orbRadius - 0.004,
         orbRadius + 0.004,
