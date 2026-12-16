@@ -1730,6 +1730,9 @@ public class MainActivity extends Activity {
 
                 @Override
                 public void onUserTranscription(String text) {
+                    if (modeManager != null) {
+                        modeManager.recordUserUtterance(text);
+                    }
                     addConversationTranscript("USER", text);
                 }
 
