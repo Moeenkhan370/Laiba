@@ -170,6 +170,92 @@ public final class ModeManager {
         return activeMode.name();
     }
 
+
+    // The latest completed user utterance is used to independently authorize
+    // Gemini's mode-switch tool call. Mentions and compliments are not commands.
+    private String latestUserUtterance = "";
+
+    public synchronized void recordUserUtterance(String text) {
+        latestUserUtterance = text == null ? "" : text.trim();
+    }
+
+    /**
+     * Consumes the latest user utterance and permits a switch only when it
+     * contains both the requested mode and an explicit change command.
+     * This deliberately fails closed when the transcript is unavailable.
+     */
+    public synchronized boolean consumeExplicitModeSwitchRequest(Mode target) {
+        String utterance = latestUserUtterance;
+        latestUserUtterance = "";
+
+        if (target == null || utterance.isEmpty()) {
+            return false;
+        }
+
+        String value = utterance.toLowerCase(java.util.Locale.ROOT)
+            .replaceAll("[\\p{Punct}]+", " ")
+            .replaceAll("\\s+", " ")
+            .trim();
+
+        if (!mentionsMode(value, target)) {
+            return false;
+        }
+
+        // Explicitly negative instructions must never authorize a switch.
+        if (value.matches("(?s).*\\b(?:do not|don't|never|dont)\\b.{0,45}\\b(?:switch|change|set|activate|select)\\b.*")
+                || value.matches("(?s).*(?:مت|نہ|نہیں).{0,25}(?:بدل|تبدیل|سوئچ|چلا).*(?:موڈ|mode).*")
+                || value.matches("(?s).*\\b(?:mat|nahin|nahi)\\b.{0,35}\\b(?:mode|mood|badal|tabdeel|switch|change)\\b.*")) {
+            return false;
+        }
+
+        // English and common spoken command forms.
+        if (value.matches("(?s).*\\b(?:switch|change|set|activate|select)\\b.{0,65}\\b(?:mode|to|into)\\b.*")
+                || value.matches("(?s).*\\b(?:switch|change|set|activate|select)\\s+(?:me\\s+)?(?:to|into)\\b.*")
+                || value.matches("(?s).*\\b(?:mode|mood)\\b.{0,45}\\b(?:switch|change|set|activate|select)\\b.*")) {
+            return true;
+        }
+
+        // Urdu, Hindi and Roman Urdu explicit imperatives.
+        if (value.matches("(?s).*(?:موڈ|mode).{0,45}(?:بدل دو|بدل دیں|تبدیل کر دو|تبدیل کریں|کر دو|کر دیں|لگا دو|رکھ دو|میں لے جاؤ|میں لے آؤ).*")
+                || value.matches("(?s).*(?:بدل دو|بدل دیں|تبدیل کر دو|تبدیل کریں|لگا دو|رکھ دو).{0,45}(?:موڈ|mode).*")
+                || value.matches("(?s).*\\b(?:mode|mood)\\b.{0,45}\\b(?:badal do|badal dein|tabdeel kar do|tabdeel karo|change kar do|laga do|rakh do|mein le jao)\\b.*")
+                || value.matches("(?s).*(?:मोड|मूड).{0,35}(?:बदल दो|बदल दीजिए|कर दो|कर दीजिए|चेंज कर दो).*")
+                || value.matches("(?s).*(?:बदल दो|बदल दीजिए|चेंज कर दो).{0,35}(?:मोड|मूड).*")) {
+            return true;
+        }
+
+        // Additional common-language imperative forms.
+        return value.matches("(?s).*\\b(?:cambia|cambiar|change|changer|wechsel|wechsle|değiştir|degistir)\\b.{0,65}\\b(?:modo|mode|modus|modu)\\b.*")
+            || value.matches("(?s).*(?:غيّر|غير|بدّل|بدل).{0,35}(?:الوضع|النمط|وضع).*")
+            || value.matches("(?s).*(?:切换|更改|改变).{0,20}(?:模式).*")
+            || value.matches("(?s).*(?:মোড).{0,25}(?:বদলাও|পরিবর্তন করো).*");
+    }
+
+    private boolean mentionsMode(String text, Mode mode) {
+        switch (mode) {
+            case SERIOUS:
+                return text.matches("(?s).*\\bserious(?: mode)?\\b.*")
+                    || text.contains("سنجیدہ موڈ") || text.contains("سنجیدہ");
+            case AKADDU:
+                return text.matches("(?s).*\\b(?:akaddu|akkaddu|akadu)(?: mode)?\\b.*")
+                    || text.contains("اکڑو");
+            case COMEDY:
+                return text.matches("(?s).*\\b(?:comedy|comed(y)? mode|funny mode)\\b.*")
+                    || text.contains("کامیڈی") || text.contains("مزاحیہ");
+            case GEN_Z_GIRLFRIEND:
+                return text.matches("(?s).*\\b(?:gen ?z girlfriend|girlfriend mode|gen ?z mode)\\b.*")
+                    || text.contains("جین زی") || text.contains("گرل فرینڈ موڈ");
+            case FRIENDS:
+                return text.matches("(?s).*\\b(?:friends mode|friend mode|friends)\\b.*")
+                    || text.contains("دوستوں والا موڈ") || text.contains("فرینڈز موڈ");
+            case NOSTALGIA:
+                return text.matches("(?s).*\\b(?:nostalgia|nostalgic mode)\\b.*")
+                    || text.contains("یادوں والا موڈ") || text.contains("ناسٹیلجیا");
+            default:
+                return false;
+        }
+    }
+
     private Mode readSavedMode() {
         String savedMode = preferences.getString(
             KEY_MODE,
