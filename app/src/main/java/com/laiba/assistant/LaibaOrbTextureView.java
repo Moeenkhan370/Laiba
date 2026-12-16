@@ -223,8 +223,10 @@ public final class LaibaOrbTextureView extends TextureView
                     float delta = (now - previous) / 1_000_000_000f;
                     previous = now;
                     if (delta <= 0f || delta > 0.1f) delta = 0.016f;
+                    // React faster to speech/listening dynamics while retaining smooth motion.
+                    float response = audioLevel > smoothedAudio ? 22f : 13f;
                     smoothedAudio += (audioLevel - smoothedAudio)
-                            * Math.min(1f, delta * 9f);
+                            * Math.min(1f, delta * response);
 
                     GLES20.glUniform2f(resolution, width, height);
                     GLES20.glUniform1f(time, (now - start) / 1_000_000_000f);

@@ -54,7 +54,7 @@ void main(void) {
     p.x *= resolution.x / resolution.y;
 
     float t = time;
-    float audio = clamp(audioLevel * 2.5, 0.0, 1.0);
+    float audio = clamp(audioLevel * 3.8, 0.0, 1.0);
     float radius = length(p);
 
     vec3 color = vec3(0.003, 0.006, 0.018);
@@ -64,8 +64,10 @@ void main(void) {
 
     // Keep the orb gently breathing for the entire live session, even
     // between PCM callbacks; microphone/speaker amplitude adds to the pulse.
-    float breathing = 0.035 * sin(t * 2.8);
-    float orbRadius = ORB_RADIUS * (1.0 + breathing + audio * 0.10);
+    // More expressive, continuous breathing with a stronger live-audio response.
+    float breathing = 0.075 * sin(t * 5.0)
+            + 0.025 * sin(t * 8.2 + 0.6);
+    float orbRadius = ORB_RADIUS * (1.0 + breathing + audio * 0.20);
     float orb = 1.0 - smoothstep(
         orbRadius - 0.004,
         orbRadius + 0.004,
