@@ -18,6 +18,7 @@ import java.util.List;
 public final class FavoritesMemoryStore {
     private static final String TAG = "LAIBA_FAVORITES";
     private final File favoritesFile;
+    private int lastAssignedMessageNumber;
 
 
     public FavoritesMemoryStore(File appFilesDirectory) {
@@ -450,9 +451,9 @@ public final class FavoritesMemoryStore {
 
     private synchronized int ensureMessageNumbers(JSONArray entries)
             throws Exception {
-        int highest = 0;
+        int highest = lastAssignedMessageNumber;
 
-        // Preserve every number already assigned.
+        // Preserve every number ever assigned, including numbers of deleted entries.
         for (int i = 0; i < entries.length(); i++) {
             JSONObject item = entries.optJSONObject(i);
             if (item == null) continue;
@@ -475,6 +476,8 @@ public final class FavoritesMemoryStore {
             }
         }
 
+        lastAssignedMessageNumber = highest;
+
         if (changed) {
             writeEntries(entries);
         }
@@ -483,7 +486,10 @@ public final class FavoritesMemoryStore {
     }
 
     private JSONArray readEntries() throws Exception {
-        if (!favoritesFile.exists()) return new JSONArray();
+        if (!favoritesFile.exists()) {
+            lastAssignedMessageNumber = 0;
+            return new JSONArray();
+        }
 
         try (FileInputStream input = new FileInputStream(favoritesFile);
              ByteArrayOutputStream output = new ByteArrayOutputStream()) {
@@ -500,7 +506,20 @@ public final class FavoritesMemoryStore {
             );
 
             JSONArray entries = root.optJSONArray("entries");
-            return entries == null ? new JSONArray() : entries;
+            if (entries == null) entries = new JSONArray();
+
+            int highest = Math.max(0, root.optInt("lastMessageNumber", 0));
+            for (int i = 0; i < entries.length(); i++) {
+                JSONObject item = entries.optJSONObject(i);
+                if (item != null) {
+                    highest = Math.max(
+                        highest, item.optInt("messageNumber", 0)
+                    );
+                }
+            }
+            lastAssignedMessageNumber = highest;
+
+            return entries;
         }
     }
 
@@ -517,6 +536,7 @@ public final class FavoritesMemoryStore {
 
         JSONObject root = new JSONObject();
         root.put("version", 1);
+        root.put("lastMessageNumber", lastAssignedMessageNumber);
         root.put("entries", entries);
 
         File temporary = new File(directory, "favorites.json.tmp");
