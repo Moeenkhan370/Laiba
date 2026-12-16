@@ -71,6 +71,7 @@ public final class LaibaOrbTextureView extends TextureView
                     (now - motionStartNanos) / 1_000_000_000f);
         }
         motionEnabled = enabled;
+        notifyAll();
     }
 
     @Override
@@ -155,6 +156,7 @@ public final class LaibaOrbTextureView extends TextureView
             generation++;
             active = renderThread;
             renderThread = null;
+            notifyAll();
         }
         if (active != null && active != Thread.currentThread()) {
             active.interrupt();
@@ -279,12 +281,13 @@ public final class LaibaOrbTextureView extends TextureView
                             * Math.min(1f, delta * response);
 
                     GLES20.glUniform2f(resolution, width, height);
-                    float shaderTime = (now - start) / 1_000_000_000f;
-                    float orbTime = motionEnabled
+                    // Both the full-screen background and the orb share
+                    // the call clock, so the entire visual freezes in place.
+                    float shaderTime = motionEnabled
                             ? (now - motionStartNanos) / 1_000_000_000f
                             : frozenShaderTime;
                     GLES20.glUniform1f(time, shaderTime);
-                    GLES20.glUniform1f(orbTimeLocation, orbTime);
+                    GLES20.glUniform1f(orbTimeLocation, shaderTime);
                     GLES20.glUniform1f(audio, smoothedAudio);
                     GLES20.glUniform1f(visual, visualState);
                     GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4);
@@ -299,11 +302,29 @@ public final class LaibaOrbTextureView extends TextureView
                     }
                 }
 
-                try {
-                    Thread.sleep(33L);
-                } catch (InterruptedException error) {
-                    Thread.currentThread().interrupt();
-                    break;
+                if (!motionEnabled) {
+                    // Keep the EGL surface/context alive so TextureView keeps
+                    // showing the exact last frame. No continuous GL draws,
+                    // sleeps, or GPU work occur until the next call starts.
+                    synchronized (this) {
+                        while (rendering && animationEnabled
+                                && myGeneration == generation
+                                && !motionEnabled) {
+                            try {
+                                wait();
+                            } catch (InterruptedException error) {
+                                Thread.currentThread().interrupt();
+                                break;
+                            }
+                        }
+                    }
+                } else {
+                    try {
+                        Thread.sleep(33L);
+                    } catch (InterruptedException error) {
+                        Thread.currentThread().interrupt();
+                        break;
+                    }
                 }
             }
         } catch (Exception error) {
