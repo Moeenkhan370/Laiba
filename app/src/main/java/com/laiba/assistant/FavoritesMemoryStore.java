@@ -41,6 +41,15 @@ public final class FavoritesMemoryStore {
             return result("invalid", "Category and text are required.");
         }
 
+        if (!"personal_detail".equals(cleanCategory) &&
+                !"speaking_style".equals(cleanCategory) &&
+                !"preference".equals(cleanCategory) &&
+                !"location".equals(cleanCategory) &&
+                !"favorite_phrase".equals(cleanCategory) &&
+                !"other".equals(cleanCategory)) {
+            return result("invalid", "Unsupported Favorites category.");
+        }
+
         if (cleanCategory.length() > 60 || cleanText.length() > 3000) {
             return result("invalid", "Favorite is too long.");
         }
