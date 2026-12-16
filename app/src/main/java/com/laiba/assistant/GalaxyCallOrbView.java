@@ -58,6 +58,7 @@ public final class GalaxyCallOrbView extends View {
     private final Paint ringPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint ringGlowPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint particlePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Paint nebulaPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint wavePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint waveGlowPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
 
@@ -65,6 +66,10 @@ public final class GalaxyCallOrbView extends View {
     private final Path starPath = new Path();
     private final Path spiralPath = new Path();
     private final Path orbClipPath = new Path();
+    private final Path[] nebulaArmPaths = {
+        new Path(), new Path(), new Path(), new Path()
+    };
+    private float cachedNebulaRadius = -1f;
     private final RectF ovalRect = new RectF();
     private final Random random = new Random();
     private final List<StarParticle> particles = new ArrayList<>();
@@ -72,7 +77,14 @@ public final class GalaxyCallOrbView extends View {
     // A fixed star catalogue forms the galaxy itself; stars are not drawn as
     // continuous spiral strokes. Coordinates are normalized to the current
     // galaxy radius and rendered with the existing on-screen footprint.
-    private static final int GALAXY_STAR_COUNT = 760;
+    // Rendering controls translated from the approved GLSL design.
+    private static final int GALAXY_STAR_COUNT = 1050;
+    private static final int NEBULA_CLOUD_COUNT = 180;
+    private static final int GALAXY_ARM_COUNT = 4;
+    private final float[] nebulaCloudX = new float[NEBULA_CLOUD_COUNT];
+    private final float[] nebulaCloudY = new float[NEBULA_CLOUD_COUNT];
+    private final float[] nebulaCloudSize = new float[NEBULA_CLOUD_COUNT];
+    private final float[] nebulaCloudAlpha = new float[NEBULA_CLOUD_COUNT];
     private final float[] galaxyStarX = new float[GALAXY_STAR_COUNT];
     private final float[] galaxyStarY = new float[GALAXY_STAR_COUNT];
     private final float[] galaxyStarSize = new float[GALAXY_STAR_COUNT];
@@ -133,11 +145,14 @@ public final class GalaxyCallOrbView extends View {
         wavePaint.setStrokeCap(Paint.Cap.ROUND);
         waveGlowPaint.setStyle(Paint.Style.STROKE);
         waveGlowPaint.setStrokeCap(Paint.Cap.ROUND);
+        nebulaPaint.setStrokeCap(Paint.Cap.ROUND);
+        nebulaPaint.setStrokeJoin(Paint.Join.ROUND);
 
         // Keep hardware rendering; broad software blur layers can stutter on phones.
         setLayerType(View.LAYER_TYPE_HARDWARE, null);
         seedInitialParticles();
         seedGalaxyStars();
+        seedNebulaClouds();
     }
 
     private float dp(float value) {
@@ -160,13 +175,7 @@ public final class GalaxyCallOrbView extends View {
      */
     private void seedGalaxyStars() {
         Random galaxyRandom = new Random(370L);
-        int[] colors = {
-            Color.WHITE,
-            Color.parseColor("#DCEBFF"),
-            Color.parseColor("#A9D8FF"),
-            Color.parseColor("#FFDDAA"),
-            Color.parseColor("#8FAEFF")
-        };
+        int[] colors = {Color.WHITE};
         for (int i = 0; i < GALAXY_STAR_COUNT; i++) {
             float t = (float) Math.sqrt(galaxyRandom.nextFloat());
             float arm = galaxyRandom.nextInt(4) * (float) (Math.PI * 0.5);
@@ -195,6 +204,22 @@ public final class GalaxyCallOrbView extends View {
         }
     }
 
+    /** Seed diffuse white gas clouds along the same four spiral arms. */
+    private void seedNebulaClouds() {
+        Random cloudRandom = new Random(371L);
+        for (int i = 0; i < NEBULA_CLOUD_COUNT; i++) {
+            float t = (float) Math.sqrt(cloudRandom.nextFloat());
+            float arm = cloudRandom.nextInt(GALAXY_ARM_COUNT)
+                    * (float) (Math.PI * 2.0 / GALAXY_ARM_COUNT);
+            float angle = arm + t * (float) (Math.PI * 5.0)
+                    + (cloudRandom.nextFloat() - 0.5f) * 0.72f;
+            float radius = 0.07f + t * 0.88f;
+            nebulaCloudX[i] = (float) Math.cos(angle) * radius * 2.0f;
+            nebulaCloudY[i] = (float) Math.sin(angle) * radius * 0.68f;
+            nebulaCloudSize[i] = 1.4f + cloudRandom.nextFloat() * 4.2f;
+            nebulaCloudAlpha[i] = 0.20f + cloudRandom.nextFloat() * 0.42f;
+        }
+    }
 
     private void spawnParticle(boolean randomInitialDistance) {
         float angle = random.nextFloat() * (float) (Math.PI * 2.0);
@@ -336,9 +361,9 @@ public final class GalaxyCallOrbView extends View {
         if (centerShader == null || colorsChanged
                 || Math.abs(cachedCenterRadius - centerRadius) > dp(2f)) {
             centerShader = new RadialGradient(0f, 0f, centerRadius,
-                    new int[] {Color.parseColor("#B8F7FF"),
-                            adjustAlpha(primaryColor, 0.78f),
-                            adjustAlpha(secondaryColor, 0.24f),
+                    new int[] {Color.WHITE,
+                            adjustAlpha(Color.WHITE, 0.82f),
+                            adjustAlpha(Color.WHITE, 0.28f),
                             Color.TRANSPARENT},
                     new float[] {0f, 0.30f, 0.72f, 1f},
                     Shader.TileMode.CLAMP);
@@ -504,6 +529,10 @@ public final class GalaxyCallOrbView extends View {
         glowPaint.setShader(null);
         glowPaint.setAlpha(255);
 
+        // White nebula gas follows four broad spiral arms; the star catalogue
+        // remains inside the same existing galaxy footprint.
+        drawNebula(canvas, radius);
+
         // Thousands of visual details are represented by a stable catalogue
         // of individual stars distributed through the spiral arms and disk.
         for (int i = 0; i < GALAXY_STAR_COUNT; i++) {
@@ -532,6 +561,54 @@ public final class GalaxyCallOrbView extends View {
         canvas.drawCircle(0f, 0f, radius * 0.075f, corePaint);
 
         canvas.restore();
+    }
+
+    private void drawNebula(Canvas canvas, float radius) {
+        if (Math.abs(cachedNebulaRadius - radius) > dp(1f)) {
+            for (int arm = 0; arm < GALAXY_ARM_COUNT; arm++) {
+                Path path = nebulaArmPaths[arm];
+                path.reset();
+                for (int step = 0; step <= 90; step++) {
+                    float t = step / 90f;
+                    float angle = arm * (float) (Math.PI * 2.0
+                            / GALAXY_ARM_COUNT) + t * (float) (Math.PI * 5.0);
+                    float r = 0.055f + t * 0.93f;
+                    float x = (float) Math.cos(angle) * r * radius * 2.0f;
+                    float y = (float) Math.sin(angle) * r * radius * 0.68f;
+                    if (step == 0) path.moveTo(x, y);
+                    else path.lineTo(x, y);
+                }
+            }
+            cachedNebulaRadius = radius;
+        }
+
+        nebulaPaint.setStyle(Paint.Style.STROKE);
+        nebulaPaint.setColor(adjustAlpha(Color.WHITE, 0.075f));
+        nebulaPaint.setStrokeWidth(dp(15f));
+        for (Path path : nebulaArmPaths) canvas.drawPath(path, nebulaPaint);
+
+        nebulaPaint.setColor(adjustAlpha(Color.WHITE, 0.12f));
+        nebulaPaint.setStrokeWidth(dp(7f));
+        for (Path path : nebulaArmPaths) canvas.drawPath(path, nebulaPaint);
+
+        nebulaPaint.setColor(adjustAlpha(Color.WHITE, 0.18f));
+        nebulaPaint.setStrokeWidth(dp(2.2f));
+        for (Path path : nebulaArmPaths) canvas.drawPath(path, nebulaPaint);
+
+        nebulaPaint.setStyle(Paint.Style.FILL);
+        for (int i = 0; i < NEBULA_CLOUD_COUNT; i++) {
+            float x = nebulaCloudX[i] * radius;
+            float y = nebulaCloudY[i] * radius;
+            float pulse = 0.84f + 0.16f
+                    * (float) Math.sin(wavePhase * 0.42f + i * 0.27f);
+            float alpha = nebulaCloudAlpha[i] * pulse;
+            float size = dp(nebulaCloudSize[i]);
+
+            nebulaPaint.setColor(adjustAlpha(Color.WHITE, alpha * 0.12f));
+            canvas.drawCircle(x, y, size * 2.8f, nebulaPaint);
+            nebulaPaint.setColor(adjustAlpha(Color.WHITE, alpha * 0.34f));
+            canvas.drawCircle(x, y, size, nebulaPaint);
+        }
     }
 
     private void drawBottomWaveform(Canvas canvas, int width, int height,
