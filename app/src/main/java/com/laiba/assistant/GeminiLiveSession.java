@@ -462,7 +462,7 @@ public final class GeminiLiveSession {
                 "- عام گفتگو میں Personal Folder کی متعلقہ معلومات (مثلاً محفوظ نام) جواب میں فطری طور پر استعمال کریں؛ اس سے کسی Tool، Function یا Active Mode کا رویّہ تبدیل نہ کریں۔\n" +
                 "- save_personal_messages صرف واضح درخواست پر چلائیں کہ بات آئندہ کے لیے یاد/محفوظ رکھنی ہے۔ محفوظ کرتے وقت اصل بات اور تمام اہم تفصیلات برقرار رکھیں؛ غیرضروری تمہید شامل نہ کریں اور عام ذکر یا عارضی بات محفوظ نہ کریں۔\n" +
                 "- فولڈر میں ہمیشہ ایک ہی Message رہے گا۔ نئی حقیقت محفوظ کرتے وقت موجودہ Context کے تمام اہم حقائق برقرار رکھتے ہوئے نئی حقیقت ضم کر کے مکمل تازہ متن بھیجیں؛ نیا الگ ریکارڈ نہ بنائیں۔\n" +
-                "- موجودہ اور نئی معلومات کا مکمل متن 1000 حروف کے اندر ہو تو اسے غیرضروری طور پر مختصر نہ کریں۔ اگر حد سے بڑھے تو محفوظ نہ کریں؛ صارف کو بتائیں کہ کمپریشن درکار ہے اور اجازت لیں۔ اجازت کے بعد ہی اہم حقائق برقرار رکھتے ہوئے کمپریس کریں۔ Java حد کو لازماً نافذ کرتا ہے۔\n" +
+                "- مکمل متن 1000 حروف سے بڑھے تو صارف کو کمپریشن کی ضرورت بتا کر اجازت لیں؛ صرف ہاں کے بعد اہم معلومات برقرار رکھتے ہوئے مختصر کریں اور محفوظ کریں۔\n" +
                 "- کسی مخصوص حصے کو حذف کرنے کی درخواست پر صرف اسی حقیقت/حصے کو ہدف بنائیں۔ موجودہ Context سے اس حصے کا عین مسلسل متن نکال کر delete_personal_information کو دیں؛ باقی تمام متن محفوظ رہنا چاہیے۔\n" +
                 "- اگر مطلوبہ حصہ واضح نہ ہو، ایک سے زیادہ جگہ ملتا ہو، یا عین متن متعین نہ کر سکیں تو کوئی Delete Tool نہ چلائیں؛ پہلے ایک مختصر وضاحتی سوال کریں۔ not_found یا ambiguous نتیجے پر بھی دوبارہ اندازہ لگا کر حذف نہ کریں۔\n" +
                 "- delete_personal_folder پورا فولڈر صاف کرتا ہے۔ پہلے واضح طور پر پوچھیں کہ کیا صارف پورا Personal Folder خالی کرنا چاہتا ہے؛ صرف واضح ہاں/تصدیق کے بعد confirmed=true کے ساتھ چلائیں۔ جزوی حذف کے لیے یہ Tool کبھی استعمال نہ کریں۔\n" +
@@ -815,7 +815,7 @@ public final class GeminiLiveSession {
             personalSaveFunction.put("name", "save_personal_messages");
             personalSaveFunction.put(
                 "description",
-                "Save the complete merged Personal Folder message only on an explicit future-memory request. Replace the existing single message; do not create separate entries. Never compress or shorten it without the user\u2019s explicit permission. If it exceeds 1000 characters, ask permission before compression and do not call this tool until permission is given."
+                "Save the complete merged Personal Folder message only after an explicit future-memory request and any required compression approval. Replace the existing single message; do not create separate entries."
             );
             personalSaveFunction.put("behavior", "NON_BLOCKING");
 
