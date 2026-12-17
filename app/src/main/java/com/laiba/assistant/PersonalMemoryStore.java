@@ -52,6 +52,54 @@ public final class PersonalMemoryStore {
         return response;
     }
 
+    public synchronized JSONObject deleteMessagePart(String target) throws Exception {
+        String cleanTarget = target == null ? "" : target.trim();
+        if (cleanTarget.isEmpty()) {
+            return result("invalid", "A specific saved Personal Folder part is required.");
+        }
+
+        JSONArray entries = readEntries();
+        JSONObject item = entries.length() > 0 ? entries.optJSONObject(0) : null;
+        String current = item == null ? "" : item.optString("text", "").trim();
+        if (current.isEmpty()) {
+            return result("empty", "Personal Folder is already empty.");
+        }
+
+        int first = current.indexOf(cleanTarget);
+        if (first < 0) {
+            return result("not_found", "The specified text was not found. No data was changed.");
+        }
+        if (first != current.lastIndexOf(cleanTarget)) {
+            return result("ambiguous", "The specified text appears more than once. No data was changed.");
+        }
+        if (cleanTarget.equals(current)) {
+            return result("requires_full_folder_confirmation",
+                "This target is the entire Personal Folder. Use the separately confirmed full-folder deletion.");
+        }
+
+        String updated = (current.substring(0, first)
+            + current.substring(first + cleanTarget.length())).trim();
+        while (!updated.isEmpty() && ",;|".indexOf(updated.charAt(0)) >= 0) {
+            updated = updated.substring(1).trim();
+        }
+        while (!updated.isEmpty() && ",;|".indexOf(updated.charAt(updated.length() - 1)) >= 0) {
+            updated = updated.substring(0, updated.length() - 1).trim();
+        }
+        if (updated.isEmpty()) {
+            return result("requires_full_folder_confirmation",
+                "Removing this part would empty the entire Personal Folder. No data was changed.");
+        }
+
+        JSONObject updatedItem = new JSONObject();
+        updatedItem.put("timestamp", item.optString("timestamp", ""));
+        updatedItem.put("text", updated);
+        writeEntries(new JSONArray().put(updatedItem));
+
+        JSONObject response = result("deleted", "Only the specified Personal Folder part was deleted.");
+        response.put("remaining_chars", updated.length());
+        return response;
+    }
+
     public synchronized JSONObject deleteAllPersonalData() throws Exception {
         JSONArray entries = readEntries();
         int deletedCount = entries.length() > 0 ? 1 : 0;
