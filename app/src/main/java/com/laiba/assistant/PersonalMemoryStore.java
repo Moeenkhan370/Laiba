@@ -12,10 +12,7 @@ import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
-import java.util.ArrayList;
 import java.util.Date;
-import java.util.HashSet;
-import java.util.List;
 import java.util.Locale;
 import java.util.TimeZone;
 
@@ -32,17 +29,9 @@ public final class PersonalMemoryStore {
         locationFile = new File(directory, "location.json");
     }
 
-    public synchronized JSONObject saveMessages(List<String> messages)
+    public synchronized JSONObject saveMessage(String message)
             throws Exception {
-        if (messages == null || messages.isEmpty()) return result("invalid", "No Personal Folder message supplied.");
-        StringBuilder merged = new StringBuilder();
-        for (String message : messages) {
-            String clean = message == null ? "" : message.trim();
-            if (clean.isEmpty()) continue;
-            if (merged.length() > 0) merged.append('\n');
-            merged.append(clean);
-        }
-        String clean = merged.toString().trim();
+        String clean = message == null ? "" : message.trim();
         if (clean.isEmpty()) return result("invalid", "Personal Folder message cannot be empty.");
         if (clean.length() > MAX_MESSAGE_CHARS) {
             return result("invalid", "The complete Personal Folder message must be compressed to 1000 characters or fewer.");
@@ -71,13 +60,6 @@ public final class PersonalMemoryStore {
             deletedCount == 0 ? "Personal Folder is already empty." : "Personal Folder cleared.");
         response.put("deleted_count", deletedCount);
         response.put("total_count", 0);
-        return response;
-    }
-
-    public synchronized JSONObject countPersonalMessages() throws Exception {
-        JSONArray entries = readEntries();
-        JSONObject response = result("ok", "Personal Folder count retrieved.");
-        response.put("total_count", entries.length() > 0 ? 1 : 0);
         return response;
     }
 
@@ -261,12 +243,6 @@ public final class PersonalMemoryStore {
                 throw new IllegalStateException("Cannot save Personal Folder file.");
             }
         }
-    }
-
-    private static int countEntries(JSONArray entries) {
-        if (entries.length() == 0) return 0;
-        JSONObject item = entries.optJSONObject(0);
-        return item != null && !item.optString("text", "").trim().isEmpty() ? 1 : 0;
     }
 
     private static JSONObject result(String status, String message)
