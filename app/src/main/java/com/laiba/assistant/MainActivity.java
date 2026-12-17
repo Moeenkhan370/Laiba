@@ -311,7 +311,13 @@ public class MainActivity extends Activity {
             int mode;
             int color;
 
-            if (state.contains("connect") || state.contains("starting audio")) {
+            if (state.contains("finishing farewell")) {
+                mode = 5;
+                color = 0xffffa77a;
+            } else if (state.equals("call mode")) {
+                mode = 5;
+                color = 0xffa99bff;
+            } else if (state.contains("connect") || state.contains("starting audio")) {
                 mode = 4;
                 color = 0xff83baff;
             } else if (state.contains("search")) {
