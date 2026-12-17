@@ -810,21 +810,21 @@ public final class GeminiLiveSession {
             );
             personalSaveFunction.put("behavior", "NON_BLOCKING");
 
-            JSONObject personalMessageItem = new JSONObject();
-            personalMessageItem.put("type", "STRING");
-
-            JSONObject personalMessagesProperty = new JSONObject();
-            personalMessagesProperty.put("type", "ARRAY");
-            personalMessagesProperty.put("items", personalMessageItem);
+            JSONObject personalMessageProperty = new JSONObject();
+            personalMessageProperty.put("type", "STRING");
+            personalMessageProperty.put(
+                "description",
+                "One complete merged Personal Folder message, maximum 1000 characters."
+            );
 
             JSONObject personalSaveProperties = new JSONObject();
-            personalSaveProperties.put("messages", personalMessagesProperty);
+            personalSaveProperties.put("message", personalMessageProperty);
 
             JSONObject personalSaveParameters = new JSONObject();
             personalSaveParameters.put("type", "OBJECT");
             personalSaveParameters.put("properties", personalSaveProperties);
             personalSaveParameters.put(
-                "required", new JSONArray().put("messages")
+                "required", new JSONArray().put("message")
             );
             personalSaveFunction.put("parameters", personalSaveParameters);
 
@@ -1241,19 +1241,11 @@ public final class GeminiLiveSession {
                                 if (personalMemoryStore == null || args == null) {
                                     throw new IllegalStateException("Personal Folder storage unavailable");
                                 }
-                                JSONArray supplied = args.optJSONArray("messages");
-                                if (supplied == null || supplied.length() == 0) {
-                                    throw new IllegalArgumentException("Personal Folder messages are required");
+                                String message = args.optString("message", "").trim();
+                                if (message.isEmpty()) {
+                                    throw new IllegalArgumentException("A Personal Folder message is required");
                                 }
-                                java.util.List<String> messages = new java.util.ArrayList<>();
-                                for (int n = 0; n < supplied.length(); n++) {
-                                    Object value = supplied.opt(n);
-                                    if (!(value instanceof String)) {
-                                        throw new IllegalArgumentException("Every Personal Folder message must be text");
-                                    }
-                                    messages.add((String) value);
-                                }
-                                result = personalMemoryStore.saveMessages(messages);
+                                result = personalMemoryStore.saveMessage(message);
                             } catch (Exception error) {
                                 Log.e(TAG, "Personal Folder save failed", error);
                                 result = new JSONObject();
