@@ -1665,13 +1665,19 @@ public class MainActivity extends Activity {
                                     modelSpeaking = true;
                                     LaibaOrbTextureView shaderOrb =
                                         laibaOrbTextureView;
-                                    if (shaderOrb != null) {
-                                        // Keep the shader pulse active for the
-                                        // full duration of actual speaker playback.
-                                        shaderOrb.setAudioLevel(0.35f);
-                                    }
+                                    // The live PCM level is supplied continuously
+                                    // by AudioOutputManager while speaker audio plays.
                                     setConversationState(STATE_SPEAKING);
                                 });
+                            }
+
+                            @Override
+                            public void onPlaybackLevel(float level) {
+                                if (!listening || audioOutputManager != output) return;
+                                LaibaOrbTextureView shaderOrb = laibaOrbTextureView;
+                                if (shaderOrb != null) {
+                                    shaderOrb.setAudioLevel(level);
+                                }
                             }
 
                             @Override
@@ -1973,7 +1979,9 @@ public class MainActivity extends Activity {
         }
 
         double rms = Math.sqrt(sumSquares / (double) samples);
-        return Math.max(0f, Math.min(1f, (float) (rms / 6500.0)));
+        // Slightly wider sensitivity helps quieter speech remain visible
+        // during long listening turns without changing the audio sent to Gemini.
+        return Math.max(0f, Math.min(1f, (float) (rms / 5600.0)));
     }
 
     private void checkAutomaticCallEnd() {

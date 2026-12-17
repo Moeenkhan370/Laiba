@@ -24,6 +24,7 @@ public final class AudioOutputManager {
 
     public interface Listener {
         void onPlaybackStarted();
+        void onPlaybackLevel(float level);
         void onPlaybackDrained();
         void onError(String message);
     }
@@ -154,6 +155,14 @@ public final class AudioOutputManager {
                 }
 
                 if (chunk.data.length == 0) continue;
+
+                // Measure each actual queued PCM chunk, rather than using a
+                // fixed speaking pulse. The callback runs on the playback
+                // worker and only updates the renderer's thread-safe level.
+                Listener levelListener = listener;
+                if (levelListener != null) {
+                    levelListener.onPlaybackLevel(getPcmAudioLevel(chunk.data));
+                }
 
                 if (!speaking) {
                     speaking = true;
@@ -316,6 +325,21 @@ public final class AudioOutputManager {
                 Thread.currentThread().interrupt();
             }
         }
+    }
+
+    // Convert little-endian PCM16 speaker audio into a normalized RMS level.
+    private static float getPcmAudioLevel(byte[] pcmData) {
+        if (pcmData == null || pcmData.length < 2) return 0f;
+        long sumSquares = 0L;
+        int samples = pcmData.length / 2;
+        for (int i = 0; i < samples; i++) {
+            int offset = i * 2;
+            short sample = (short) ((pcmData[offset] & 0xff)
+                    | (pcmData[offset + 1] << 8));
+            sumSquares += (long) sample * sample;
+        }
+        double rms = Math.sqrt(sumSquares / (double) samples);
+        return Math.max(0f, Math.min(1f, (float) (rms / 6500.0)));
     }
 
     private static String safeMessage(Throwable error) {
