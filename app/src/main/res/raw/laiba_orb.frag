@@ -68,16 +68,22 @@ void main(void) {
 
     vec3 color = vec3(0.003, 0.006, 0.018);
 
-    // A slow, drifting nebula and tiny moving stars animate the full
-    // background without adding a second rendering engine.
-    vec2 nebulaUv = uv * vec2(7.0, 12.0)
-            + vec2(t * 0.018, -t * 0.024);
+    // Layered blue-violet nebula with a clearer, slow fluid drift.
+    // Uses the existing call clock, so it freezes exactly with the orb.
+    vec2 nebulaUv = uv * vec2(5.5, 9.0)
+            + vec2(t * 0.045, -t * 0.058);
     float nebulaA = noise(nebulaUv);
     float nebulaB = noise(nebulaUv * 1.73
-            + vec2(-t * 0.013, t * 0.019));
-    float nebulaFlow = smoothstep(0.34, 0.82,
+            + vec2(-t * 0.034, t * 0.046));
+    float nebulaFlow = smoothstep(0.30, 0.76,
             nebulaA * 0.62 + nebulaB * 0.38);
-    color += vec3(0.006, 0.025, 0.075) * nebulaFlow;
+    vec3 nebulaColor = mix(
+            vec3(0.018, 0.075, 0.25),
+            vec3(0.15, 0.035, 0.28),
+            smoothstep(0.30, 0.72, nebulaB));
+    float nebulaGlow = smoothstep(0.62, 0.90, nebulaA);
+    color += nebulaColor * nebulaFlow * 0.78;
+    color += vec3(0.015, 0.13, 0.25) * nebulaGlow * 0.28;
 
     vec2 starGrid = uv * vec2(115.0, 205.0)
             + vec2(t * 0.22, -t * 0.34);
