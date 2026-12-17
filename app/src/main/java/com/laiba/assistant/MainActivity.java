@@ -1082,11 +1082,11 @@ public class MainActivity extends Activity {
             new LinearLayout.LayoutParams(1, 0, 1));
 
         TextView laibaTitleText = text("Laiba", 25, Color.WHITE, true);
-        laibaTitleText.setTranslationY(-dp(11));
+        laibaTitleText.setTranslationY(-dp(22));
         page.addView(laibaTitleText);
         gap(page, dp(8));
         callStatusText = text("Call Mode", 14, 0xffaab8df, false);
-        callStatusText.setTranslationY(-dp(11));
+        callStatusText.setTranslationY(-dp(22));
         page.addView(callStatusText);
 
         // Keep the original central layout space for the Orbit visual.
