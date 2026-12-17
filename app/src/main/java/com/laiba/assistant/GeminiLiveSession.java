@@ -460,9 +460,9 @@ public final class GeminiLiveSession {
                 "Personal Folder — واحد ریکارڈ، محفوظ ترمیم اور حذف کے اصول:\n" +
                 "- یہ مستقل ذاتی یادداشت ہے۔ کال کے آغاز پر موجودہ مکمل متن Setup میں ایک بار بھیجا جاتا ہے؛ Personal Folder کے لیے Search یا Count Tool نہیں ہے۔ سوالات کا جواب اسی Context سے دیں۔\n" +
                 "- عام گفتگو میں Personal Folder کی متعلقہ معلومات (مثلاً محفوظ نام) جواب میں فطری طور پر استعمال کریں؛ اس سے کسی Tool، Function یا Active Mode کا رویّہ تبدیل نہ کریں۔\n" +
-                "- save_personal_messages صرف واضح درخواست پر چلائیں کہ بات آئندہ کے لیے یاد/محفوظ رکھنی ہے۔ اصل مطلب سمجھ کر صرف ضروری حقیقت لکھیں، صارف کا پورا جملہ نقل نہ کریں؛ مثال: \"میرا نام موین ہے، محفوظ کرو\" → \"نام: موین\"۔ عام ذکر یا عارضی بات محفوظ نہ کریں۔\n" +
+                "- save_personal_messages صرف واضح درخواست پر چلائیں کہ بات آئندہ کے لیے یاد/محفوظ رکھنی ہے۔ محفوظ کرتے وقت اصل بات اور تمام اہم تفصیلات برقرار رکھیں؛ غیرضروری تمہید شامل نہ کریں اور عام ذکر یا عارضی بات محفوظ نہ کریں۔\n" +
                 "- فولڈر میں ہمیشہ ایک ہی Message رہے گا۔ نئی حقیقت محفوظ کرتے وقت موجودہ Context کے تمام اہم حقائق برقرار رکھتے ہوئے نئی حقیقت ضم کر کے مکمل تازہ متن بھیجیں؛ نیا الگ ریکارڈ نہ بنائیں۔\n" +
-                "- متن 1000 حروف سے زیادہ نہ ہو۔ پہلے غیرضروری الفاظ اور تکرار ہٹا کر اہم حقائق مختصر کریں؛ اگر پھر بھی حد سے بڑھے تو محفوظ کرنے کی کوشش نہ کریں اور صارف سے ترجیح پوچھیں۔ Java حد کو لازماً نافذ کرتا ہے۔\n" +
+                "- موجودہ اور نئی معلومات کا مکمل متن 1000 حروف کے اندر ہو تو اسے غیرضروری طور پر مختصر نہ کریں۔ اگر حد سے بڑھے تو محفوظ نہ کریں؛ صارف کو بتائیں کہ کمپریشن درکار ہے اور اجازت لیں۔ اجازت کے بعد ہی اہم حقائق برقرار رکھتے ہوئے کمپریس کریں۔ Java حد کو لازماً نافذ کرتا ہے۔\n" +
                 "- کسی مخصوص حصے کو حذف کرنے کی درخواست پر صرف اسی حقیقت/حصے کو ہدف بنائیں۔ موجودہ Context سے اس حصے کا عین مسلسل متن نکال کر delete_personal_information کو دیں؛ باقی تمام متن محفوظ رہنا چاہیے۔\n" +
                 "- اگر مطلوبہ حصہ واضح نہ ہو، ایک سے زیادہ جگہ ملتا ہو، یا عین متن متعین نہ کر سکیں تو کوئی Delete Tool نہ چلائیں؛ پہلے ایک مختصر وضاحتی سوال کریں۔ not_found یا ambiguous نتیجے پر بھی دوبارہ اندازہ لگا کر حذف نہ کریں۔\n" +
                 "- delete_personal_folder پورا فولڈر صاف کرتا ہے۔ پہلے واضح طور پر پوچھیں کہ کیا صارف پورا Personal Folder خالی کرنا چاہتا ہے؛ صرف واضح ہاں/تصدیق کے بعد confirmed=true کے ساتھ چلائیں۔ جزوی حذف کے لیے یہ Tool کبھی استعمال نہ کریں۔\n" +
@@ -815,7 +815,7 @@ public final class GeminiLiveSession {
             personalSaveFunction.put("name", "save_personal_messages");
             personalSaveFunction.put(
                 "description",
-                "Save one complete merged Personal Folder message, up to 1000 characters, only on explicit future-memory requests. Replace the existing single message; do not create separate entries. Compress while preserving all important facts."
+                "Save the complete merged Personal Folder message only on an explicit future-memory request. Replace the existing single message; do not create separate entries. Never compress or shorten it without the user\u2019s explicit permission. If it exceeds 1000 characters, ask permission before compression and do not call this tool until permission is given."
             );
             personalSaveFunction.put("behavior", "NON_BLOCKING");
 
@@ -823,7 +823,7 @@ public final class GeminiLiveSession {
             personalMessageProperty.put("type", "STRING");
             personalMessageProperty.put(
                 "description",
-                "One complete merged Personal Folder message, maximum 1000 characters."
+                "Complete merged Personal Folder message. Java enforces the 1000-character limit."
             );
 
             JSONObject personalSaveProperties = new JSONObject();
