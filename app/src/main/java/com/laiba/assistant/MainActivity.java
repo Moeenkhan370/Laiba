@@ -1280,13 +1280,19 @@ public class MainActivity extends Activity {
             new LinearLayout.LayoutParams(1, 0, 1));
 
         TextView laibaTitleText = text("Laiba", 25, Color.WHITE, true);
+        laibaTitleText.setIncludeFontPadding(false);
         laibaTitleText.setTranslationY(-dp(37));
         page.addView(laibaTitleText);
         gap(page, dp(8));
         callStatusText = new AnimatedStatusTextView();
         callStatusText.setText("Call Mode");
         callStatusText.setTranslationY(-dp(37));
-        page.addView(callStatusText);
+        LinearLayout.LayoutParams statusParams =
+            new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        statusParams.gravity = Gravity.CENTER_HORIZONTAL;
+        page.addView(callStatusText, statusParams);
 
         // Keep the original central layout space for the Orbit visual.
         View orbSpace = new View(this);
