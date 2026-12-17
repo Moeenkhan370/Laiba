@@ -1241,11 +1241,11 @@ public final class GeminiLiveSession {
                                 if (personalMemoryStore == null || args == null) {
                                     throw new IllegalStateException("Personal Folder storage unavailable");
                                 }
-                                String message = args.optString("message", "").trim();
-                                if (message.isEmpty()) {
+                                String personalMessageText = args.optString("message", "").trim();
+                                if (personalMessageText.isEmpty()) {
                                     throw new IllegalArgumentException("A Personal Folder message is required");
                                 }
-                                result = personalMemoryStore.saveMessage(message);
+                                result = personalMemoryStore.saveMessage(personalMessageText);
                             } catch (Exception error) {
                                 Log.e(TAG, "Personal Folder save failed", error);
                                 result = new JSONObject();
