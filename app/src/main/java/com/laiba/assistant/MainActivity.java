@@ -291,8 +291,8 @@ public class MainActivity extends Activity {
             setGravity(Gravity.CENTER);
             setIncludeFontPadding(false);
             setSingleLine(true);
-            setPadding(dp(10), 0, dp(12), 0);
-            setCompoundDrawablePadding(dp(7));
+            setPadding(0, 0, 0, 0);
+            setCompoundDrawablePadding(dp(5));
             glyph.setBounds(0, 0, dp(18), dp(18));
             setCompoundDrawablesRelative(glyph, null, null, null);
             updateStatusStyle("Call Mode");
@@ -333,11 +333,7 @@ public class MainActivity extends Activity {
 
             glyph.setMode(mode, color);
             setTextColor(color);
-            int fill = Color.argb(30, Color.red(color),
-                    Color.green(color), Color.blue(color));
-            int border = Color.argb(105, Color.red(color),
-                    Color.green(color), Color.blue(color));
-            setBackground(shape(fill, dp(18), dp(1), border));
+            setBackground(null);
         }
 
         @Override
