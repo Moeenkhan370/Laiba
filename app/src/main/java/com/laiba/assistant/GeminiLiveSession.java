@@ -457,10 +457,10 @@ public final class GeminiLiveSession {
                 "لائبہ — تینوں میموری فولڈرز کے اصول\nبنیادی اصول:\n- Favorites، Personal Folder اور Daily Memory الگ نظام ہیں؛ ایک کی جگہ دوسرا یا Web Search استعمال نہ کریں۔\n- عام درخواست \"میموری چیک کرو\" پر پہلے گزشتہ 30 دن کی Daily Memory تلاش کریں۔ Favorites یا Personal صرف ان کے واضح نام یا ان میں محفوظ مواد کی صریح درخواست پر کھولیں۔\n- Message Numbers کبھی نہ گھڑیں، بدلیں یا حذف کے بعد دوبارہ ترتیب دیں۔ جواب صرف واپس ملنے والے نتائج پر مبنی اور فطری ہو؛ تکرار یا خودساختہ تفصیل نہ ہو۔\n\nFavorites:\n- تلاش، محفوظ کرنا، گنتی یا حذف صرف صارف کی واضح درخواست پر کریں؛ عام گفتگو میں خودکار سرچ یا محفوظ کرنا منع ہے۔\n- save_favorite: صرف صارف کے واضح طور پر Favorites میں محفوظ کرنے کے کہنے پر استعمال کریں۔ category صرف personal_detail، speaking_style، preference، location، favorite_phrase یا other ہو؛ text اصل عبارت ہو۔\n- search_favorites: صرف واضح درخواست پر۔ Topic ہو تو query میں اصل موضوع اور keywords میں 2–4 منفرد متعلقہ اصطلاحات دیں؛ موضوع نہ دہرائیں یا نئی اصطلاحات نہ گھڑیں۔ صرف نمبر دیا ہو تو exact messageNumber اور خالی query/keywords دیں۔ نمبر صرف صارف سے لیں۔ پہلی بار offset=0؛ اگلے صفحے پر وہی query/keywords اور پچھلا next_offset دیں۔\n- delete_favorite: ایک مخصوص محفوظ عبارت صرف صارف کے واضح حذف کرنے کے کہنے پر حذف کریں؛ text عین اصل عبارت ہو۔\n- delete_favorites_by_numbers: صرف واضح طور پر بتائے گئے نمبرز حذف کریں؛ انفرادی نمبروں کے لیے messageNumbers، Range کے لیے startMessageNumber اور endMessageNumber دیں۔\n- count_favorites: تعداد کے لیے ہمیشہ یہی فنکشن استعمال کریں، search نہیں؛ total_count اور highest_message_number بتائیں۔\n- ہر سرچ میں زیادہ سے زیادہ 3 نتائج؛ messageNumber، topic اور text سے شناخت کریں۔ has_more درست ہو تو مزید نتائج سے پہلے اجازت لیں، پھر وہی query/keywords اور اصل next_offset استعمال کریں۔\n";
 
             String personalFolderInstruction =
-                "Personal Folder:\n- مستقل ذاتی Context؛ مکمل مواد ہر Call میں آتا ہے، اس لیے صرف ضروری معلومات رکھیں۔\n- save_personal_messages صرف واضح future-memory درخواست پر چلائیں۔ پہلے مطلب جانچیں اور صرف اصل مستقل حقیقت مختصر لکھیں، پورا جملہ/ہدایت نقل نہ کریں۔ مثال: \"میرا نام موین ہے، محفوظ کرو\" → \"نام: موین\"۔ عام ذکر یا عارضی بات محفوظ نہ کریں۔\n- حد 1000 حروف۔ موجودہ Context دیکھیں: اسی حقیقت/موضوع کی Entry ہو تو عین messageNumber دے کر اسی کو اپ ڈیٹ کریں؛ نئی غیرمتعلق حقیقت ہو تو نیا ریکارڈ بنائیں۔ اپ ڈیٹ میں پرانی ضروری باتیں رکھ کر نئی شامل، تکرار ختم کریں؛ قیاس نہ کریں۔ بعینہٖ موجود ہو تو دوبارہ نہ لکھیں۔\n- نئی Entry میں messageNumber نہ دیں۔ اپ ڈیٹ میں عین موجودہ نمبر اور messages میں صرف ایک مکمل merged متن دیں؛ نمبر نہ گھڑیں۔ نمبر نہ ملے تو نئی Entry نہ بنائیں۔\n- Entry میں صرف مستقل نمبر، مقامی وقت اور مختصر متن ہو۔ search_personal_message صرف صارف کے دیے عین نمبر پر؛ delete_personal_messages_by_numbers صرف واضح نمبروں/Range پر؛ count کے لیے count_personal_messages۔ نمبر دوبارہ ترتیب نہ دیں۔\n- مواد متعلقہ ہونے پر استعمال کریں؛ خود سے محفوظ، تبدیل یا حذف نہ کریں۔" +
-                "\n\nPERSONAL FOLDER CONTENT (complete current contents):\n" +
+                "Personal Folder:\\n- یہ مستقل ذاتی یادداشت ہے؛ مکمل فولڈر صرف کال کے آغاز میں Setup کے ساتھ بھیجا جاتا ہے۔ اسی موجودہ Context سے جواب دیں؛ Personal Folder کے لیے کوئی Search Tool نہیں ہے۔\\n- save_personal_messages صرف صارف کی واضح future-memory درخواست پر چلائیں۔ پہلے اصل مطلب سمجھیں؛ پورا جملہ یا ہدایت نقل نہ کریں، صرف مختصر حقیقت لکھیں۔ مثال: \\\"میرا نام موین ہے، محفوظ کرو\\\" → \\\"نام: موین\\\"۔ عام ذکر یا عارضی بات محفوظ نہ کریں۔\\n- پورے Personal Folder میں صرف ایک Message ہوگا۔ ہر نئی محفوظ کرنے کی درخواست پر موجودہ Context اور نئی حقیقت کو ملا کر ایک مکمل، تازہ اور مختصر متن بھیجیں؛ نیا الگ Message نہ بنائیں۔ غیرضروری الفاظ اور تکرار نکالیں، تمام اہم سابقہ حقائق برقرار رکھیں، قیاس نہ کریں۔\\n- مکمل متن زیادہ سے زیادہ 1000 حروف ہو؛ حد سے بڑھے تو معنی اور ضروری حقائق برقرار رکھتے ہوئے Compress کریں۔\\n- delete_personal_folder صرف تب چلائیں جب صارف واضح طور پر پورا Personal Folder حذف کرنے کو کہے۔ کوئی نمبر، Search یا Count درکار نہیں۔\\n- متعلقہ سوالات کا جواب براہِ راست فراہم کردہ Personal Folder Context سے دیں؛ Daily Memory یا Web Search کو اس کا متبادل نہ بنائیں۔ خود سے محفوظ، تبدیل یا حذف نہ کریں۔" +
+                "\\n\\nPERSONAL FOLDER CONTENT (single complete current message):\\n" +
                 (personalFolderContext.trim().isEmpty() ? "(empty)" : personalFolderContext) +
-                "\nEND PERSONAL FOLDER CONTENT.\n";
+                "\\nEND PERSONAL FOLDER CONTENT.\\n";
 
             String dailyMemoryInstruction =
                 "Daily Memory:\n- گزشتہ 30 دن کی گفتگو یاد کرنے، چیک کرنے، تلاش کرنے یا جاری رکھنے پر search_daily_memory استعمال کریں؛ عام معلوماتی سوالات پر نہیں۔ عمومی \"میموری چیک کرو\" پر یہی پہلا فولڈر ہے۔\n- صارف صرف گفتگو/Topic کا خلاصہ مانگے تو مختصر Topic یا خلاصہ دیں؛ کسی Topic کی مکمل گفتگو یا تفصیل مانگے تو اسی Topic کے متعلقہ نتائج پڑھ کر بتائیں۔\n- Query میں صرف صارف کے بتائے ہوئے متعلقہ Topic، Date اور/یا Time شامل کریں؛ کوئی اضافی موضوع یا مفروضہ نہ ڈالیں۔ Topic ہو تو Natural-Language Query میں صرف وہی Topic اور بتائی گئی Date/Time رکھیں۔ صرف Date/Time ہو اور Topic نہ ہو تو عین یہ فارمیٹ استعمال کریں: DATE=YYYY-MM-DD; START=HH:MM; END=HH:MM; TIMEZONE=<Android device default time-zone ID>\n- Relative Date (آج، کل، پرسوں) اور اوقات (صبح، دوپہر، شام، رات) موجودہ Android مقامی تاریخ/وقت کے مطابق سمجھیں۔ صرف Android ڈیوائس کا default time-zone ID استعمال کریں؛ کوئی hard-coded یا دوسرا time zone نہیں۔ ابہام حل نہ ہو تو مختصر وضاحت مانگیں۔\n- ہر سرچ میں زیادہ سے زیادہ 3 منفرد نتائج لیں؛ پہلی سرچ offset=0 ہو۔ نتائج نہ دہرائیں۔ has_more=true ہو تو مزید نتائج سے پہلے صارف سے پوچھیں؛ اجازت ملنے پر وہی query اور پچھلا اصل next_offset استعمال کریں۔ has_more=false پر رک جائیں۔\n- جواب صرف حاصل شدہ Daily Memory نتائج کی بنیاد پر دیں؛ Favorites یا Personal Folder کو اس کا متبادل نہ بنائیں۔" +
@@ -806,7 +806,7 @@ public final class GeminiLiveSession {
             personalSaveFunction.put("name", "save_personal_messages");
             personalSaveFunction.put(
                 "description",
-                "Save concise, audited personal facts only on explicit future-memory requests; max 1000 characters. Omit messageNumber to create new entries. Supply an existing exact messageNumber and exactly one complete merged message to update that entry in place. Never guess numbers or create a new entry when an update target is missing."
+                "Save one complete merged Personal Folder message, up to 1000 characters, only on explicit future-memory requests. Replace the existing single message; do not create separate entries. Compress while preserving all important facts."
             );
             personalSaveFunction.put("behavior", "NON_BLOCKING");
 
@@ -817,17 +817,6 @@ public final class GeminiLiveSession {
             personalMessagesProperty.put("type", "ARRAY");
             personalMessagesProperty.put("items", personalMessageItem);
 
-            JSONObject personalMessageNumberProperty = new JSONObject();
-            personalMessageNumberProperty.put("type", "INTEGER");
-            personalMessageNumberProperty.put(
-                "description",
-                "Optional exact existing messageNumber for updating one entry in place. Omit when creating new entries; never guess."
-            );
-
-            JSONObject personalSaveProperties = new JSONObject();
-            personalSaveProperties.put("messages", personalMessagesProperty);
-            personalSaveProperties.put("messageNumber", personalMessageNumberProperty);
-
             JSONObject personalSaveParameters = new JSONObject();
             personalSaveParameters.put("type", "OBJECT");
             personalSaveParameters.put("properties", personalSaveProperties);
@@ -837,81 +826,14 @@ public final class GeminiLiveSession {
             personalSaveFunction.put("parameters", personalSaveParameters);
 
             JSONObject personalDeleteFunction = new JSONObject();
-            personalDeleteFunction.put(
-                "name", "delete_personal_messages_by_numbers"
-            );
-            personalDeleteFunction.put(
-                "description",
-                "Delete only the exact Personal Folder message numbers explicitly requested by the user. Accept multiple individual numbers, or an explicitly requested inclusive range. Never guess numbers."
-            );
+            personalDeleteFunction.put("name", "delete_personal_folder");
+            personalDeleteFunction.put("description",
+                "Clear the entire Personal Folder only when the user explicitly asks to delete all saved personal information.");
             personalDeleteFunction.put("behavior", "NON_BLOCKING");
-
-            JSONObject personalDeleteNumberItem = new JSONObject();
-            personalDeleteNumberItem.put("type", "INTEGER");
-
-            JSONObject personalDeleteNumbersProperty = new JSONObject();
-            personalDeleteNumbersProperty.put("type", "ARRAY");
-            personalDeleteNumbersProperty.put("items", personalDeleteNumberItem);
-
-            JSONObject personalDeleteStartProperty = new JSONObject();
-            personalDeleteStartProperty.put("type", "INTEGER");
-
-            JSONObject personalDeleteEndProperty = new JSONObject();
-            personalDeleteEndProperty.put("type", "INTEGER");
-
-            JSONObject personalDeleteProperties = new JSONObject();
-            personalDeleteProperties.put(
-                "messageNumbers", personalDeleteNumbersProperty
-            );
-            personalDeleteProperties.put(
-                "startMessageNumber", personalDeleteStartProperty
-            );
-            personalDeleteProperties.put(
-                "endMessageNumber", personalDeleteEndProperty
-            );
-
             JSONObject personalDeleteParameters = new JSONObject();
             personalDeleteParameters.put("type", "OBJECT");
-            personalDeleteParameters.put("properties", personalDeleteProperties);
+            personalDeleteParameters.put("properties", new JSONObject());
             personalDeleteFunction.put("parameters", personalDeleteParameters);
-
-            JSONObject personalSearchFunction = new JSONObject();
-            personalSearchFunction.put("name", "search_personal_message");
-            personalSearchFunction.put(
-                "description",
-                "Retrieve exactly one Personal Folder entry by its explicit permanent message number. Search by number only. Never search by topic or keywords."
-            );
-            personalSearchFunction.put("behavior", "NON_BLOCKING");
-
-            JSONObject personalSearchNumberProperty = new JSONObject();
-            personalSearchNumberProperty.put("type", "INTEGER");
-
-            JSONObject personalSearchProperties = new JSONObject();
-            personalSearchProperties.put(
-                "messageNumber", personalSearchNumberProperty
-            );
-
-            JSONObject personalSearchParameters = new JSONObject();
-            personalSearchParameters.put("type", "OBJECT");
-            personalSearchParameters.put("properties", personalSearchProperties);
-            personalSearchParameters.put(
-                "required", new JSONArray().put("messageNumber")
-            );
-            personalSearchFunction.put("parameters", personalSearchParameters);
-
-            JSONObject personalCountFunction = new JSONObject();
-            personalCountFunction.put("name", "count_personal_messages");
-            personalCountFunction.put(
-                "description",
-                "Return the exact current number of saved Personal Folder messages. Use for every Personal Folder count question."
-            );
-            personalCountFunction.put("behavior", "NON_BLOCKING");
-
-            JSONObject personalCountParameters = new JSONObject();
-            personalCountParameters.put("type", "OBJECT");
-            personalCountParameters.put("properties", new JSONObject());
-            personalCountFunction.put("parameters", personalCountParameters);
-
 
             JSONObject updateLocationFunction = new JSONObject();
             updateLocationFunction.put(
@@ -942,8 +864,6 @@ public final class GeminiLiveSession {
             functionDeclarations.put(favoriteCountFunction);
             functionDeclarations.put(personalSaveFunction);
             functionDeclarations.put(personalDeleteFunction);
-            functionDeclarations.put(personalSearchFunction);
-            functionDeclarations.put(personalCountFunction);
             functionDeclarations.put(updateLocationFunction);
 
             JSONObject tool = new JSONObject();
@@ -1314,253 +1234,45 @@ public final class GeminiLiveSession {
                         if ("save_personal_messages".equals(functionName)) {
                             JSONObject args = call.optJSONObject("args");
                             JSONObject result;
-
                             try {
                                 if (personalMemoryStore == null || args == null) {
-                                    throw new IllegalStateException(
-                                        "Personal Folder storage unavailable"
-                                    );
+                                    throw new IllegalStateException("Personal Folder storage unavailable");
                                 }
-
                                 JSONArray supplied = args.optJSONArray("messages");
-                                if (supplied == null) {
-                                    throw new IllegalArgumentException(
-                                        "Personal Folder messages are required"
-                                    );
+                                if (supplied == null || supplied.length() == 0) {
+                                    throw new IllegalArgumentException("Personal Folder messages are required");
                                 }
-
-                                java.util.List<String> messages =
-                                    new java.util.ArrayList<>();
-
+                                java.util.List<String> messages = new java.util.ArrayList<>();
                                 for (int n = 0; n < supplied.length(); n++) {
                                     Object value = supplied.opt(n);
-
                                     if (!(value instanceof String)) {
-                                        throw new IllegalArgumentException(
-                                            "Every Personal Folder message must be text"
-                                        );
+                                        throw new IllegalArgumentException("Every Personal Folder message must be text");
                                     }
-
                                     messages.add((String) value);
                                 }
-
-                                if (args.has("messageNumber")) {
-                                    Object numberValue = args.opt("messageNumber");
-                                    if (!(numberValue instanceof Number) || messages.size() != 1) {
-                                        throw new IllegalArgumentException(
-                                            "An update requires one message and a valid existing messageNumber"
-                                        );
-                                    }
-                                    Number numeric = (Number) numberValue;
-                                    int messageNumber = numeric.intValue();
-                                    if (numeric.doubleValue() != messageNumber || messageNumber <= 0) {
-                                        throw new IllegalArgumentException(
-                                            "Invalid Personal Folder message number"
-                                        );
-                                    }
-                                    result = personalMemoryStore.updateMessage(
-                                        messageNumber, messages.get(0)
-                                    );
-                                } else {
-                                    result = personalMemoryStore.saveMessages(messages);
-                                }
-
+                                result = personalMemoryStore.saveMessages(messages);
                             } catch (Exception error) {
                                 Log.e(TAG, "Personal Folder save failed", error);
                                 result = new JSONObject();
                                 result.put("status", "error");
-                                result.put(
-                                    "message",
-                                    "Personal Folder save failed."
-                                );
+                                result.put("message", "Personal Folder save failed.");
                             }
-
-                            sendPersonalFunctionResponse(
-                                callId, functionName, result
-                            );
+                            sendPersonalFunctionResponse(callId, functionName, result);
                             continue;
                         }
 
-                        if ("delete_personal_messages_by_numbers".equals(functionName)) {
-                            JSONObject args = call.optJSONObject("args");
+                        if ("delete_personal_folder".equals(functionName)) {
                             JSONObject result;
-
                             try {
-                                if (personalMemoryStore == null || args == null) {
-                                    throw new IllegalStateException(
-                                        "Personal Folder storage unavailable"
-                                    );
-                                }
-
-                                java.util.List<Integer> requestedNumbers =
-                                    new java.util.ArrayList<>();
-
-                                JSONArray suppliedNumbers =
-                                    args.optJSONArray("messageNumbers");
-
-                                if (suppliedNumbers != null) {
-                                    for (int n = 0; n < suppliedNumbers.length(); n++) {
-                                        Object value = suppliedNumbers.opt(n);
-
-                                        if (!(value instanceof Number)) {
-                                            throw new IllegalArgumentException(
-                                                "Invalid Personal Folder message number"
-                                            );
-                                        }
-
-                                        Number numeric = (Number) value;
-                                        double decimal = numeric.doubleValue();
-                                        int number = numeric.intValue();
-
-                                        if (decimal != number || number <= 0) {
-                                            throw new IllegalArgumentException(
-                                                "Invalid Personal Folder message number"
-                                            );
-                                        }
-
-                                        requestedNumbers.add(number);
-                                    }
-                                }
-
-                                int rangeStart = 0;
-                                int rangeEnd = 0;
-
-                                if (args.has("startMessageNumber")) {
-                                    Object value = args.opt("startMessageNumber");
-                                    if (!(value instanceof Number)) {
-                                        throw new IllegalArgumentException(
-                                            "Invalid Personal Folder range start"
-                                        );
-                                    }
-                                    Number numeric = (Number) value;
-                                    rangeStart = numeric.intValue();
-                                    if (numeric.doubleValue() != rangeStart ||
-                                            rangeStart <= 0) {
-                                        throw new IllegalArgumentException(
-                                            "Invalid Personal Folder range start"
-                                        );
-                                    }
-                                }
-
-                                if (args.has("endMessageNumber")) {
-                                    Object value = args.opt("endMessageNumber");
-                                    if (!(value instanceof Number)) {
-                                        throw new IllegalArgumentException(
-                                            "Invalid Personal Folder range end"
-                                        );
-                                    }
-                                    Number numeric = (Number) value;
-                                    rangeEnd = numeric.intValue();
-                                    if (numeric.doubleValue() != rangeEnd ||
-                                            rangeEnd <= 0) {
-                                        throw new IllegalArgumentException(
-                                            "Invalid Personal Folder range end"
-                                        );
-                                    }
-                                }
-
-                                boolean hasRangeStart = args.has("startMessageNumber");
-                                boolean hasRangeEnd = args.has("endMessageNumber");
-
-                                if (hasRangeStart != hasRangeEnd ||
-                                        (suppliedNumbers != null &&
-                                        (hasRangeStart || hasRangeEnd))) {
-                                    throw new IllegalArgumentException(
-                                        "Supply either individual messageNumbers or both range endpoints."
-                                    );
-                                }
-
-                                result = personalMemoryStore.deleteByMessageNumbers(
-                                    requestedNumbers, rangeStart, rangeEnd
-                                );
-
+                                if (personalMemoryStore == null) throw new IllegalStateException("Personal Folder storage unavailable");
+                                result = personalMemoryStore.deleteAllPersonalData();
                             } catch (Exception error) {
                                 Log.e(TAG, "Personal Folder deletion failed", error);
                                 result = new JSONObject();
                                 result.put("status", "error");
-                                result.put(
-                                    "message",
-                                    "Personal Folder deletion failed."
-                                );
+                                result.put("message", "Personal Folder deletion failed.");
                             }
-
-                            sendPersonalFunctionResponse(
-                                callId, functionName, result
-                            );
-                            continue;
-                        }
-
-                        if ("search_personal_message".equals(functionName)) {
-                            JSONObject args = call.optJSONObject("args");
-                            JSONObject result;
-
-                            try {
-                                if (personalMemoryStore == null || args == null) {
-                                    throw new IllegalStateException(
-                                        "Personal Folder storage unavailable"
-                                    );
-                                }
-
-                                Object value = args.opt("messageNumber");
-                                if (!(value instanceof Number)) {
-                                    throw new IllegalArgumentException(
-                                        "A Personal Folder message number is required"
-                                    );
-                                }
-
-                                Number numeric = (Number) value;
-                                int number = numeric.intValue();
-
-                                if (numeric.doubleValue() != number || number <= 0) {
-                                    throw new IllegalArgumentException(
-                                        "Invalid Personal Folder message number"
-                                    );
-                                }
-
-                                result = personalMemoryStore.searchByMessageNumber(number);
-
-                            } catch (Exception error) {
-                                Log.e(TAG, "Personal Folder search failed", error);
-                                result = new JSONObject();
-                                result.put("status", "error");
-                                result.put(
-                                    "message",
-                                    "Personal Folder search is temporarily unavailable."
-                                );
-                                result.put("results", new JSONArray());
-                            }
-
-                            sendPersonalFunctionResponse(
-                                callId, functionName, result
-                            );
-                            continue;
-                        }
-
-                        if ("count_personal_messages".equals(functionName)) {
-                            JSONObject result;
-
-                            try {
-                                if (personalMemoryStore == null) {
-                                    throw new IllegalStateException(
-                                        "Personal Folder storage unavailable"
-                                    );
-                                }
-
-                                result = personalMemoryStore.countPersonalMessages();
-
-                            } catch (Exception error) {
-                                Log.e(TAG, "Personal Folder count failed", error);
-                                result = new JSONObject();
-                                result.put("status", "error");
-                                result.put(
-                                    "message",
-                                    "Personal Folder count is temporarily unavailable."
-                                );
-                            }
-
-                            sendPersonalFunctionResponse(
-                                callId, functionName, result
-                            );
+                            sendPersonalFunctionResponse(callId, functionName, result);
                             continue;
                         }
 

@@ -25,7 +25,6 @@ public final class PersonalMemoryStore {
 
     private final File personalFile;
     private final File locationFile;
-    private int lastAssignedMessageNumber;
 
     public PersonalMemoryStore(File appFilesDirectory) {
         File directory = new File(appFilesDirectory, "memory/personal");
@@ -35,274 +34,64 @@ public final class PersonalMemoryStore {
 
     public synchronized JSONObject saveMessages(List<String> messages)
             throws Exception {
-        if (messages == null || messages.isEmpty()) {
-            return result("invalid", "No Personal Folder messages supplied.");
-        }
-
-        List<String> cleanMessages = new ArrayList<>();
-
+        if (messages == null || messages.isEmpty()) return result("invalid", "No Personal Folder message supplied.");
+        StringBuilder merged = new StringBuilder();
         for (String message : messages) {
             String clean = message == null ? "" : message.trim();
-
-            if (clean.isEmpty()) {
-                return result("invalid", "Personal Folder messages cannot be empty.");
-            }
-
-            if (clean.length() > MAX_MESSAGE_CHARS) {
-                return result("invalid", "Each Personal Folder message must be 1000 characters or fewer.");
-            }
-
-            cleanMessages.add(clean);
+            if (clean.isEmpty()) continue;
+            if (merged.length() > 0) merged.append('\n');
+            merged.append(clean);
         }
-
-        JSONArray entries = readEntries();
-        int nextNumber = ensureMessageNumbers(entries) + 1;
-        JSONArray savedMessages = new JSONArray();
-
-        SimpleDateFormat formatter = new SimpleDateFormat(
-            "yyyy-MM-dd'T'HH:mm:ss.SSSZ",
-            Locale.US
-        );
-        formatter.setTimeZone(TimeZone.getDefault());
-
-        for (String message : cleanMessages) {
-            String timestamp = formatter.format(new Date());
-
-            JSONObject item = new JSONObject();
-            item.put("messageNumber", nextNumber);
-            item.put("timestamp", timestamp);
-            item.put("text", message);
-            entries.put(item);
-
-            JSONObject saved = new JSONObject();
-            saved.put("messageNumber", nextNumber);
-            saved.put("timestamp", timestamp);
-            savedMessages.put(saved);
-
-            lastAssignedMessageNumber = nextNumber;
-            nextNumber++;
-        }
-
-        writeEntries(entries);
-
-        JSONObject response = result("saved", "Personal Folder messages saved.");
-        response.put("saved_count", savedMessages.length());
-        response.put("saved_messages", savedMessages);
-        response.put("total_count", countEntries(entries));
-        return response;
-    }
-
-    public synchronized JSONObject updateMessage(int messageNumber, String message)
-            throws Exception {
-        if (messageNumber <= 0) {
-            return result("invalid", "A valid Personal Folder message number is required.");
-        }
-
-        String clean = message == null ? "" : message.trim();
-        if (clean.isEmpty()) {
-            return result("invalid", "Personal Folder message cannot be empty.");
-        }
+        String clean = merged.toString().trim();
+        if (clean.isEmpty()) return result("invalid", "Personal Folder message cannot be empty.");
         if (clean.length() > MAX_MESSAGE_CHARS) {
-            return result("invalid", "Personal Folder messages must be 1000 characters or fewer.");
+            return result("invalid", "The complete Personal Folder message must be compressed to 1000 characters or fewer.");
         }
-
         JSONArray entries = readEntries();
-        ensureMessageNumbers(entries);
-
-        for (int i = 0; i < entries.length(); i++) {
-            JSONObject item = entries.optJSONObject(i);
-            if (item == null || item.optInt("messageNumber", 0) != messageNumber) {
-                continue;
-            }
-
-            item.put("text", clean);
-            writeEntries(entries);
-
-            JSONObject response = result("updated", "Personal Folder message updated.");
-            response.put("messageNumber", messageNumber);
-            response.put("timestamp", item.optString("timestamp", ""));
-            response.put("total_count", countEntries(entries));
-            return response;
-        }
-
-        JSONObject response = result("not_found", "Personal Folder message number not found; no new entry was created.");
-        response.put("messageNumber", messageNumber);
-        response.put("total_count", countEntries(entries));
+        SimpleDateFormat formatter = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSSZ", Locale.US);
+        formatter.setTimeZone(TimeZone.getDefault());
+        String timestamp = formatter.format(new Date());
+        JSONObject item = entries.length() > 0 ? entries.optJSONObject(0) : null;
+        if (item == null) item = new JSONObject();
+        item.put("timestamp", timestamp);
+        item.put("text", clean);
+        writeEntries(new JSONArray().put(item));
+        JSONObject response = result("saved", "Personal Folder updated.");
+        response.put("saved_count", 1);
+        response.put("total_count", 1);
+        response.put("timestamp", timestamp);
         return response;
     }
 
-    public synchronized JSONObject deleteByMessageNumbers(
-            List<Integer> requestedNumbers,
-            int rangeStart,
-            int rangeEnd) throws Exception {
-
-        HashSet<Integer> requested = new HashSet<>();
-
-        if (requestedNumbers != null) {
-            for (Integer number : requestedNumbers) {
-                if (number == null || number <= 0) {
-                    return result("invalid", "Invalid Personal Folder message number.");
-                }
-                requested.add(number);
-            }
-        }
-
-        boolean hasRange = rangeStart != 0 || rangeEnd != 0;
-
-        if (hasRange && (rangeStart <= 0 || rangeEnd < rangeStart)) {
-            return result("invalid", "Invalid Personal Folder message number range.");
-        }
-
-        if (requested.isEmpty() && !hasRange) {
-            return result("invalid", "No Personal Folder message numbers supplied.");
-        }
-
+    public synchronized JSONObject deleteAllPersonalData() throws Exception {
         JSONArray entries = readEntries();
-        ensureMessageNumbers(entries);
-
-        JSONArray remaining = new JSONArray();
-        JSONArray deletedNumbers = new JSONArray();
-        int deletedCount = 0;
-
-        for (int i = 0; i < entries.length(); i++) {
-            JSONObject item = entries.optJSONObject(i);
-            if (item == null) continue;
-
-            int number = item.optInt("messageNumber", 0);
-
-            boolean explicitlyRequested = requested.contains(number);
-            boolean insideRange = hasRange &&
-                number >= rangeStart && number <= rangeEnd;
-
-            if (number > 0 && (explicitlyRequested || insideRange)) {
-                deletedNumbers.put(number);
-                deletedCount++;
-            } else {
-                remaining.put(item);
-            }
-        }
-
-        if (deletedCount > 0) {
-            writeEntries(remaining);
-        }
-
-        JSONObject response = result(
-            deletedCount == 0 ? "not_found" : "deleted",
-            deletedCount == 0
-                ? "No matching Personal Folder messages found."
-                : "Requested Personal Folder messages deleted."
-        );
+        int deletedCount = entries.length() > 0 ? 1 : 0;
+        writeEntries(new JSONArray());
+        JSONObject response = result(deletedCount == 0 ? "empty" : "deleted",
+            deletedCount == 0 ? "Personal Folder is already empty." : "Personal Folder cleared.");
         response.put("deleted_count", deletedCount);
-        response.put("deleted_message_numbers", deletedNumbers);
-        response.put("total_count", countEntries(remaining));
+        response.put("total_count", 0);
         return response;
     }
 
-    public synchronized JSONObject searchByMessageNumber(int messageNumber)
-            throws Exception {
-        if (messageNumber <= 0) {
-            JSONObject invalid = result(
-                "invalid", "A valid Personal Folder message number is required."
-            );
-            invalid.put("results", new JSONArray());
-            return invalid;
-        }
-
+    public synchronized JSONObject countPersonalMessages() throws Exception {
         JSONArray entries = readEntries();
-        ensureMessageNumbers(entries);
-
-        JSONArray results = new JSONArray();
-
-        for (int i = 0; i < entries.length(); i++) {
-            JSONObject item = entries.optJSONObject(i);
-            if (item == null ||
-                    item.optInt("messageNumber", 0) != messageNumber) {
-                continue;
-            }
-
-            JSONObject selected = new JSONObject();
-            selected.put("messageNumber", messageNumber);
-            selected.put("timestamp", item.optString("timestamp", ""));
-            selected.put("text", item.optString("text", ""));
-            results.put(selected);
-            break;
-        }
-
-        JSONObject response = result(
-            results.length() == 0 ? "not_found" : "found",
-            results.length() == 0
-                ? "Personal Folder message not found."
-                : "Personal Folder message retrieved."
-        );
-        response.put("messageNumber", messageNumber);
-        response.put("results", results);
-        return response;
-    }
-
-    public synchronized JSONObject countPersonalMessages()
-            throws Exception {
-        JSONArray entries = readEntries();
-        ensureMessageNumbers(entries);
-
-        int totalCount = 0;
-        int highestActiveNumber = 0;
-
-        for (int i = 0; i < entries.length(); i++) {
-            JSONObject item = entries.optJSONObject(i);
-            if (item == null) continue;
-
-            int number = item.optInt("messageNumber", 0);
-            if (number <= 0 || item.optString("text", "").trim().isEmpty()) {
-                continue;
-            }
-
-            totalCount++;
-            highestActiveNumber = Math.max(highestActiveNumber, number);
-        }
-
-        JSONObject response = result(
-            "ok", "Personal Folder count retrieved."
-        );
-        response.put("total_count", totalCount);
-        response.put("highest_message_number", highestActiveNumber);
+        JSONObject response = result("ok", "Personal Folder count retrieved.");
+        response.put("total_count", entries.length() > 0 ? 1 : 0);
         return response;
     }
 
     public synchronized String getContext() {
         try {
             JSONArray entries = readEntries();
-            ensureMessageNumbers(entries);
-
-            StringBuilder context = new StringBuilder();
-
-            for (int i = 0; i < entries.length(); i++) {
-                JSONObject item = entries.optJSONObject(i);
-                if (item == null) continue;
-
-                int number = item.optInt("messageNumber", 0);
-                String timestamp = item.optString("timestamp", "");
-                String text = item.optString("text", "").trim();
-
-                if (number <= 0 || text.isEmpty()) continue;
-
-                if (context.length() > 0) context.append('\n');
-
-                context.append('[')
-                    .append(number)
-                    .append("] ")
-                    .append(timestamp)
-                    .append(" — ")
-                    .append(text);
-            }
-
-            return context.toString();
-
+            if (entries.length() == 0) return "";
+            JSONObject item = entries.optJSONObject(0);
+            return item == null ? "" : item.optString("text", "").trim();
         } catch (Exception error) {
             Log.e(TAG, "Unable to read Personal Folder", error);
             return "";
         }
     }
-
 
     private JSONObject readLocationData() throws Exception {
         AtomicFile atomicFile = new AtomicFile(locationFile);
@@ -393,39 +182,8 @@ public final class PersonalMemoryStore {
         }
     }
 
-    private int ensureMessageNumbers(JSONArray entries) throws Exception {
-        int highest = lastAssignedMessageNumber;
-
-        for (int i = 0; i < entries.length(); i++) {
-            JSONObject item = entries.optJSONObject(i);
-            if (item == null) continue;
-            highest = Math.max(highest, item.optInt("messageNumber", 0));
-        }
-
-        boolean changed = false;
-
-        for (int i = 0; i < entries.length(); i++) {
-            JSONObject item = entries.optJSONObject(i);
-            if (item == null) continue;
-
-            if (item.optInt("messageNumber", 0) <= 0) {
-                item.put("messageNumber", ++highest);
-                changed = true;
-            }
-        }
-
-        lastAssignedMessageNumber = highest;
-
-        if (changed) {
-            writeEntries(entries);
-        }
-
-        return highest;
-    }
-
     private JSONArray readEntries() throws Exception {
         if (!personalFile.exists()) {
-            lastAssignedMessageNumber = 0;
             return new JSONArray();
         }
 
@@ -446,19 +204,28 @@ public final class PersonalMemoryStore {
             JSONArray entries = root.optJSONArray("entries");
             if (entries == null) entries = new JSONArray();
 
-            int highest = Math.max(0, root.optInt("lastMessageNumber", 0));
-
+            JSONArray normalized = new JSONArray();
+            StringBuilder combined = new StringBuilder();
+            String timestamp = "";
+            boolean hadLegacyNumber = false;
             for (int i = 0; i < entries.length(); i++) {
-                JSONObject item = entries.optJSONObject(i);
-                if (item != null) {
-                    highest = Math.max(
-                        highest, item.optInt("messageNumber", 0)
-                    );
-                }
+                JSONObject old = entries.optJSONObject(i);
+                if (old == null) continue;
+                hadLegacyNumber = hadLegacyNumber || old.has("messageNumber");
+                String text = old.optString("text", "").trim();
+                if (text.isEmpty()) continue;
+                if (combined.length() > 0) combined.append('\n');
+                combined.append(text);
+                if (timestamp.isEmpty()) timestamp = old.optString("timestamp", "");
             }
-
-            lastAssignedMessageNumber = highest;
-            return entries;
+            if (combined.length() > 0) {
+                JSONObject single = new JSONObject();
+                single.put("timestamp", timestamp);
+                single.put("text", combined.toString());
+                normalized.put(single);
+            }
+            if (normalized.length() != entries.length() || hadLegacyNumber) writeEntries(normalized);
+            return normalized;
         }
     }
 
@@ -475,7 +242,6 @@ public final class PersonalMemoryStore {
 
         JSONObject root = new JSONObject();
         root.put("version", 1);
-        root.put("lastMessageNumber", lastAssignedMessageNumber);
         root.put("entries", entries);
 
         File temporary = new File(directory, "personal.json.tmp");
@@ -498,19 +264,9 @@ public final class PersonalMemoryStore {
     }
 
     private static int countEntries(JSONArray entries) {
-        int count = 0;
-
-        for (int i = 0; i < entries.length(); i++) {
-            JSONObject item = entries.optJSONObject(i);
-            if (item == null) continue;
-
-            if (item.optInt("messageNumber", 0) > 0 &&
-                    !item.optString("text", "").trim().isEmpty()) {
-                count++;
-            }
-        }
-
-        return count;
+        if (entries.length() == 0) return 0;
+        JSONObject item = entries.optJSONObject(0);
+        return item != null && !item.optString("text", "").trim().isEmpty() ? 1 : 0;
     }
 
     private static JSONObject result(String status, String message)
