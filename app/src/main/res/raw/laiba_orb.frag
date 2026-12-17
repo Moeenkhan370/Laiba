@@ -68,22 +68,35 @@ void main(void) {
 
     vec3 color = vec3(0.003, 0.006, 0.018);
 
-    // Layered blue-violet nebula with a clearer, slow fluid drift.
-    // Uses the existing call clock, so it freezes exactly with the orb.
-    vec2 nebulaUv = uv * vec2(5.5, 9.0)
-            + vec2(t * 0.045, -t * 0.058);
-    float nebulaA = noise(nebulaUv);
-    float nebulaB = noise(nebulaUv * 1.73
-            + vec2(-t * 0.034, t * 0.046));
-    float nebulaFlow = smoothstep(0.30, 0.76,
-            nebulaA * 0.62 + nebulaB * 0.38);
+    // Multi-layer flowing nebula: gentle rotation + warped drift make
+    // the color clouds visibly travel while sharing the call freeze clock.
+    vec2 nebulaPos = uv - vec2(0.5);
+    float nebulaAngle = t * 0.035;
+    mat2 nebulaRotation = mat2(cos(nebulaAngle), -sin(nebulaAngle),
+            sin(nebulaAngle), cos(nebulaAngle));
+    vec2 nebulaUv = nebulaRotation * (nebulaPos * vec2(5.0, 8.0));
+    vec2 nebulaWarp = vec2(
+            noise(nebulaUv * 0.72 + vec2(t * 0.12, -t * 0.09)),
+            noise(nebulaUv * 0.72 + vec2(-t * 0.08, t * 0.11)));
+    vec2 nebulaFlowUv = nebulaUv + (nebulaWarp - 0.5) * 2.2
+            + vec2(t * 0.10, -t * 0.13);
+    float nebulaA = noise(nebulaFlowUv);
+    float nebulaB = noise(nebulaFlowUv * 1.55
+            + vec2(-t * 0.075, t * 0.095));
+    float nebulaC = noise(nebulaFlowUv * 0.48
+            + vec2(t * 0.055, t * 0.07));
+    float nebulaDensity = nebulaA * 0.48 + nebulaB * 0.32
+            + nebulaC * 0.20;
+    float nebulaFlow = smoothstep(0.34, 0.68, nebulaDensity);
+    float nebulaCore = smoothstep(0.56, 0.82, nebulaDensity);
     vec3 nebulaColor = mix(
-            vec3(0.018, 0.075, 0.25),
-            vec3(0.15, 0.035, 0.28),
-            smoothstep(0.30, 0.72, nebulaB));
-    float nebulaGlow = smoothstep(0.62, 0.90, nebulaA);
-    color += nebulaColor * nebulaFlow * 0.78;
-    color += vec3(0.015, 0.13, 0.25) * nebulaGlow * 0.28;
+            vec3(0.025, 0.12, 0.38),
+            vec3(0.30, 0.045, 0.48),
+            smoothstep(0.34, 0.70, nebulaB));
+    nebulaColor = mix(nebulaColor, vec3(0.025, 0.38, 0.62),
+            smoothstep(0.48, 0.76, nebulaC) * 0.55);
+    color += nebulaColor * nebulaFlow * 1.05;
+    color += vec3(0.10, 0.30, 0.72) * nebulaCore * 0.48;
 
     vec2 starGrid = uv * vec2(115.0, 205.0)
             + vec2(t * 0.22, -t * 0.34);
