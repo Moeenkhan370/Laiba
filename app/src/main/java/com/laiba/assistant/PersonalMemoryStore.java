@@ -21,7 +21,7 @@ import java.util.TimeZone;
 
 public final class PersonalMemoryStore {
     private static final String TAG = "LAIBA_PERSONAL";
-    private static final int MAX_MESSAGE_CHARS = 500;
+    private static final int MAX_MESSAGE_CHARS = 1000;
 
     private final File personalFile;
     private final File locationFile;
@@ -49,7 +49,7 @@ public final class PersonalMemoryStore {
             }
 
             if (clean.length() > MAX_MESSAGE_CHARS) {
-                return result("invalid", "Each Personal Folder message must be 500 characters or fewer.");
+                return result("invalid", "Each Personal Folder message must be 1000 characters or fewer.");
             }
 
             cleanMessages.add(clean);
@@ -88,6 +88,45 @@ public final class PersonalMemoryStore {
         JSONObject response = result("saved", "Personal Folder messages saved.");
         response.put("saved_count", savedMessages.length());
         response.put("saved_messages", savedMessages);
+        response.put("total_count", countEntries(entries));
+        return response;
+    }
+
+    public synchronized JSONObject updateMessage(int messageNumber, String message)
+            throws Exception {
+        if (messageNumber <= 0) {
+            return result("invalid", "A valid Personal Folder message number is required.");
+        }
+
+        String clean = message == null ? "" : message.trim();
+        if (clean.isEmpty()) {
+            return result("invalid", "Personal Folder message cannot be empty.");
+        }
+        if (clean.length() > MAX_MESSAGE_CHARS) {
+            return result("invalid", "Personal Folder messages must be 1000 characters or fewer.");
+        }
+
+        JSONArray entries = readEntries();
+        ensureMessageNumbers(entries);
+
+        for (int i = 0; i < entries.length(); i++) {
+            JSONObject item = entries.optJSONObject(i);
+            if (item == null || item.optInt("messageNumber", 0) != messageNumber) {
+                continue;
+            }
+
+            item.put("text", clean);
+            writeEntries(entries);
+
+            JSONObject response = result("updated", "Personal Folder message updated.");
+            response.put("messageNumber", messageNumber);
+            response.put("timestamp", item.optString("timestamp", ""));
+            response.put("total_count", countEntries(entries));
+            return response;
+        }
+
+        JSONObject response = result("not_found", "Personal Folder message number not found; no new entry was created.");
+        response.put("messageNumber", messageNumber);
         response.put("total_count", countEntries(entries));
         return response;
     }
