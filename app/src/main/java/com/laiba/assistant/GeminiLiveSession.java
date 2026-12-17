@@ -457,7 +457,7 @@ public final class GeminiLiveSession {
             modeFunction.put(
                 "description",
                 "Use ONLY when the user clearly requests changing Laiba's conversation mode. " +
-                "Supported modes: SERIOUS, AKADDU, COMEDY, GEN_Z_GIRLFRIEND, FRIENDS, NOSTALGIA. " +
+                "Supported modes: SERIOUS, AKADDU, COMEDY, GEN_Z_GIRLFRIEND, FRIENDS, NOSTALGIA, LEGAL_RIGHTS_ADVISOR. " +
                 "Translate the user's mode-switch request into Urdu or English and pass it to ModeManager. " +
                 "A normal mode switch is temporary by default until a permanent mode is established. " +
                 "Set permanent=true when the user explicitly asks to make the mode permanent, " +
@@ -480,7 +480,7 @@ public final class GeminiLiveSession {
             modeProperty.put("type", "STRING");
             modeProperty.put(
                 "description",
-                "Requested mode: SERIOUS, AKADDU, COMEDY, GEN_Z_GIRLFRIEND, FRIENDS, or NOSTALGIA."
+                "Requested mode: SERIOUS, AKADDU, COMEDY, GEN_Z_GIRLFRIEND, FRIENDS, NOSTALGIA, or LEGAL_RIGHTS_ADVISOR."
             );
             modeProperty.put(
                 "enum",
@@ -491,6 +491,7 @@ public final class GeminiLiveSession {
                     .put("GEN_Z_GIRLFRIEND")
                     .put("FRIENDS")
                     .put("NOSTALGIA")
+                    .put("LEGAL_RIGHTS_ADVISOR")
             );
 
             JSONObject requestProperty = new JSONObject();
@@ -1014,7 +1015,7 @@ public final class GeminiLiveSession {
                                 result.put("status", "error");
                                 result.put(
                                     "message",
-                                    "Unable to change mode. Valid modes are SERIOUS, AKADDU, COMEDY, GEN_Z_GIRLFRIEND, FRIENDS, and NOSTALGIA."
+                                    "Unable to change mode. Valid modes are SERIOUS, AKADDU, COMEDY, GEN_Z_GIRLFRIEND, FRIENDS, NOSTALGIA, and LEGAL_RIGHTS_ADVISOR."
                                 );
                                 sendPersonalFunctionResponse(
                                     callId, functionName, result
