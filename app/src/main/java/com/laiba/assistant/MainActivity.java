@@ -279,6 +279,208 @@ public class MainActivity extends Activity {
         o.setBackground(g); o.setElevation(18); return o;
     }
 
+
+    // Compact animated status pill. It occupies the original status label slot.
+    private final class AnimatedStatusTextView extends TextView {
+        private final StatusGlyphDrawable glyph = new StatusGlyphDrawable();
+        private ValueAnimator pulseAnimator;
+
+        AnimatedStatusTextView() {
+            super(MainActivity.this);
+            setTextSize(14);
+            setGravity(Gravity.CENTER);
+            setIncludeFontPadding(false);
+            setSingleLine(true);
+            setPadding(dp(10), 0, dp(12), 0);
+            setCompoundDrawablePadding(dp(7));
+            glyph.setBounds(0, 0, dp(18), dp(18));
+            setCompoundDrawablesRelative(glyph, null, null, null);
+            updateStatusStyle("Call Mode");
+        }
+
+        @Override
+        public void setText(CharSequence value, BufferType type) {
+            super.setText(value, type);
+            if (glyph != null) {
+                updateStatusStyle(value == null ? "" : value.toString());
+            }
+        }
+
+        private void updateStatusStyle(String value) {
+            String state = value.toLowerCase(java.util.Locale.US);
+            int mode;
+            int color;
+
+            if (state.contains("connect") || state.contains("starting audio")) {
+                mode = 4;
+                color = 0xff83baff;
+            } else if (state.contains("search")) {
+                mode = 3;
+                color = 0xffffc96f;
+            } else if (state.contains("think")) {
+                mode = 1;
+                color = 0xffc5a0ff;
+            } else if (state.contains("speak")) {
+                mode = 2;
+                color = 0xff70e8b5;
+            } else if (state.contains("listen")) {
+                mode = 0;
+                color = 0xff65e7ff;
+            } else {
+                mode = 5;
+                color = 0xffb8c7e8;
+            }
+
+            glyph.setMode(mode, color);
+            setTextColor(color);
+            int fill = Color.argb(30, Color.red(color),
+                    Color.green(color), Color.blue(color));
+            int border = Color.argb(105, Color.red(color),
+                    Color.green(color), Color.blue(color));
+            setBackground(shape(fill, dp(18), dp(1), border));
+        }
+
+        @Override
+        protected void onAttachedToWindow() {
+            super.onAttachedToWindow();
+            if (pulseAnimator == null) {
+                pulseAnimator = ValueAnimator.ofFloat(0f, 1f);
+                pulseAnimator.setDuration(1250L);
+                pulseAnimator.setRepeatCount(ValueAnimator.INFINITE);
+                pulseAnimator.setInterpolator(new LinearInterpolator());
+                pulseAnimator.addUpdateListener(animation ->
+                        glyph.setPhase((float) animation.getAnimatedValue()));
+            }
+            if (!pulseAnimator.isStarted()) pulseAnimator.start();
+        }
+
+        @Override
+        protected void onDetachedFromWindow() {
+            if (pulseAnimator != null) pulseAnimator.cancel();
+            super.onDetachedFromWindow();
+        }
+    }
+
+    // Small state-specific glyphs animate without changing the call layout.
+    private final class StatusGlyphDrawable
+            extends android.graphics.drawable.Drawable {
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final RectF bounds = new RectF();
+        private int mode = 5;
+        private int color = 0xffb8c7e8;
+        private float phase;
+        private int alpha = 255;
+
+        void setMode(int nextMode, int nextColor) {
+            mode = nextMode;
+            color = nextColor;
+            invalidateSelf();
+        }
+
+        void setPhase(float value) {
+            phase = value;
+            invalidateSelf();
+        }
+
+        @Override
+        public void draw(Canvas canvas) {
+            android.graphics.Rect area = getBounds();
+            float scale = Math.min(area.width(), area.height()) / 18f;
+            if (scale <= 0f) return;
+
+            canvas.save();
+            canvas.translate(area.left, area.top);
+            canvas.scale(scale, scale);
+            paint.setColor(color);
+            paint.setAlpha(alpha);
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(1.7f);
+            paint.setStrokeCap(Paint.Cap.ROUND);
+            paint.setStrokeJoin(Paint.Join.ROUND);
+
+            if (mode == 0) {
+                // Listening: soft, expanding audio waves.
+                paint.setStyle(Paint.Style.FILL);
+                canvas.drawCircle(9f, 9f, 1.5f, paint);
+                paint.setStyle(Paint.Style.STROKE);
+                float spread = 1.5f + 0.8f * (float) Math.sin(phase * Math.PI * 2);
+                bounds.set(4f - spread * 0.25f, 4f, 14f + spread * 0.25f, 14f);
+                canvas.drawArc(bounds, -58f, 116f, false, paint);
+                bounds.set(1.5f, 1.5f, 16.5f, 16.5f);
+                paint.setAlpha((int) (alpha * (0.45f + 0.35f * phase)));
+                canvas.drawArc(bounds, -58f, 116f, false, paint);
+            } else if (mode == 1) {
+                // Thinking: three gently pulsing thought dots.
+                paint.setStyle(Paint.Style.FILL);
+                for (int i = 0; i < 3; i++) {
+                    float wave = 0.5f + 0.5f
+                            * (float) Math.sin((phase * 2.0 + i * 0.22) * Math.PI);
+                    paint.setAlpha((int) (alpha * (0.38f + 0.62f * wave)));
+                    canvas.drawCircle(4f + i * 5f, 9f - wave * 1.2f,
+                            1.45f, paint);
+                }
+            } else if (mode == 2) {
+                // Speaking: a live five-bar voice waveform.
+                paint.setStyle(Paint.Style.FILL);
+                for (int i = 0; i < 5; i++) {
+                    float wave = Math.abs((float) Math.sin(
+                            phase * Math.PI * 2f + i * 0.92f));
+                    float height = 4f + wave * 9f;
+                    canvas.drawRoundRect(2f + i * 3.5f,
+                            9f - height / 2f, 4f + i * 3.5f,
+                            9f + height / 2f, 1f, 1f, paint);
+                }
+            } else if (mode == 3) {
+                // Searching: magnifier with a subtle rotating sweep.
+                bounds.set(2.5f, 2.5f, 12.5f, 12.5f);
+                canvas.drawArc(bounds, phase * 360f, 300f, false, paint);
+                canvas.drawLine(11f, 11f, 16f, 16f, paint);
+                paint.setStyle(Paint.Style.FILL);
+                canvas.drawCircle(7.5f, 7.5f, 1.1f, paint);
+            } else if (mode == 4) {
+                // Connecting: signal tower and pulsing connection arcs.
+                canvas.drawLine(9f, 7f, 9f, 15.5f, paint);
+                canvas.drawLine(5.5f, 15.5f, 12.5f, 15.5f, paint);
+                paint.setStyle(Paint.Style.FILL);
+                canvas.drawCircle(9f, 5f, 1.5f, paint);
+                paint.setStyle(Paint.Style.STROKE);
+                float sweep = 0.55f + 0.45f
+                        * (float) Math.sin(phase * Math.PI * 2f);
+                paint.setAlpha((int) (alpha * (0.4f + 0.6f * sweep)));
+                bounds.set(4f, 0.5f, 14f, 10.5f);
+                canvas.drawArc(bounds, 218f, 104f, false, paint);
+                bounds.set(1f, -2.5f, 17f, 13.5f);
+                paint.setAlpha((int) (alpha * (0.25f + 0.45f * (1f - sweep))));
+                canvas.drawArc(bounds, 218f, 104f, false, paint);
+            } else {
+                paint.setStyle(Paint.Style.STROKE);
+                bounds.set(3f, 3f, 15f, 15f);
+                canvas.drawCircle(9f, 9f, 5.5f, paint);
+                paint.setStyle(Paint.Style.FILL);
+                canvas.drawCircle(9f, 9f, 1.6f, paint);
+            }
+
+            canvas.restore();
+        }
+
+        @Override
+        public void setAlpha(int value) {
+            alpha = Math.max(0, Math.min(255, value));
+            invalidateSelf();
+        }
+
+        @Override
+        public void setColorFilter(android.graphics.ColorFilter filter) {
+            paint.setColorFilter(filter);
+            invalidateSelf();
+        }
+
+        @Override
+        public int getOpacity() {
+            return android.graphics.PixelFormat.TRANSLUCENT;
+        }
+    }
+
     private TextView createBackButton() {
         TextView back = text("‹", 34, Color.WHITE, true);
         back.setGravity(Gravity.CENTER);
@@ -1085,7 +1287,8 @@ public class MainActivity extends Activity {
         laibaTitleText.setTranslationY(-dp(37));
         page.addView(laibaTitleText);
         gap(page, dp(8));
-        callStatusText = text("Call Mode", 14, 0xffaab8df, false);
+        callStatusText = new AnimatedStatusTextView();
+        callStatusText.setText("Call Mode");
         callStatusText.setTranslationY(-dp(37));
         page.addView(callStatusText);
 
