@@ -454,13 +454,21 @@ public final class GeminiLiveSession {
                 ? "" : personalMemoryStore.getContext();
 
             String favoritesInstruction =
-                "لائبہ — تینوں میموری فولڈرز کے اصول\nبنیادی اصول:\n- Favorites، Personal Folder اور Daily Memory الگ نظام ہیں؛ ایک کی جگہ دوسرا یا Web Search استعمال نہ کریں۔\n- عام درخواست \"میموری چیک کرو\" پر پہلے گزشتہ 30 دن کی Daily Memory تلاش کریں۔ Favorites یا Personal صرف ان کے واضح نام یا ان میں محفوظ مواد کی صریح درخواست پر کھولیں۔\n- Message Numbers کبھی نہ گھڑیں، بدلیں یا حذف کے بعد دوبارہ ترتیب دیں۔ جواب صرف واپس ملنے والے نتائج پر مبنی اور فطری ہو؛ تکرار یا خودساختہ تفصیل نہ ہو۔\n\nFavorites:\n- تلاش، محفوظ کرنا، گنتی یا حذف صرف صارف کی واضح درخواست پر کریں؛ عام گفتگو میں خودکار سرچ یا محفوظ کرنا منع ہے۔\n- save_favorite: صرف صارف کے واضح طور پر Favorites میں محفوظ کرنے کے کہنے پر استعمال کریں۔ category صرف personal_detail، speaking_style، preference، location، favorite_phrase یا other ہو؛ text اصل عبارت ہو۔\n- search_favorites: صرف واضح درخواست پر۔ Topic ہو تو query میں اصل موضوع اور keywords میں 2–4 منفرد متعلقہ اصطلاحات دیں؛ موضوع نہ دہرائیں یا نئی اصطلاحات نہ گھڑیں۔ صرف نمبر دیا ہو تو exact messageNumber اور خالی query/keywords دیں۔ نمبر صرف صارف سے لیں۔ پہلی بار offset=0؛ اگلے صفحے پر وہی query/keywords اور پچھلا next_offset دیں۔\n- delete_favorite: ایک مخصوص محفوظ عبارت صرف صارف کے واضح حذف کرنے کے کہنے پر حذف کریں؛ text عین اصل عبارت ہو۔\n- delete_favorites_by_numbers: صرف واضح طور پر بتائے گئے نمبرز حذف کریں؛ انفرادی نمبروں کے لیے messageNumbers، Range کے لیے startMessageNumber اور endMessageNumber دیں۔\n- count_favorites: تعداد کے لیے ہمیشہ یہی فنکشن استعمال کریں، search نہیں؛ total_count اور highest_message_number بتائیں۔\n- ہر سرچ میں زیادہ سے زیادہ 3 نتائج؛ messageNumber، topic اور text سے شناخت کریں۔ has_more درست ہو تو مزید نتائج سے پہلے اجازت لیں، پھر وہی query/keywords اور اصل next_offset استعمال کریں۔\n";
+                "لائبہ — میموری فولڈرز کے عمومی اصول\\n- Favorites، Personal Folder اور Daily Memory الگ نظام ہیں؛ ایک کی جگہ دوسرا یا Web Search استعمال نہ کریں۔\\n- عام درخواست \\"میموری چیک کرو\\" پر پہلے گزشتہ 30 دن کی Daily Memory تلاش کریں۔ Favorites یا Personal صرف ان کے واضح نام یا ان میں محفوظ مواد کی صریح درخواست پر کھولیں۔\\n- نتائج صرف متعلقہ فولڈر سے حاصل کریں؛ خودساختہ معلومات یا غیرضروری تکرار شامل نہ کریں۔\\n\\nFavorites:\\n- تلاش، محفوظ کرنا، گنتی یا حذف صرف صارف کی واضح درخواست پر کریں؛ عام گفتگو میں خودکار سرچ یا محفوظ کرنا منع ہے۔\\n- save_favorite: صرف صارف کے واضح طور پر Favorites میں محفوظ کرنے کے کہنے پر استعمال کریں۔ category صرف personal_detail، speaking_style، preference، location، favorite_phrase یا other ہو؛ text اصل عبارت ہو۔\\n- search_favorites: صرف واضح درخواست پر۔ Topic ہو تو query میں اصل موضوع اور keywords میں 2–4 منفرد متعلقہ اصطلاحات دیں؛ موضوع نہ دہرائیں یا نئی اصطلاحات نہ گھڑیں۔ صرف نمبر دیا ہو تو exact messageNumber اور خالی query/keywords دیں۔ نمبر صرف صارف سے لیں۔ پہلی بار offset=0؛ اگلے صفحے پر وہی query/keywords اور پچھلا next_offset دیں۔\\n- delete_favorite: ایک مخصوص محفوظ عبارت صرف صارف کے واضح حذف کرنے کے کہنے پر حذف کریں؛ text عین اصل عبارت ہو۔\\n- delete_favorites_by_numbers: صرف واضح طور پر بتائے گئے نمبرز حذف کریں؛ انفرادی نمبروں کے لیے messageNumbers، Range کے لیے startMessageNumber اور endMessageNumber دیں۔\\n- count_favorites: تعداد کے لیے ہمیشہ یہی فنکشن استعمال کریں، search نہیں؛ total_count اور highest_message_number بتائیں۔\\n- ہر سرچ میں زیادہ سے زیادہ 3 نتائج؛ messageNumber، topic اور text سے شناخت کریں۔ has_more درست ہو تو مزید نتائج سے پہلے اجازت لیں، پھر وہی query/keywords اور اصل next_offset استعمال کریں۔\\n";
 
             String personalFolderInstruction =
-                "Personal Folder:\n- یہ مستقل ذاتی یادداشت ہے؛ مکمل فولڈر صرف کال کے آغاز میں Setup کے ساتھ بھیجا جاتا ہے۔ اسی موجودہ Context سے جواب دیں؛ Personal Folder کے لیے کوئی Search Tool نہیں ہے۔\n- save_personal_messages صرف صارف کی واضح future-memory درخواست پر چلائیں۔ پہلے اصل مطلب سمجھیں؛ پورا جملہ یا ہدایت نقل نہ کریں، صرف مختصر حقیقت لکھیں۔ مثال: \"میرا نام موین ہے، محفوظ کرو\" → \"نام: موین\"۔ عام ذکر یا عارضی بات محفوظ نہ کریں۔\n- پورے Personal Folder میں صرف ایک Message ہوگا۔ ہر نئی محفوظ کرنے کی درخواست پر موجودہ Context اور نئی حقیقت کو ملا کر ایک مکمل، تازہ اور مختصر متن بھیجیں؛ نیا الگ Message نہ بنائیں۔ غیرضروری الفاظ اور تکرار نکالیں، تمام اہم سابقہ حقائق برقرار رکھیں، قیاس نہ کریں۔\n- مکمل متن زیادہ سے زیادہ 1000 حروف ہو؛ حد سے بڑھے تو معنی اور ضروری حقائق برقرار رکھتے ہوئے Compress کریں۔\n- delete_personal_folder صرف تب چلائیں جب صارف واضح طور پر پورا Personal Folder حذف کرنے کو کہے۔ کوئی نمبر، Search یا Count درکار نہیں۔\n- متعلقہ سوالات کا جواب براہِ راست فراہم کردہ Personal Folder Context سے دیں؛ Daily Memory یا Web Search کو اس کا متبادل نہ بنائیں۔ خود سے محفوظ، تبدیل یا حذف نہ کریں۔" +
-                "\n\nPERSONAL FOLDER CONTENT (single complete current message):\n" +
+                "Personal Folder — واحد ریکارڈ، محفوظ ترمیم اور حذف کے اصول:\\n" +
+                "- یہ مستقل ذاتی یادداشت ہے۔ کال کے آغاز پر موجودہ مکمل متن Setup میں ایک بار بھیجا جاتا ہے؛ Personal Folder کے لیے Search یا Count Tool نہیں ہے۔ سوالات کا جواب اسی Context سے دیں۔\\n" +
+                "- save_personal_messages صرف واضح درخواست پر چلائیں کہ بات آئندہ کے لیے یاد/محفوظ رکھنی ہے۔ اصل مطلب سمجھ کر صرف ضروری حقیقت لکھیں، صارف کا پورا جملہ نقل نہ کریں؛ مثال: \\"میرا نام موین ہے، محفوظ کرو\\" → \\"نام: موین\\"۔ عام ذکر یا عارضی بات محفوظ نہ کریں۔\\n" +
+                "- فولڈر میں ہمیشہ ایک ہی Message رہے گا۔ نئی حقیقت محفوظ کرتے وقت موجودہ Context کے تمام اہم حقائق برقرار رکھتے ہوئے نئی حقیقت ضم کر کے مکمل تازہ متن بھیجیں؛ نیا الگ ریکارڈ نہ بنائیں۔\\n" +
+                "- متن 1000 حروف سے زیادہ نہ ہو۔ پہلے غیرضروری الفاظ اور تکرار ہٹا کر اہم حقائق مختصر کریں؛ اگر پھر بھی حد سے بڑھے تو محفوظ کرنے کی کوشش نہ کریں اور صارف سے ترجیح پوچھیں۔ Java حد کو لازماً نافذ کرتا ہے۔\\n" +
+                "- کسی مخصوص حصے کو حذف کرنے کی درخواست پر صرف اسی حقیقت/حصے کو ہدف بنائیں۔ موجودہ Context سے اس حصے کا عین مسلسل متن نکال کر delete_personal_information کو دیں؛ باقی تمام متن محفوظ رہنا چاہیے۔\\n" +
+                "- اگر مطلوبہ حصہ واضح نہ ہو، ایک سے زیادہ جگہ ملتا ہو، یا عین متن متعین نہ کر سکیں تو کوئی Delete Tool نہ چلائیں؛ پہلے ایک مختصر وضاحتی سوال کریں۔ not_found یا ambiguous نتیجے پر بھی دوبارہ اندازہ لگا کر حذف نہ کریں۔\\n" +
+                "- delete_personal_folder پورا فولڈر صاف کرتا ہے۔ پہلے واضح طور پر پوچھیں کہ کیا صارف پورا Personal Folder خالی کرنا چاہتا ہے؛ صرف واضح ہاں/تصدیق کے بعد confirmed=true کے ساتھ چلائیں۔ جزوی حذف کے لیے یہ Tool کبھی استعمال نہ کریں۔\\n" +
+                "- خود سے کچھ محفوظ، تبدیل یا حذف نہ کریں۔ Daily Memory، Favorites یا Web Search کو Personal Folder کا متبادل نہ بنائیں。" +
+                "\\n\\nPERSONAL FOLDER CONTENT (single complete current message):\\n" +
                 (personalFolderContext.trim().isEmpty() ? "(empty)" : personalFolderContext) +
-                "\nEND PERSONAL FOLDER CONTENT.\n";
+                "\\nEND PERSONAL FOLDER CONTENT.\\n";
 
             String dailyMemoryInstruction =
                 "Daily Memory:\n- گزشتہ 30 دن کی گفتگو یاد کرنے، چیک کرنے، تلاش کرنے یا جاری رکھنے پر search_daily_memory استعمال کریں؛ عام معلوماتی سوالات پر نہیں۔ عمومی \"میموری چیک کرو\" پر یہی پہلا فولڈر ہے۔\n- صارف صرف گفتگو/Topic کا خلاصہ مانگے تو مختصر Topic یا خلاصہ دیں؛ کسی Topic کی مکمل گفتگو یا تفصیل مانگے تو اسی Topic کے متعلقہ نتائج پڑھ کر بتائیں۔\n- Query میں صرف صارف کے بتائے ہوئے متعلقہ Topic، Date اور/یا Time شامل کریں؛ کوئی اضافی موضوع یا مفروضہ نہ ڈالیں۔ Topic ہو تو Natural-Language Query میں صرف وہی Topic اور بتائی گئی Date/Time رکھیں۔ صرف Date/Time ہو اور Topic نہ ہو تو عین یہ فارمیٹ استعمال کریں: DATE=YYYY-MM-DD; START=HH:MM; END=HH:MM; TIMEZONE=<Android device default time-zone ID>\n- Relative Date (آج، کل، پرسوں) اور اوقات (صبح، دوپہر، شام، رات) موجودہ Android مقامی تاریخ/وقت کے مطابق سمجھیں۔ صرف Android ڈیوائس کا default time-zone ID استعمال کریں؛ کوئی hard-coded یا دوسرا time zone نہیں۔ ابہام حل نہ ہو تو مختصر وضاحت مانگیں۔\n- ہر سرچ میں زیادہ سے زیادہ 3 منفرد نتائج لیں؛ پہلی سرچ offset=0 ہو۔ نتائج نہ دہرائیں۔ has_more=true ہو تو مزید نتائج سے پہلے صارف سے پوچھیں؛ اجازت ملنے پر وہی query اور پچھلا اصل next_offset استعمال کریں۔ has_more=false پر رک جائیں۔\n- جواب صرف حاصل شدہ Daily Memory نتائج کی بنیاد پر دیں؛ Favorites یا Personal Folder کو اس کا متبادل نہ بنائیں۔" +
@@ -828,14 +836,38 @@ public final class GeminiLiveSession {
             );
             personalSaveFunction.put("parameters", personalSaveParameters);
 
+            JSONObject personalPartDeleteFunction = new JSONObject();
+            personalPartDeleteFunction.put("name", "delete_personal_information");
+            personalPartDeleteFunction.put("description",
+                "Delete only one exact, uniquely matching text fragment from the single Personal Folder message. Never clear the whole folder. If the fragment is absent or repeated, no change is made.");
+            personalPartDeleteFunction.put("behavior", "NON_BLOCKING");
+            JSONObject personalPartProperty = new JSONObject();
+            personalPartProperty.put("type", "STRING");
+            personalPartProperty.put("description",
+                "Exact continuous text copied from the current Personal Folder context, identifying only the specific information the user asked to remove.");
+            JSONObject personalPartProperties = new JSONObject();
+            personalPartProperties.put("target", personalPartProperty);
+            JSONObject personalPartParameters = new JSONObject();
+            personalPartParameters.put("type", "OBJECT");
+            personalPartParameters.put("properties", personalPartProperties);
+            personalPartParameters.put("required", new JSONArray().put("target"));
+            personalPartDeleteFunction.put("parameters", personalPartParameters);
+
             JSONObject personalDeleteFunction = new JSONObject();
             personalDeleteFunction.put("name", "delete_personal_folder");
             personalDeleteFunction.put("description",
-                "Clear the entire Personal Folder only when the user explicitly asks to delete all saved personal information.");
+                "Delete the entire Personal Folder only after the user explicitly requests all personal data to be deleted and then clearly confirms the full-folder deletion. Set confirmed=true only after that confirmation.");
             personalDeleteFunction.put("behavior", "NON_BLOCKING");
+            JSONObject personalDeleteConfirmedProperty = new JSONObject();
+            personalDeleteConfirmedProperty.put("type", "BOOLEAN");
+            personalDeleteConfirmedProperty.put("description",
+                "Must be true only after the user has clearly confirmed deletion of the entire Personal Folder.");
+            JSONObject personalDeleteProperties = new JSONObject();
+            personalDeleteProperties.put("confirmed", personalDeleteConfirmedProperty);
             JSONObject personalDeleteParameters = new JSONObject();
             personalDeleteParameters.put("type", "OBJECT");
-            personalDeleteParameters.put("properties", new JSONObject());
+            personalDeleteParameters.put("properties", personalDeleteProperties);
+            personalDeleteParameters.put("required", new JSONArray().put("confirmed"));
             personalDeleteFunction.put("parameters", personalDeleteParameters);
 
             JSONObject updateLocationFunction = new JSONObject();
@@ -866,6 +898,7 @@ public final class GeminiLiveSession {
             functionDeclarations.put(favoriteSearchFunction);
             functionDeclarations.put(favoriteCountFunction);
             functionDeclarations.put(personalSaveFunction);
+            functionDeclarations.put(personalPartDeleteFunction);
             functionDeclarations.put(personalDeleteFunction);
             functionDeclarations.put(updateLocationFunction);
 
@@ -1256,11 +1289,39 @@ public final class GeminiLiveSession {
                             continue;
                         }
 
-                        if ("delete_personal_folder".equals(functionName)) {
+                        if ("delete_personal_information".equals(functionName)) {
+                            JSONObject args = call.optJSONObject("args");
                             JSONObject result;
                             try {
-                                if (personalMemoryStore == null) throw new IllegalStateException("Personal Folder storage unavailable");
-                                result = personalMemoryStore.deleteAllPersonalData();
+                                if (personalMemoryStore == null || args == null) {
+                                    throw new IllegalStateException("Personal Folder storage unavailable");
+                                }
+                                String target = args.optString("target", "").trim();
+                                result = personalMemoryStore.deleteMessagePart(target);
+                            } catch (Exception error) {
+                                Log.e(TAG, "Personal Folder part deletion failed", error);
+                                result = new JSONObject();
+                                result.put("status", "error");
+                                result.put("message", "Personal Folder part deletion failed.");
+                            }
+                            sendPersonalFunctionResponse(callId, functionName, result);
+                            continue;
+                        }
+
+                        if ("delete_personal_folder".equals(functionName)) {
+                            JSONObject args = call.optJSONObject("args");
+                            JSONObject result;
+                            try {
+                                if (personalMemoryStore == null || args == null) {
+                                    throw new IllegalStateException("Personal Folder storage unavailable");
+                                }
+                                if (!args.optBoolean("confirmed", false)) {
+                                    result = new JSONObject();
+                                    result.put("status", "confirmation_required");
+                                    result.put("message", "The entire Personal Folder was not deleted. Ask the user for explicit confirmation first.");
+                                } else {
+                                    result = personalMemoryStore.deleteAllPersonalData();
+                                }
                             } catch (Exception error) {
                                 Log.e(TAG, "Personal Folder deletion failed", error);
                                 result = new JSONObject();
