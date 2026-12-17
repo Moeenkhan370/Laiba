@@ -458,7 +458,7 @@ public final class GeminiLiveSession {
                 "description",
                 "Use ONLY when the user clearly requests changing Laiba's conversation mode. " +
                 "Supported modes: SERIOUS, AKADDU, COMEDY, GEN_Z_GIRLFRIEND, FRIENDS, NOSTALGIA. " +
-                "Understand natural spoken Urdu and English mode names. " +
+                "Translate the user's mode-switch request into Urdu or English and pass it to ModeManager. " +
                 "A normal mode switch is temporary by default until a permanent mode is established. " +
                 "Set permanent=true when the user explicitly asks to make the mode permanent, " +
                 "keep it always, or retain it after app restart. Once a permanent mode is active, " +
@@ -493,6 +493,10 @@ public final class GeminiLiveSession {
                     .put("NOSTALGIA")
             );
 
+            JSONObject requestProperty = new JSONObject();
+            requestProperty.put("type", "STRING");
+            requestProperty.put("description", "Mode-switch request in Urdu or English.");
+
             JSONObject permanentProperty = new JSONObject();
             permanentProperty.put("type", "BOOLEAN");
             permanentProperty.put(
@@ -502,6 +506,7 @@ public final class GeminiLiveSession {
 
             JSONObject modeProperties = new JSONObject();
             modeProperties.put("mode", modeProperty);
+            modeProperties.put("request", requestProperty);
             modeProperties.put("permanent", permanentProperty);
 
             JSONObject modeParameters = new JSONObject();
@@ -509,7 +514,7 @@ public final class GeminiLiveSession {
             modeParameters.put("properties", modeProperties);
             modeParameters.put(
                 "required",
-                new JSONArray().put("mode").put("permanent")
+                new JSONArray().put("mode").put("request").put("permanent")
             );
             modeFunction.put("parameters", modeParameters);
 
@@ -942,6 +947,16 @@ public final class GeminiLiveSession {
 
                                 ModeManager.Mode selectedMode =
                                     ModeManager.Mode.valueOf(requestedMode);
+
+                                String normalizedRequest = args.optString(
+                                    "request", ""
+                                ).trim();
+                                if (normalizedRequest.isEmpty()) {
+                                    throw new IllegalArgumentException(
+                                        "The mode-switch request is required"
+                                    );
+                                }
+                                modeManager.recordUserUtterance(normalizedRequest);
 
                                 if (!modeManager.consumeExplicitModeSwitchRequest(selectedMode)) {
                                     throw new IllegalArgumentException(
