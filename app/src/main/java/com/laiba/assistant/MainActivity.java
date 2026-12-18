@@ -241,6 +241,7 @@ public class MainActivity extends Activity {
         LaibaOrbTextureView backgroundView = new LaibaOrbTextureView(this);
         // Reuse the existing shader, but leave its motion clock stopped.
         // It renders one frame and then waits without continuous GPU work.
+        backgroundView.setOrbVisible(false);
         backgroundView.setAnimationEnabled(true);
         root.addView(backgroundView, 0,
             new FrameLayout.LayoutParams(-1, -1));
