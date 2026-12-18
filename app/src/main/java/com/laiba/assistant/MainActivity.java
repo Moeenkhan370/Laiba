@@ -1832,6 +1832,9 @@ public class MainActivity extends Activity {
 
         listening = true;
 
+        // Keep the display awake only while Call Mode is active.
+        getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+
         LaibaOrbTextureView activeShaderOrb = laibaOrbTextureView;
         if (activeShaderOrb != null) {
             activeShaderOrb.setMotionEnabled(true);
@@ -2402,6 +2405,9 @@ public class MainActivity extends Activity {
 
     private void stopListening(boolean finalizeCall) {
         listening = false;
+
+        // Restore the device's normal display timeout as soon as the call ends.
+        getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
 
         LaibaOrbTextureView stoppedShaderOrb = laibaOrbTextureView;
         if (stoppedShaderOrb != null) {
