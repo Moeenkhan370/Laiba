@@ -9,6 +9,7 @@ uniform float time;
 uniform float orbTime;
 uniform float audioLevel;
 uniform float visualState;
+uniform float orbVisibility;
 
 #define ORB_RADIUS 0.28
 #define ROTATION_SPEED 0.32
@@ -113,6 +114,7 @@ void main(void) {
     float halo = exp(-radius * 5.5);
     color += vec3(0.005, 0.035, 0.12) * halo * 0.5;
 
+    if (orbVisibility > 0.5) {
     // Internal fluid motion continues independently, but the outer orb
     // only breathes while real microphone/speaker audio is active.
     float audioActivity = smoothstep(0.12, 0.42, audio);
@@ -216,6 +218,7 @@ void main(void) {
             : (state == 3.0 ? vec3(0.18, 0.12, 0.78)
             : vec3(0.015, 0.16, 0.65)));
     color += glowColor * glow * GLOW_POWER;
+    }
 
     gl_FragColor = vec4(color, 1.0);
 }
