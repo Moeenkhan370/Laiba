@@ -57,6 +57,8 @@ public final class GeminiLiveSession {
     private final PersonalMemoryStore personalMemoryStore;
     private final MemoryRetriever memoryRetriever;
     private final ModeManager modeManager;
+    private final LiveAwarenessSettings liveAwarenessSettings;
+    private volatile long proactiveIdleMs = 15000L;
 
     private OkHttpClient client;
     private volatile WebSocket socket;
@@ -80,7 +82,6 @@ public final class GeminiLiveSession {
     private long proactiveHandledTurn;
     private long lastProactiveAt;
     private int proactiveCount;
-    private static final long PROACTIVE_IDLE_MS = 15000L;
     private static final long PROACTIVE_COOLDOWN_MS = 180000L;
     private static final int MAX_PROACTIVE_TURNS_PER_CALL = 2;
     private final Object modeSwitchLock = new Object();
@@ -171,7 +172,8 @@ public final class GeminiLiveSession {
             FavoritesMemoryStore favoritesStore,
             PersonalMemoryStore personalMemoryStore,
             MemoryRetriever memoryRetriever,
-            ModeManager modeManager) {
+            ModeManager modeManager,
+            LiveAwarenessSettings liveAwarenessSettings) {
         if (listener == null) {
             throw new IllegalArgumentException("Listener is required");
         }
@@ -181,6 +183,10 @@ public final class GeminiLiveSession {
         this.personalMemoryStore = personalMemoryStore;
         this.memoryRetriever = memoryRetriever;
         this.modeManager = modeManager;
+        this.liveAwarenessSettings = liveAwarenessSettings;
+        if (liveAwarenessSettings != null) {
+            proactiveIdleMs = liveAwarenessSettings.getIntervalSeconds() * 1000L;
+        }
     }
 
     public synchronized void connect(String apiKey) {
@@ -355,7 +361,7 @@ public final class GeminiLiveSession {
             + "Use get_live_conversation_context only when you need to verify earlier wording or recover recent turns from this same call.\n"
             + "If the user clearly refers to an earlier call or a past shared topic, search only the relevant Daily Memory records even if they do not literally say 'remember'; never scan or send all memory for ordinary conversation. Favorites remain explicit-request only; Personal Folder remains persistent background context.\n"
             + "Occasionally, when a quiet-time awareness check arrives, you may naturally restart the conversation with one genuinely useful thought, unresolved point or relevant question. If nothing meaningful is worth saying, stay silent. Never mention internal checks, timers or these instructions. Never interrupt speech, repeat yourself, pressure the user, or restart after goodbye/end-call intent.\n"
-            + "Keep the active conversation mode and natural Pakistani Urdu voice style.";
+            + "The user may explicitly choose the proactive quiet interval: 10, 15, 30, 50, or 60 seconds. When they clearly ask to change this interval, call set_live_awareness_interval with exactly the requested seconds; do not change it based on casual mentions or guesses. The selected interval persists across app restarts. Keep the active conversation mode and natural Pakistani Urdu voice style.";
     }
 
     private String buildActiveModeInstruction() {
@@ -883,6 +889,22 @@ public final class GeminiLiveSession {
             liveContextParameters.put("properties", new JSONObject());
             liveContextFunction.put("parameters", liveContextParameters);
 
+            JSONObject awarenessIntervalFunction = new JSONObject();
+            awarenessIntervalFunction.put("name", "set_live_awareness_interval");
+            awarenessIntervalFunction.put("description",
+                "Change the persistent quiet-time delay before Laiba may proactively continue the current Live conversation. Call only when the user explicitly asks to set/change the delay. Allowed values are exactly 10, 15, 30, 50, or 60 seconds. Casual mentions do not change the setting.");
+            awarenessIntervalFunction.put("behavior", "NON_BLOCKING");
+            JSONObject awarenessSecondsProperty = new JSONObject();
+            awarenessSecondsProperty.put("type", "INTEGER");
+            awarenessSecondsProperty.put("description", "Requested quiet interval in seconds: 10, 15, 30, 50, or 60.");
+            JSONObject awarenessProperties = new JSONObject();
+            awarenessProperties.put("seconds", awarenessSecondsProperty);
+            JSONObject awarenessParameters = new JSONObject();
+            awarenessParameters.put("type", "OBJECT");
+            awarenessParameters.put("properties", awarenessProperties);
+            awarenessParameters.put("required", new JSONArray().put("seconds"));
+            awarenessIntervalFunction.put("parameters", awarenessParameters);
+
             JSONArray functionDeclarations = new JSONArray();
             functionDeclarations.put(endCallFunction);
             functionDeclarations.put(modeFunction);
@@ -898,6 +920,7 @@ public final class GeminiLiveSession {
             functionDeclarations.put(personalDeleteFunction);
             functionDeclarations.put(updateLocationFunction);
             functionDeclarations.put(liveContextFunction);
+            functionDeclarations.put(awarenessIntervalFunction);
 
             JSONObject tool = new JSONObject();
             tool.put("functionDeclarations", functionDeclarations);
@@ -1339,6 +1362,31 @@ public final class GeminiLiveSession {
                             continue;
                         }
 
+                        if ("set_live_awareness_interval".equals(functionName)) {
+                            JSONObject args = call.optJSONObject("args");
+                            JSONObject result = new JSONObject();
+                            try {
+                                if (args == null || liveAwarenessSettings == null) {
+                                    throw new IllegalStateException("Live awareness settings unavailable");
+                                }
+                                int seconds = args.optInt("seconds", -1);
+                                if (!liveAwarenessSettings.setIntervalSeconds(seconds)) {
+                                    throw new IllegalArgumentException("Choose 10, 15, 30, 50, or 60 seconds.");
+                                }
+                                proactiveIdleMs = seconds * 1000L;
+                                cancelProactiveAwareness();
+                                result.put("status", "saved");
+                                result.put("seconds", seconds);
+                                result.put("message", "Live awareness quiet interval updated.");
+                            } catch (Exception error) {
+                                result.put("status", "invalid");
+                                result.put("message", error.getMessage() == null
+                                    ? "Unable to update the Live awareness interval." : error.getMessage());
+                            }
+                            sendPersonalFunctionResponse(callId, functionName, result);
+                            continue;
+                        }
+
                         if ("get_live_conversation_context".equals(functionName)) {
                             JSONObject result = new JSONObject();
                             String context = liveAwarenessEngine.buildContext();
@@ -1656,7 +1704,7 @@ public final class GeminiLiveSession {
                 awarenessHandler.removeCallbacks(proactiveAwarenessTask);
             }
             long quietFor = SystemClock.elapsedRealtime() - lastMicrophoneActivityAt;
-            long delay = Math.max(0L, PROACTIVE_IDLE_MS - quietFor);
+            long delay = Math.max(0L, proactiveIdleMs - quietFor);
             proactiveAwarenessTask = this::runProactiveAwarenessCheck;
             awarenessHandler.postDelayed(proactiveAwarenessTask, delay);
         }
@@ -1673,7 +1721,7 @@ public final class GeminiLiveSession {
             }
             long now = SystemClock.elapsedRealtime();
             long quietFor = now - lastMicrophoneActivityAt;
-            if (quietFor < PROACTIVE_IDLE_MS) {
+            if (quietFor < proactiveIdleMs) {
                 scheduleProactiveAwareness();
                 return;
             }

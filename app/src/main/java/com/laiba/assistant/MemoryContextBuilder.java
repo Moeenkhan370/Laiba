@@ -13,9 +13,9 @@ public final class MemoryContextBuilder {
 
     // Only locally matched conversations are sent to Gemini.
     // These are hard limits, not a full-memory export.
-    private static final int MAX_RESULTS = 3;
-    private static final int MAX_ITEM_CHARS = 2200;
-    private static final int MAX_TOTAL_CHARS = 16000;
+    private static final int MAX_RESULTS = 10;
+    private static final int MAX_ITEM_CHARS = 5000;
+    private static final int MAX_TOTAL_CHARS = 20000;
 
     public JSONObject build(JSONObject searchResult) {
         JSONObject output = new JSONObject();
@@ -162,6 +162,9 @@ public final class MemoryContextBuilder {
                         item.optInt("user_message_count", 0));
                     selected.put("assistant_message_count",
                         item.optInt("assistant_message_count", 0));
+                    if (item.has("call_number")) {
+                        selected.put("call_number", item.optInt("call_number", 0));
+                    }
 
                     if (item.has("relevance")) {
                         selected.put(

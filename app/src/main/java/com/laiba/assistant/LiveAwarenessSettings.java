@@ -1,0 +1,31 @@
+package com.laiba.assistant;
+
+import android.content.SharedPreferences;
+
+/** Persistent, user-selectable quiet interval for proactive Live awareness. */
+public final class LiveAwarenessSettings {
+    private static final String KEY_INTERVAL_SECONDS = "proactive_interval_seconds";
+    private static final int DEFAULT_SECONDS = 15;
+    private static final int[] ALLOWED = {10, 15, 30, 50, 60};
+    private final SharedPreferences preferences;
+
+    public LiveAwarenessSettings(SharedPreferences preferences) {
+        if (preferences == null) throw new IllegalArgumentException("Preferences are required");
+        this.preferences = preferences;
+    }
+
+    public int getIntervalSeconds() {
+        int stored = preferences.getInt(KEY_INTERVAL_SECONDS, DEFAULT_SECONDS);
+        return isAllowed(stored) ? stored : DEFAULT_SECONDS;
+    }
+
+    public boolean setIntervalSeconds(int seconds) {
+        if (!isAllowed(seconds)) return false;
+        return preferences.edit().putInt(KEY_INTERVAL_SECONDS, seconds).commit();
+    }
+
+    private static boolean isAllowed(int seconds) {
+        for (int allowed : ALLOWED) if (allowed == seconds) return true;
+        return false;
+    }
+}

@@ -28,9 +28,10 @@ public final class MemorySearchEngine {
         double score;
         int userMessageCount;
         int assistantMessageCount;
+        int callNumber;
     }
 
-    private static final int PAGE_SIZE = 3;
+    private static final int PAGE_SIZE = 10;
 
     public JSONObject search(
             List<MemoryRecord> records, String query, int offset) {
@@ -71,6 +72,33 @@ public final class MemorySearchEngine {
             // Attach the following assistant turn to the user turn.
             for (int i = 0; i < records.size();) {
                 MemoryRecord first = records.get(i);
+
+                // A complete call is one standalone record, never merged with
+                // the adjacent call or legacy per-message records.
+                if (first.isCallRecord()) {
+                    i++;
+                    boolean inRange = range == null ||
+                        range.includes(first.getTimestamp());
+                    double callScore = hasTerms
+                        ? analyzer.score(safeQuery,
+                            first.getTopics() + " " + first.getTopic() + " " + first.getText())
+                        : 0.0;
+                    if (range != null && callScore <= 0.0) callScore = 0.5;
+                    if (inRange && callScore > 0.0) {
+                        Candidate call = new Candidate();
+                        call.timestamp = first.getTimestamp();
+                        call.context = "Complete call: " + first.getText();
+                        call.source = first.getSourceFile();
+                        call.topic = first.getTopics();
+                        call.score = callScore;
+                        call.userMessageCount = first.getUserMessageCount();
+                        call.assistantMessageCount = first.getAssistantMessageCount();
+                        call.callNumber = first.getCallNumber();
+                        candidates.add(call);
+                    }
+                    continue;
+                }
+
                 String role = first.getRole();
                 StringBuilder context = new StringBuilder();
                 boolean inRange = false;
@@ -202,6 +230,9 @@ public final class MemorySearchEngine {
                 item.put("user_message_count", candidate.userMessageCount);
                 item.put("assistant_message_count",
                     candidate.assistantMessageCount);
+                if (candidate.callNumber > 0) {
+                    item.put("call_number", candidate.callNumber);
+                }
                 item.put(
                     "relevance",
                     Math.round(candidate.score * 10.0) / 10.0

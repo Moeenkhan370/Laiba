@@ -2,26 +2,24 @@ package com.laiba.assistant;
 
 /** Immutable, ordered record read from a daily JSONL file. */
 public final class MemoryRecord {
-    private final String timestamp;
-    private final String role;
-    private final String topic;
-    private final String text;
-    private final String sourceFile;
-    private final long lineNumber;
-    private final long sequenceNumber;
+    private final String timestamp, role, topic, text, sourceFile;
+    private final long lineNumber, sequenceNumber;
+    private final String callId, topics;
+    private final int callNumber, userMessageCount, assistantMessageCount;
 
-    public MemoryRecord(
-            String timestamp,
-            String role,
-            String topic,
-            String text,
-            String sourceFile,
-            long lineNumber,
-            long sequenceNumber) {
+    public MemoryRecord(String timestamp, String role, String topic, String text,
+            String sourceFile, long lineNumber, long sequenceNumber) {
+        this(timestamp, role, topic, text, sourceFile, lineNumber, sequenceNumber,
+            "", 0, topic, 0, 0);
+    }
+
+    public MemoryRecord(String timestamp, String role, String topic, String text,
+            String sourceFile, long lineNumber, long sequenceNumber,
+            String callId, int callNumber, String topics,
+            int userMessageCount, int assistantMessageCount) {
         if (topic == null || topic.trim().isEmpty()) {
             throw new IllegalArgumentException("Topic is required");
         }
-
         this.timestamp = timestamp;
         this.role = role;
         this.topic = topic.trim();
@@ -29,6 +27,11 @@ public final class MemoryRecord {
         this.sourceFile = sourceFile;
         this.lineNumber = lineNumber;
         this.sequenceNumber = sequenceNumber;
+        this.callId = callId == null ? "" : callId;
+        this.callNumber = Math.max(0, callNumber);
+        this.topics = topics == null ? this.topic : topics;
+        this.userMessageCount = Math.max(0, userMessageCount);
+        this.assistantMessageCount = Math.max(0, assistantMessageCount);
     }
 
     public String getTimestamp() { return timestamp; }
@@ -38,4 +41,10 @@ public final class MemoryRecord {
     public String getSourceFile() { return sourceFile; }
     public long getLineNumber() { return lineNumber; }
     public long getSequenceNumber() { return sequenceNumber; }
+    public String getCallId() { return callId; }
+    public int getCallNumber() { return callNumber; }
+    public String getTopics() { return topics; }
+    public int getUserMessageCount() { return userMessageCount; }
+    public int getAssistantMessageCount() { return assistantMessageCount; }
+    public boolean isCallRecord() { return !callId.isEmpty(); }
 }

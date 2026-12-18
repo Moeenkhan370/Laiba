@@ -115,7 +115,12 @@ public final class JsonlMemoryReader {
                                     text,
                                     file.getName(),
                                     lineNumber,
-                                    sequence
+                                    sequence,
+                                    json.optString("callId", ""),
+                                    json.optInt("callNumber", 0),
+                                    json.optString("topics", topic),
+                                    json.optInt("userMessageCount", 0),
+                                    json.optInt("assistantMessageCount", 0)
                                 );
 
                             } catch (Exception malformed) {

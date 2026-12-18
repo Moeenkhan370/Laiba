@@ -67,6 +67,7 @@ public class MainActivity extends Activity {
     private android.media.MediaPlayer apiWelcomePlayer;
     private volatile boolean listening;
     private ConversationMemoryStore conversationMemoryStore;
+    private CallMemoryStore callMemoryStore;
     private FavoritesMemoryStore favoritesMemoryStore;
     private PersonalMemoryStore personalMemoryStore;
     private MemoryRetriever memoryRetriever;
@@ -150,6 +151,8 @@ public class MainActivity extends Activity {
     @Override public void onCreate(Bundle b) {
         super.onCreate(b);
         conversationMemoryStore = new ConversationMemoryStore(getFilesDir());
+        callMemoryStore = new CallMemoryStore(getFilesDir());
+        callMemoryStore.recoverPendingCall(conversationMemoryStore);
         favoritesMemoryStore = new FavoritesMemoryStore(getFilesDir());
         personalMemoryStore = new PersonalMemoryStore(getFilesDir());
         liveLocationContext = personalMemoryStore.getSavedLocationContext();
@@ -193,7 +196,7 @@ public class MainActivity extends Activity {
 
     @Override protected void onDestroy() {
         stopApiWelcomeAudio();
-        stopListening();
+        stopListening(false);
 
         ConversationMemoryStore memoryStore = conversationMemoryStore;
         if (memoryStore != null) {
@@ -1338,7 +1341,7 @@ public class MainActivity extends Activity {
 
         goButton.setOnClickListener(v -> {
             if (listening) {
-                stopListening();
+                stopListening(true);
                 return;
             }
 
@@ -1816,6 +1819,17 @@ public class MainActivity extends Activity {
             return;
         }
 
+        try {
+            if (callMemoryStore != null) {
+                callMemoryStore.recoverPendingCall(conversationMemoryStore);
+                callMemoryStore.beginCall();
+            }
+        } catch (Exception memoryError) {
+            android.util.Log.e("LAIBA_CALL_MEMORY", "Unable to start durable call journal", memoryError);
+            if (callStatusText != null) callStatusText.setText("Call memory storage unavailable");
+            return;
+        }
+
         listening = true;
 
         LaibaOrbTextureView activeShaderOrb = laibaOrbTextureView;
@@ -2123,7 +2137,8 @@ public class MainActivity extends Activity {
             favoritesMemoryStore,
             personalMemoryStore,
             memoryRetriever,
-            modeManager
+            modeManager,
+            new LiveAwarenessSettings(getSharedPreferences("laiba_live_awareness", MODE_PRIVATE))
         );
 
         geminiLiveSession = sessionHolder[0];
@@ -2151,9 +2166,9 @@ public class MainActivity extends Activity {
             );
         }
 
-        ConversationMemoryStore memoryStore = conversationMemoryStore;
-        if (memoryStore != null) {
-            memoryStore.append(speaker, cleanText);
+        CallMemoryStore activeCallStore = callMemoryStore;
+        if (activeCallStore != null) {
+            activeCallStore.append(speaker, cleanText);
         }
 
         android.util.Log.i(
@@ -2227,7 +2242,7 @@ public class MainActivity extends Activity {
             if (current != null && !current.isIdle()) return;
 
             endCallRequested = false;
-            stopListening();
+            stopListening(true);
         };
 
         View anchor = callStatusText != null
@@ -2371,7 +2386,7 @@ public class MainActivity extends Activity {
         runOnUiThread(() -> {
             if (!listening) return;
 
-            stopListening();
+            stopListening(true);
 
             if (callStatusText != null) {
                 callStatusText.setText(
@@ -2382,6 +2397,10 @@ public class MainActivity extends Activity {
     }
 
     private void stopListening() {
+        stopListening(true);
+    }
+
+    private void stopListening(boolean finalizeCall) {
         listening = false;
 
         LaibaOrbTextureView stoppedShaderOrb = laibaOrbTextureView;
@@ -2423,6 +2442,11 @@ public class MainActivity extends Activity {
                 session.disconnect();
             } catch (Exception ignored) {
             }
+        }
+
+        if (finalizeCall && callMemoryStore != null) {
+            new Thread(() -> callMemoryStore.finalizePendingCall(conversationMemoryStore),
+                "LaibaCallMemoryFinalize").start();
         }
 
         abandonAudioFocus();
