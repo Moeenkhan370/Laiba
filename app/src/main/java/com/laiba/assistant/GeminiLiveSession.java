@@ -347,11 +347,11 @@ public final class GeminiLiveSession {
 
 
     private static String buildWebSearchInstruction() {
-        return "Web Search:\\n"
-            + "- Fresh/changing facts: call web_search immediately; return title, summary, original URL. Never fabricate.\\n"
-            + "- Garbled speech: never parrot verbatim. Fix typos/mixed titles first, retry fallback keywords if empty, briefly note correction. Summarize naturally.\\n"
-            + "- Local queries (weather, nearby, events, traffic, routes, availability): use saved area by default; never send GPS/full address.\\n"
-            + "- Alternate area in a prompt: one-off only; keep default unchanged.\\n"
+        return "Web Search:\n"
+            + "- Fresh/changing facts: call web_search immediately; return title, summary, original URL. Never fabricate.\n"
+            + "- Garbled speech: never parrot verbatim. Fix typos/mixed titles first, retry fallback keywords if empty, briefly note correction. Summarize naturally.\n"
+            + "- Local queries (weather, nearby, events, traffic, routes, availability): use saved area by default; never send GPS/full address.\n"
+            + "- Alternate area in a prompt: one-off only; keep default unchanged.\n"
             + "- Explicit update request only: call update_saved_device_location. Apply on success; else keep previous, never guess.";
     }
 
