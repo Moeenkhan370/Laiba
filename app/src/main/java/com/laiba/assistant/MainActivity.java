@@ -635,7 +635,9 @@ public class MainActivity extends Activity {
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final long start = System.currentTimeMillis();
         private final int[] colors = {
-            0xffff5b91, 0xffff83b0, 0xffe85cff, 0xffff4778
+            0xffff4778, 0xffff9f43, 0xffffd166, 0xff7bed9f,
+            0xff2ed6c5, 0xff45b8ff, 0xff6979ff, 0xffa66bff,
+            0xffe85cff, 0xffff6fae, 0xffff5b91, 0xff8be9fd
         };
 
         SplashHeartsView() {
@@ -653,19 +655,25 @@ public class MainActivity extends Activity {
             paint.setTypeface(Typeface.DEFAULT);
             paint.setTextAlign(Paint.Align.CENTER);
 
-            for (int i = 0; i < 16; i++) {
+            for (int i = 0; i < 28; i++) {
                 float speed = dp(35 + (i % 5) * 12);
-                float phase = (i * height / 16f);
-                float y = (elapsed * speed + phase)
-                    % (height + dp(40)) - dp(20);
+                float phase = (i * height * 2f / 28f);
+                float travel = (elapsed * speed + phase) % (height * 2f);
+                float y = travel <= height ? travel : height * 2f - travel;
 
                 float x = width * ((i * 73 % 100) / 100f);
                 x += (float)Math.sin(elapsed * 1.2f + i) * dp(9);
+                x += (float)Math.sin(elapsed * 0.65f + i * 1.7f) * dp(5);
 
                 paint.setColor(colors[i % colors.length]);
                 paint.setAlpha(175);
                 paint.setTextSize(dp(12 + (i % 4) * 2));
+
+                float rotation = (float)Math.sin(elapsed * 1.5f + i * 1.3f) * 28f;
+                canvas.save();
+                canvas.rotate(rotation, x, y);
                 canvas.drawText("♥", x, y, paint);
+                canvas.restore();
             }
 
             postInvalidateDelayed(32);
