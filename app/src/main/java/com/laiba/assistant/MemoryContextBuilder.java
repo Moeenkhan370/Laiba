@@ -91,7 +91,6 @@ public final class MemoryContextBuilder {
                         current.context.append(header).append(fragment);
 
                         JSONObject selected = copyMetadata(item);
-                        selected.put("context", fragment);
                         selected.put("chunk_id", itemIndex + ":" + cursor);
                         selected.put("chunk_index", chunkIndex);
                         selected.put("chunk_offset", cursor);
@@ -136,7 +135,7 @@ public final class MemoryContextBuilder {
                     "Use navigation=next or navigation=previous to move through this same cached search; never search again for pagination. " +
                     "Do not repeat earlier chunks during forward navigation. Each chunk_id is unique.");
                 page.put("context_policy",
-                    "Use only the supplied memory_context and result fragments. Preserve their exact meaning and order. " +
+                    "Use memory_context as the only source of conversation text. The results array contains metadata and chunk identifiers only; do not expect message text there. Preserve the supplied order. " +
                     "Do not invent missing content. If has_more is true, more cached pages exist; if false, this is the final page.");
                 output.add(page);
             }
@@ -161,7 +160,6 @@ public final class MemoryContextBuilder {
                 selected.put("number", choice.optInt("number", i + 1));
                 selected.put("date", choice.optString("date", ""));
                 selected.put("topic", choice.optString("topic", ""));
-                selected.put("summary", choice.optString("summary", ""));
                 String line = selected.optInt("number") + ". "
                     + selected.optString("date") + " — "
                     + selected.optString("topic") + ": "
@@ -188,9 +186,9 @@ public final class MemoryContextBuilder {
         page.put("has_previous", false);
         page.put("has_more", false);
         page.put("pagination_policy",
-            "Clarification choices are from the current cached search. Do not run another search unless the user supplies a clarified new query.");
+            "Clarification choices are from the current cached search. Their summary text appears only once in memory_context; the choices array contains identifiers and metadata only. Do not run another search unless the user supplies a clarified new query.");
         page.put("context_policy",
-            "Present the available numbered choices and ask which conversation the user means. Do not choose one without sufficient evidence.");
+            "Use the numbered choices in memory_context. The choices array is metadata only and intentionally contains no duplicated summary text. Ask which conversation the user means; do not choose one without sufficient evidence.");
         return page;
     }
 
