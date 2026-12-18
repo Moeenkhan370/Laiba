@@ -347,7 +347,12 @@ public final class GeminiLiveSession {
 
 
     private static String buildWebSearchInstruction() {
-        return "ویب سرچ:\n- تازہ/موجودہ/بدلتی معلومات پر فوراً web_search کریں؛ متعلقہ query بنائیں اور عنوان، خلاصہ، اصل URL دیں۔ نتائج، فاصلے یا کاروباری تفصیل کبھی نہ گھڑیں؛ غیرضروری تکرار نہ کریں۔\n- مقام والے سوالات (موسم، قریبی جگہیں/خدمات، تقریبات، ٹریفک، راستے، مقامی دستیابی) میں دستیاب حل شدہ شہر/علاقہ query کا default ہے؛ مقام معلوم ہو تو شہر نہ پوچھیں۔ GPS یا مکمل گھر کا پتہ کبھی نہ بھیجیں۔\n- کسی خاص درخواست میں صارف کا بتایا متبادل مقام صرف اسی درخواست کے لیے ترجیحی ہے۔ محفوظ Device Location default رہے؛ ایک بار دوسرے شہر کا ذکر اسے نہ بدلے۔\n- محفوظ مقام غلط/بدلنے یا Device Location اپ ڈیٹ کرنے کی واضح درخواست پر update_saved_device_location چلائیں؛ کامیابی کے بعد نیا مقام اپنائیں۔ اجازت/نیا مقام نہ ملے تو سابقہ مقام رکھیں، اندازہ نہ لگائیں۔";
+        return "Web Search:\\n"
+            + "- Fresh/changing facts: call web_search immediately; return title, summary, original URL. Never fabricate.\\n"
+            + "- Garbled speech: never parrot verbatim. Fix typos/mixed titles first, retry fallback keywords if empty, briefly note correction. Summarize naturally.\\n"
+            + "- Local queries (weather, nearby, events, traffic, routes, availability): use saved area by default; never send GPS/full address.\\n"
+            + "- Alternate area in a prompt: one-off only; keep default unchanged.\\n"
+            + "- Explicit update request only: call update_saved_device_location. Apply on success; else keep previous, never guess.";
     }
 
     private static String buildLaibaIdentityInstruction() {
