@@ -1959,6 +1959,12 @@ public class MainActivity extends Activity {
                                 }
 
                                 float visualLevel = getPcmAudioLevel(pcmData);
+                                if (visualLevel >= 0.035f) {
+                                    GeminiLiveSession activeSession = sessionHolder[0];
+                                    if (activeSession != null) {
+                                        activeSession.onMicrophoneActivity();
+                                    }
+                                }
                                 LaibaOrbTextureView shaderOrb = laibaOrbTextureView;
                                 if (shaderOrb != null) {
                                     shaderOrb.setAudioLevel(visualLevel);

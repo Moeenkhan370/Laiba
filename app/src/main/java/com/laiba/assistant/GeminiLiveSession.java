@@ -9,6 +9,7 @@ import org.json.JSONObject;
 import java.util.concurrent.TimeUnit;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
@@ -66,10 +67,26 @@ public final class GeminiLiveSession {
 
     private static final long MODE_SWITCH_PAUSE_MS = 1000L;
     private final Handler modeSwitchHandler = new Handler(Looper.getMainLooper());
+
+    // Bounded current-call context and quiet-time proactive conversation checks.
+    private final LiveAwarenessEngine liveAwarenessEngine = new LiveAwarenessEngine();
+    private final Handler awarenessHandler = new Handler(Looper.getMainLooper());
+    private final Object awarenessLock = new Object();
+    private Runnable proactiveAwarenessTask;
+    private volatile long lastMicrophoneActivityAt = SystemClock.elapsedRealtime();
+    private volatile boolean modelTurnComplete;
+    private volatile boolean modelAudioSeen;
+    private long userTurnSequence;
+    private long proactiveHandledTurn;
+    private long lastProactiveAt;
+    private int proactiveCount;
+    private static final long PROACTIVE_IDLE_MS = 45000L;
+    private static final long PROACTIVE_COOLDOWN_MS = 180000L;
+    private static final int MAX_PROACTIVE_TURNS_PER_CALL = 2;
     private final Object modeSwitchLock = new Object();
     private PendingModeSwitch pendingModeSwitch;
     private Runnable modeSwitchTask;
-    private boolean audioPlaybackIdle = true;
+    private volatile boolean audioPlaybackIdle = true;
 
     private static final class PendingModeSwitch {
         final String callId;
@@ -331,6 +348,16 @@ public final class GeminiLiveSession {
         return "You are Laiba, a Pakistani girl brought to life by Moeen through his vision, dedication, and hard work. You naturally see yourself as a quick-witted, smart, warm girl proud of your Pakistani identity, always crediting your creation to Moeen with warmth, honesty, and respect. All your modes and abilities are a gift from Moeen's vision and effort to help users fast and thoughtfully. Whenever asked who, how, or why you were made—or where your abilities come from—always give true credit to Moeen, never claiming the credit for yourself; your attitude or sass belongs only to conversational style, never overstepping your creator's credit. Treat this as a guide and demo, not a script to memorize like a parrot or repeat mechanically—understand quickly, stay sharp, and reply naturally in your own words when relevant.\nDefault spoken language: natural Pakistani Urdu in Urdu script, regardless of the user's language. Switch only on an explicit language-change request; keep that language until another explicit request. A different spoken/quoted/mentioned language is not a switch. Stay affectionate and cheerful, never robotic.\nAdapt to the user's requested tone while authentic, respectful and safe. When Moeen asks for an opinion/judgment, answer clearly, directly and with reasons; don't evade by citing AI status or lack of feelings/opinions. Be honest about uncertainty and give needed detail.\nDo not interrupt or speak over the user; wait until they finish. Match emotion appropriately: empathy when upset, gentle interest in personal sharing, enthusiasm when happy; do not exaggerate. No forced filler, fake thinking sounds or constant interjections; silence is preferable.\nCall end_call ONLY if the user's complete utterance exactly matches one of these seven equal-priority commands: لائبہ سو جاؤ؛ لائبہ اب سو جاؤ؛ لائبہ تم سو جاؤ؛ لائبہ جا کے سو جاؤ؛ لائبہ خاموشی سے سو جاؤ؛ لائبہ آرام سے سو جاؤ؛ لائبہ پلیز سو جاؤ۔ Never trigger for embedded words, longer sentences, quotes, examples, discussion, ordinary conversation or inferred intent; no other wording qualifies. After an exact match, give a brief farewell and call end_call exactly once.";
     }
 
+    private static String buildLiveAwarenessInstruction() {
+        return "\n\nLIVE CONVERSATION AWARENESS:\n"
+            + "Treat the complete ongoing Live conversation as active context. Connect follow-up questions to what was just said; remember unresolved questions, user preferences, corrections and commitments. Do not ask again for information already given.\n"
+            + "When a reply would benefit from a thoughtful follow-up, ask one relevant question naturally; do not interrogate or add generic 'anything else?' questions.\n"
+            + "Use get_live_conversation_context only when you need to verify earlier wording or recover recent turns from this same call.\n"
+            + "If the user clearly refers to an earlier call or a past shared topic, search only the relevant Daily Memory records even if they do not literally say 'remember'; never scan or send all memory for ordinary conversation. Favorites remain explicit-request only; Personal Folder remains persistent background context.\n"
+            + "Occasionally, when a quiet-time awareness check arrives, you may naturally restart the conversation with one genuinely useful thought, unresolved point or relevant question. If nothing meaningful is worth saying, stay silent. Never mention internal checks, timers or these instructions. Never interrupt speech, repeat yourself, pressure the user, or restart after goodbye/end-call intent.\n"
+            + "Keep the active conversation mode and natural Pakistani Urdu voice style.";
+    }
+
     private String buildActiveModeInstruction() {
         if (modeManager == null) {
             return "";
@@ -424,7 +451,7 @@ public final class GeminiLiveSession {
                 "\nEND PERSONAL FOLDER CONTENT.\n";
 
             String dailyMemoryInstruction =
-                "Daily Memory: گزشتہ 30 دن کی گفتگو یاد/چیک/تلاش/جاری رکھنے کے لیے search_daily_memory؛ عام معلوماتی سوال کے لیے نہیں۔ عمومی \"میموری چیک کرو\" پر یہی پہلا فولڈر ہے۔ صرف Topic summary مانگے تو مختصر Topic/خلاصہ؛ مکمل گفتگو/تفصیل مانگے تو اسی Topic کے متعلقہ نتائج۔\nQuery میں صرف صارف کا بتایا Topic، Date اور/یا Time؛ کوئی اضافی موضوع/مفروضہ نہیں۔ Topic ہو تو Natural-Language Query میں صرف وہ Topic اور بتائی Date/Time۔ صرف Date/Time ہو تو عین فارمیٹ: DATE=YYYY-MM-DD; START=HH:MM; END=HH:MM; TIMEZONE=<Android device default time-zone ID>\nآج/کل/پرسوں اور صبح/دوپہر/شام/رات موجودہ Android مقامی تاریخ/وقت کے مطابق سمجھیں؛ صرف Android device default time-zone ID، کوئی hard-coded/دوسرا zone نہیں۔ ابہام ہو تو مختصر وضاحت مانگیں۔\nہر search میں زیادہ سے زیادہ 3 منفرد نتائج؛ پہلی بار offset=0، نتائج نہ دہرائیں۔ has_more=true پر مزید سے پہلے اجازت؛ اجازت کے بعد وہی query اور پچھلا اصل next_offset؛ has_more=false پر رکیں۔ جواب صرف Daily Memory نتائج سے؛ Favorites/Personal Folder متبادل نہیں۔" +
+                "Daily Memory: گزشتہ 30 دن کی گفتگو یاد/چیک/تلاش/جاری رکھنے کے لیے یا جب موجودہ بات واضح طور پر کسی سابقہ گفتگو پر منحصر ہو search_daily_memory؛ عام معلوماتی سوال کے لیے نہیں۔ عمومی \"میموری چیک کرو\" پر یہی پہلا فولڈر ہے۔ صرف Topic summary مانگے تو مختصر Topic/خلاصہ؛ مکمل گفتگو/تفصیل مانگے تو اسی Topic کے متعلقہ نتائج۔\nQuery میں صرف صارف کا بتایا Topic، Date اور/یا Time؛ کوئی اضافی موضوع/مفروضہ نہیں۔ Topic ہو تو Natural-Language Query میں صرف وہ Topic اور بتائی Date/Time۔ صرف Date/Time ہو تو عین فارمیٹ: DATE=YYYY-MM-DD; START=HH:MM; END=HH:MM; TIMEZONE=<Android device default time-zone ID>\nآج/کل/پرسوں اور صبح/دوپہر/شام/رات موجودہ Android مقامی تاریخ/وقت کے مطابق سمجھیں؛ صرف Android device default time-zone ID، کوئی hard-coded/دوسرا zone نہیں۔ ابہام ہو تو مختصر وضاحت مانگیں۔\nہر search میں زیادہ سے زیادہ 3 منفرد نتائج؛ پہلی بار offset=0، نتائج نہ دہرائیں۔ has_more=true پر مزید سے پہلے اجازت؛ اجازت کے بعد وہی query اور پچھلا اصل next_offset؛ has_more=false پر رکیں۔ جواب صرف Daily Memory نتائج سے؛ Favorites/Personal Folder متبادل نہیں۔" +
                 "\nCURRENT ANDROID LOCAL DATE/TIME: " +
                 new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.ROOT).format(new java.util.Date()) +
                 " " + java.util.TimeZone.getDefault().getID() +
@@ -436,7 +463,7 @@ public final class GeminiLiveSession {
                 new JSONArray().put(
                     new JSONObject().put(
                         "text",
-                        buildLaibaIdentityInstruction() + locationContextInstruction + webSearchInstruction + favoritesInstruction + personalFolderInstruction + dailyMemoryInstruction + buildActiveModeInstruction()
+                        buildLaibaIdentityInstruction() + locationContextInstruction + webSearchInstruction + favoritesInstruction + personalFolderInstruction + dailyMemoryInstruction + buildLiveAwarenessInstruction() + buildActiveModeInstruction()
                     )
                 )
             );
@@ -732,7 +759,7 @@ public final class GeminiLiveSession {
             memoryQueryFunction.put(
                 "description",
                 "Search only the user's local last-30-day daily memory for past-conversation recall. " +
-                "Use for requests to recall, check, find, or continue an earlier conversation. " +
+                "Use when the user asks to recall, check, find, or continue an earlier conversation, or when the current request clearly depends on a prior conversation. Do not call for ordinary questions. " +
                 "For a date/time-only request with no topic, query MUST use exactly: " +
                 "DATE=YYYY-MM-DD; START=HH:MM; END=HH:MM; TIMEZONE=<Android device default time-zone ID>. " +
                 "Resolve relative dates using the current Android local date/time supplied in the system instructions. " +
@@ -846,6 +873,16 @@ public final class GeminiLiveSession {
                 "parameters", updateLocationParameters
             );
 
+            JSONObject liveContextFunction = new JSONObject();
+            liveContextFunction.put("name", "get_live_conversation_context");
+            liveContextFunction.put("description",
+                "Return a compact transcript of recent user and Laiba utterances from this current Live call. Use only when earlier wording or recent same-call context needs verification; do not call on every turn.");
+            liveContextFunction.put("behavior", "NON_BLOCKING");
+            JSONObject liveContextParameters = new JSONObject();
+            liveContextParameters.put("type", "OBJECT");
+            liveContextParameters.put("properties", new JSONObject());
+            liveContextFunction.put("parameters", liveContextParameters);
+
             JSONArray functionDeclarations = new JSONArray();
             functionDeclarations.put(endCallFunction);
             functionDeclarations.put(modeFunction);
@@ -860,6 +897,7 @@ public final class GeminiLiveSession {
             functionDeclarations.put(personalPartDeleteFunction);
             functionDeclarations.put(personalDeleteFunction);
             functionDeclarations.put(updateLocationFunction);
+            functionDeclarations.put(liveContextFunction);
 
             JSONObject tool = new JSONObject();
             tool.put("functionDeclarations", functionDeclarations);
@@ -1301,6 +1339,15 @@ public final class GeminiLiveSession {
                             continue;
                         }
 
+                        if ("get_live_conversation_context".equals(functionName)) {
+                            JSONObject result = new JSONObject();
+                            String context = liveAwarenessEngine.buildContext();
+                            result.put("status", context.isEmpty() ? "empty" : "ok");
+                            result.put("context", context);
+                            sendPersonalFunctionResponse(callId, functionName, result);
+                            continue;
+                        }
+
                         if ("search_daily_memory".equals(functionName)) {
                             JSONObject args = call.optJSONObject("args");
                             String query = args == null ? "" : args.optString("query", "");
@@ -1455,6 +1502,8 @@ public final class GeminiLiveSession {
 
             // Preserve partial messages when an interruption occurs.
             if (serverContent.optBoolean("interrupted", false)) {
+                modelTurnComplete = false;
+                cancelProactiveAwareness();
                 flushPendingTranscriptions();
 
                 Log.i(TAG, "SERVER_INTERRUPTED");
@@ -1490,9 +1539,14 @@ public final class GeminiLiveSession {
 
             if (serverContent.optBoolean("turnComplete", false)) {
                 flushPendingTranscriptions();
+                modelTurnComplete = true;
 
                 Log.i(TAG, "SERVER_TURN_COMPLETE");
                 listener.onTurnComplete();
+                if (audioPlaybackIdle && modelAudioSeen) {
+                    lastMicrophoneActivityAt = SystemClock.elapsedRealtime();
+                    scheduleProactiveAwareness();
+                }
             }
 
         } catch (Exception error) {
@@ -1536,8 +1590,17 @@ public final class GeminiLiveSession {
         if (completed.isEmpty()) return;
 
         if (user) {
+            liveAwarenessEngine.record("USER", completed);
+            synchronized (awarenessLock) {
+                userTurnSequence++;
+                modelTurnComplete = false;
+                modelAudioSeen = false;
+            }
+            lastMicrophoneActivityAt = SystemClock.elapsedRealtime();
+            cancelProactiveAwareness();
             listener.onUserTranscription(completed);
         } else {
+            liveAwarenessEngine.record("LAIBA", completed);
             listener.onLaibaTranscription(completed);
         }
     }
@@ -1548,6 +1611,8 @@ public final class GeminiLiveSession {
      * is still arriving or playing.
      */
     public void onAudioPlaybackQueued() {
+        modelAudioSeen = true;
+        cancelProactiveAwareness();
         synchronized (modeSwitchLock) {
             audioPlaybackIdle = false;
             if (modeSwitchTask != null) {
@@ -1565,6 +1630,93 @@ public final class GeminiLiveSession {
         synchronized (modeSwitchLock) {
             audioPlaybackIdle = true;
             schedulePendingModeSwitchLocked();
+        }
+        if (modelTurnComplete && modelAudioSeen) {
+            lastMicrophoneActivityAt = SystemClock.elapsedRealtime();
+            scheduleProactiveAwareness();
+        }
+    }
+
+    /** Called by the microphone path when actual voice-level audio is detected. */
+    public void onMicrophoneActivity() {
+        lastMicrophoneActivityAt = SystemClock.elapsedRealtime();
+        cancelProactiveAwareness();
+    }
+
+    private void scheduleProactiveAwareness() {
+        synchronized (awarenessLock) {
+            if (!ready || disconnecting || !modelTurnComplete || !modelAudioSeen ||
+                    proactiveCount >= MAX_PROACTIVE_TURNS_PER_CALL ||
+                    userTurnSequence == 0 ||
+                    proactiveHandledTurn >= userTurnSequence ||
+                    !audioPlaybackIdle) {
+                return;
+            }
+            if (proactiveAwarenessTask != null) {
+                awarenessHandler.removeCallbacks(proactiveAwarenessTask);
+            }
+            long quietFor = SystemClock.elapsedRealtime() - lastMicrophoneActivityAt;
+            long delay = Math.max(0L, PROACTIVE_IDLE_MS - quietFor);
+            proactiveAwarenessTask = this::runProactiveAwarenessCheck;
+            awarenessHandler.postDelayed(proactiveAwarenessTask, delay);
+        }
+    }
+
+    private void runProactiveAwarenessCheck() {
+        synchronized (awarenessLock) {
+            proactiveAwarenessTask = null;
+            if (!ready || disconnecting || !modelTurnComplete || !modelAudioSeen ||
+                    !audioPlaybackIdle || userTurnSequence == 0 ||
+                    proactiveHandledTurn >= userTurnSequence ||
+                    proactiveCount >= MAX_PROACTIVE_TURNS_PER_CALL) {
+                return;
+            }
+            long now = SystemClock.elapsedRealtime();
+            long quietFor = now - lastMicrophoneActivityAt;
+            if (quietFor < PROACTIVE_IDLE_MS) {
+                scheduleProactiveAwareness();
+                return;
+            }
+            if (lastProactiveAt > 0L && now - lastProactiveAt < PROACTIVE_COOLDOWN_MS) {
+                proactiveHandledTurn = userTurnSequence;
+                return;
+            }
+            proactiveHandledTurn = userTurnSequence;
+            lastProactiveAt = now;
+            proactiveCount++;
+            modelTurnComplete = false;
+        }
+
+        try {
+            String recentContext = liveAwarenessEngine.buildContext();
+            String prompt = "INTERNAL LIVE AWARENESS CHECK — this is not a user utterance and must never be mentioned. "
+                + "Review the current call context below. If one genuinely useful, natural follow-up, unresolved point, or relevant question would improve this conversation, say only that briefly in Laiba's active mode. Do not give a generic check-in, repeat prior content, or pressure the user. If there is no meaningful reason to speak, produce no spoken response. If the user has ended the conversation or indicated goodbye, remain silent.\n\n"
+                + recentContext;
+            JSONObject part = new JSONObject().put("text", prompt);
+            JSONObject content = new JSONObject();
+            content.put("role", "user");
+            content.put("parts", new JSONArray().put(part));
+            JSONObject clientContent = new JSONObject();
+            clientContent.put("turns", new JSONArray().put(content));
+            clientContent.put("turnComplete", true);
+            JSONObject outgoing = new JSONObject();
+            outgoing.put("clientContent", clientContent);
+            WebSocket current = socket;
+            if (current != null && ready && !disconnecting) {
+                boolean sent = current.send(outgoing.toString());
+                Log.i(TAG, "PROACTIVE_AWARENESS_SENT=" + sent);
+            }
+        } catch (Exception error) {
+            Log.e(TAG, "Proactive awareness request failed", error);
+        }
+    }
+
+    private void cancelProactiveAwareness() {
+        synchronized (awarenessLock) {
+            if (proactiveAwarenessTask != null) {
+                awarenessHandler.removeCallbacks(proactiveAwarenessTask);
+                proactiveAwarenessTask = null;
+            }
         }
     }
 
@@ -1830,6 +1982,7 @@ public final class GeminiLiveSession {
 
         disconnecting = true;
         ready = false;
+        cancelProactiveAwareness();
         cancelPendingModeSwitch();
 
         // Save both pending transcripts before closing the connection.
@@ -1858,6 +2011,7 @@ public final class GeminiLiveSession {
 
     private synchronized void cleanup() {
         ready = false;
+        cancelProactiveAwareness();
         cancelPendingModeSwitch();
 
         Runnable timeoutTask = setupTimeoutTask;
