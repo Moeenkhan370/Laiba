@@ -80,7 +80,7 @@ public final class GeminiLiveSession {
     private long proactiveHandledTurn;
     private long lastProactiveAt;
     private int proactiveCount;
-    private static final long PROACTIVE_IDLE_MS = 45000L;
+    private static final long PROACTIVE_IDLE_MS = 15000L;
     private static final long PROACTIVE_COOLDOWN_MS = 180000L;
     private static final int MAX_PROACTIVE_TURNS_PER_CALL = 2;
     private final Object modeSwitchLock = new Object();
