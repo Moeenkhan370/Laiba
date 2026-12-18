@@ -457,7 +457,7 @@ public final class GeminiLiveSession {
                 "\nEND PERSONAL FOLDER CONTENT.\n";
 
             String dailyMemoryInstruction =
-                "Daily Memory: گزشتہ 30 دن کی گفتگو یاد/چیک/تلاش/جاری رکھنے کے لیے یا جب موجودہ بات واضح طور پر کسی سابقہ گفتگو پر منحصر ہو search_daily_memory؛ عام معلوماتی سوال کے لیے نہیں۔ عمومی \"میموری چیک کرو\" پر یہی پہلا فولڈر ہے۔ صرف Topic summary مانگے تو مختصر Topic/خلاصہ؛ مکمل گفتگو/تفصیل مانگے تو اسی Topic کے متعلقہ نتائج۔\nQuery میں صرف صارف کا بتایا Topic، Date اور/یا Time؛ کوئی اضافی موضوع/مفروضہ نہیں۔ Topic ہو تو Natural-Language Query میں صرف وہ Topic اور بتائی Date/Time۔ صرف Date/Time ہو تو عین فارمیٹ: DATE=YYYY-MM-DD; START=HH:MM; END=HH:MM; TIMEZONE=<Android device default time-zone ID>\nآج/کل/پرسوں اور صبح/دوپہر/شام/رات موجودہ Android مقامی تاریخ/وقت کے مطابق سمجھیں؛ صرف Android device default time-zone ID، کوئی hard-coded/دوسرا zone نہیں۔ ابہام ہو تو مختصر وضاحت مانگیں۔\nہر search میں زیادہ سے زیادہ 3 منفرد نتائج؛ پہلی بار offset=0، نتائج نہ دہرائیں۔ has_more=true پر مزید سے پہلے اجازت؛ اجازت کے بعد وہی query اور پچھلا اصل next_offset؛ has_more=false پر رکیں۔ جواب صرف Daily Memory نتائج سے؛ Favorites/Personal Folder متبادل نہیں۔" +
+                "Daily Memory: گزشتہ 30 دن کی گفتگو یاد/چیک/تلاش/جاری رکھنے کے لیے یا جب موجودہ بات واضح طور پر کسی سابقہ گفتگو پر منحصر ہو search_daily_memory؛ عام معلوماتی سوال کے لیے نہیں۔ عمومی \"میموری چیک کرو\" پر یہی پہلا فولڈر ہے۔ صرف Topic summary مانگے تو مختصر Topic/خلاصہ؛ مکمل گفتگو/تفصیل مانگے تو اسی Topic کے متعلقہ نتائج۔\nQuery میں صرف صارف کا بتایا Topic، Date اور/یا Time؛ کوئی اضافی موضوع/مفروضہ نہیں۔ Topic ہو تو Natural-Language Query میں صرف وہ Topic اور بتائی Date/Time۔ صرف Date/Time ہو تو عین فارمیٹ: DATE=YYYY-MM-DD; START=HH:MM; END=HH:MM; TIMEZONE=<Android device default time-zone ID>\nآج/کل/پرسوں اور صبح/دوپہر/شام/رات موجودہ Android مقامی تاریخ/وقت کے مطابق سمجھیں؛ صرف Android device default time-zone ID، کوئی hard-coded/دوسرا zone نہیں۔ ابہام ہو تو مختصر وضاحت مانگیں۔\nہر نئی واضح Memory Search پر navigation=search؛ نئی search ہی پچھلا cache ختم کرکے نیا نتیجہ بنائے۔ صارف مزید/اگلا کہے تو اسی بالکل یکساں query کے ساتھ navigation=next؛ پچھلا کہے تو navigation=previous۔ Next/Previous پر نئی search یا offset نہ بنائیں؛ Java صرف محفوظ cache سے صفحہ دے گا۔ ہر صفحے کا memory_context زیادہ سے زیادہ 1000 حروف ہو؛ لمبی گفتگو کو جملے/پیراگراف کے اختتام پر حصوں میں بانٹیں، کوئی متن truncate یا ضائع نہ کریں۔ ہر chunk_id منفرد رکھیں اور Next پر پہلے بھیجا ہوا chunk دوبارہ نہ مانگیں؛ Previous صرف صارف کے واضح مطالبے پر پچھلا cached صفحہ دکھائے۔ آخری صفحے پر مزید نہ گھڑیں۔ جواب صرف Daily Memory نتائج سے؛ Favorites/Personal Folder متبادل نہیں۔" +
                 "\nCURRENT ANDROID LOCAL DATE/TIME: " +
                 new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.ROOT).format(new java.util.Date()) +
                 " " + java.util.TimeZone.getDefault().getID() +
@@ -771,6 +771,9 @@ public final class GeminiLiveSession {
                 "Resolve relative dates using the current Android local date/time supplied in the system instructions. " +
                 "Use 24-hour time. Do not preserve relative-time wording in this normalized query. " +
                 "For topic-based requests, preserve the existing natural-language topic query behavior. " +
+                "For a new explicit memory search use navigation=search; for the user asking for the next cached page use navigation=next; for the previous cached page use navigation=previous. " +
+                "Next and Previous must use the same exact query and must never trigger a new file scan or memory search. " +
+                "Each page contains at most 1000 memory-context characters; long records are split across cached pages without truncation or loss. " +
                 "Never access Favorites through this tool."
             );
             memoryQueryFunction.put("behavior", "NON_BLOCKING");
@@ -784,16 +787,20 @@ public final class GeminiLiveSession {
                 "For topic-based requests, retain the existing natural-language topic query without changing topic-search behavior."
             );
 
-            JSONObject memoryOffsetProperty = new JSONObject();
-            memoryOffsetProperty.put("type", "INTEGER");
-            memoryOffsetProperty.put(
+            JSONObject memoryNavigationProperty = new JSONObject();
+            memoryNavigationProperty.put("type", "STRING");
+            memoryNavigationProperty.put(
+                "enum",
+                new JSONArray().put("search").put("next").put("previous")
+            );
+            memoryNavigationProperty.put(
                 "description",
-                "Zero-based page offset. Use 0 for the first search and the exact next_offset returned by the previous search when continuing."
+                "Use search only for a new explicit memory query; next or previous navigates the active cached result set without searching again."
             );
 
             JSONObject memoryProperties = new JSONObject();
             memoryProperties.put("query", memoryQueryProperty);
-            memoryProperties.put("offset", memoryOffsetProperty);
+            memoryProperties.put("navigation", memoryNavigationProperty);
 
             JSONObject memoryParameters = new JSONObject();
             memoryParameters.put("type", "OBJECT");
@@ -1399,8 +1406,8 @@ public final class GeminiLiveSession {
                         if ("search_daily_memory".equals(functionName)) {
                             JSONObject args = call.optJSONObject("args");
                             String query = args == null ? "" : args.optString("query", "");
-                            int offset = args == null ? 0
-                                : Math.max(0, args.optInt("offset", 0));
+                            String navigation = args == null
+                                ? "search" : args.optString("navigation", "search");
 
                             if (memoryRetriever == null || query.trim().isEmpty()) {
                                 JSONObject result = new JSONObject();
@@ -1408,7 +1415,7 @@ public final class GeminiLiveSession {
                                 result.put("message", "Daily memory search is unavailable or the query is empty.");
                                 sendMemorySearchFunctionResponse(callId, result);
                             } else {
-                                memoryRetriever.searchAsync(query, offset,
+                                memoryRetriever.searchAsync(query, navigation,
                                     new MemoryRetriever.Callback() {
                                         @Override public void onResult(JSONObject result) {
                                             sendMemorySearchFunctionResponse(callId, result);

@@ -31,7 +31,7 @@ public final class MemorySearchEngine {
         int callNumber;
     }
 
-    private static final int PAGE_SIZE = 10;
+    private static final int PAGE_SIZE = Integer.MAX_VALUE;
 
     public JSONObject search(
             List<MemoryRecord> records, String query, int offset) {

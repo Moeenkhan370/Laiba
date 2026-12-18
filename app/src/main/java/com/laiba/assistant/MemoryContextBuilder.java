@@ -3,258 +3,260 @@ package com.laiba.assistant;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
-/**
- * Builds a compact response context for Gemini Live.
- *
- * Receives only locally ranked daily-memory search results.
- * Does not read files, write files, or access Favorites.
- */
+import java.util.ArrayList;
+import java.util.List;
+
+/** Builds cached Daily Memory pages without truncating matching conversation text. */
 public final class MemoryContextBuilder {
+    public static final int MAX_PAGE_CHARS = 1000;
 
-    // Only locally matched conversations are sent to Gemini.
-    // These are hard limits, not a full-memory export.
-    private static final int MAX_RESULTS = 10;
-    private static final int MAX_ITEM_CHARS = 5000;
-    private static final int MAX_TOTAL_CHARS = 20000;
+    private static final class PageDraft {
+        final StringBuilder context = new StringBuilder();
+        final JSONArray results = new JSONArray();
+    }
 
+    /** Backward-compatible first-page builder. */
     public JSONObject build(JSONObject searchResult) {
-        JSONObject output = new JSONObject();
+        List<JSONObject> pages = buildPages(searchResult);
+        return pages.isEmpty() ? errorPage() : pages.get(0);
+    }
 
+    /** Creates all pages locally; only one page is later returned to Gemini. */
+    public List<JSONObject> buildPages(JSONObject searchResult) {
+        List<JSONObject> output = new ArrayList<>();
         try {
             if (searchResult == null) {
-                output.put("status", "error");
-                output.put("message", "Daily memory result unavailable.");
-                output.put("memory_context", "");
-                output.put("results", new JSONArray());
+                output.add(errorPage());
                 return output;
             }
 
-            String status =
-                searchResult.optString("status", "not_found");
-
-            String message =
-                searchResult.optString("message", "");
+            String status = searchResult.optString("status", "not_found");
+            String message = searchResult.optString("message", "");
 
             if ("ambiguous".equals(status)) {
-                JSONArray sourceChoices =
-                    searchResult.optJSONArray("choices");
-                JSONArray selectedChoices = new JSONArray();
-                StringBuilder choiceContext = new StringBuilder();
-
-                if (sourceChoices != null) {
-                    int count = Math.min(3, sourceChoices.length());
-
-                    for (int i = 0; i < count; i++) {
-                        JSONObject choice =
-                            sourceChoices.optJSONObject(i);
-                        if (choice == null) continue;
-
-                        JSONObject selected = new JSONObject();
-                        selected.put("number",
-                            choice.optInt("number", i + 1));
-                        selected.put("date",
-                            choice.optString("date", ""));
-                        selected.put("topic",
-                            choice.optString("topic", ""));
-                        selected.put("summary",
-                            choice.optString("summary", ""));
-
-                        selectedChoices.put(selected);
-
-                        if (choiceContext.length() > 0) {
-                            choiceContext.append("\\n");
-                        }
-
-                        choiceContext.append(
-                            selected.optInt("number"))
-                            .append(". ")
-                            .append(selected.optString("date"))
-                            .append(" — ")
-                            .append(selected.optString("topic"))
-                            .append(": ")
-                            .append(selected.optString("summary"));
-                    }
-                }
-
-                output.put("status", "ambiguous");
-                output.put("message", message);
-                output.put("results", new JSONArray());
-                output.put("choices", selectedChoices);
-                output.put("memory_context", choiceContext.toString());
-
-                // Preserve pagination state even when a non-date query
-                // legitimately requires clarification.
-                String[] paginationKeys = {
-                    "page_offset", "page_size", "next_offset",
-                    "total_matches", "has_more"
-                };
-
-                for (String key : paginationKeys) {
-                    if (searchResult.has(key)) {
-                        output.put(key, searchResult.get(key));
-                    }
-                }
-
-                output.put(
-                "pagination_policy",
-                "Each page contains at most three unique matching conversations. " +
-                "When the user asks to continue or tell more, repeat the same " +
-                "search query and pass the exact next_offset from this result. " +
-                "Do not restart at offset zero. Continue only when asked, and " +
-                "stop when has_more is false."
-            );
-                output.put("context_policy",
-                    "Several memories match. Present the numbered " +
-                    "choices and ask the user which conversation they " +
-                    "mean. Do not claim any choice is confirmed.");
+                output.add(buildAmbiguousPage(searchResult, message));
                 return output;
             }
 
-            JSONArray source =
-                searchResult.optJSONArray("results");
-
-            JSONArray selectedResults = new JSONArray();
-            StringBuilder context = new StringBuilder();
+            JSONArray source = searchResult.optJSONArray("results");
+            List<PageDraft> drafts = new ArrayList<>();
+            PageDraft current = new PageDraft();
 
             if (source != null) {
-                int count = Math.min(MAX_RESULTS, source.length());
-
-                for (int i = 0; i < count; i++) {
-                    JSONObject item = source.optJSONObject(i);
+                for (int itemIndex = 0; itemIndex < source.length(); itemIndex++) {
+                    JSONObject item = source.optJSONObject(itemIndex);
                     if (item == null) continue;
 
                     String date = item.optString("date", "");
-                    String text =
-                        item.optString("context", "").trim();
-
+                    String topic = item.optString("topic", "");
+                    String text = item.optString("context", "");
                     if (text.isEmpty()) continue;
 
-                    if (text.length() > MAX_ITEM_CHARS) {
-                        text =
-                            text.substring(0, MAX_ITEM_CHARS) + "…";
+                    int cursor = 0;
+                    int chunkIndex = 0;
+
+                    while (cursor < text.length()) {
+                        String header = "[" + date + "] Topic: " + topic
+                            + (chunkIndex > 0 ? " (continued)" : "") + "\n";
+                        if (header.length() > 140) {
+                            header = "[" + date + "]"
+                                + (chunkIndex > 0 ? " (continued)" : "") + "\n";
+                        }
+
+                        int separatorLength = current.context.length() == 0 ? 0 : 2;
+                        int available = MAX_PAGE_CHARS
+                            - current.context.length()
+                            - separatorLength
+                            - header.length();
+
+                        if (available < 1) {
+                            if (current.context.length() > 0) {
+                                drafts.add(current);
+                                current = new PageDraft();
+                                continue;
+                            }
+                            header = "[" + date + "]\n";
+                            available = MAX_PAGE_CHARS - header.length();
+                        }
+
+                        int end = chooseBoundary(text, cursor, available);
+                        if (end <= cursor) {
+                            end = Math.min(text.length(), cursor + available);
+                        }
+                        String fragment = text.substring(cursor, end);
+
+                        if (current.context.length() > 0) {
+                            current.context.append("\n\n");
+                        }
+                        current.context.append(header).append(fragment);
+
+                        JSONObject selected = copyMetadata(item);
+                        selected.put("context", fragment);
+                        selected.put("chunk_id", itemIndex + ":" + cursor);
+                        selected.put("chunk_index", chunkIndex);
+                        selected.put("chunk_offset", cursor);
+                        selected.put("chunk_length", fragment.length());
+                        current.results.put(selected);
+
+                        cursor = end;
+                        chunkIndex++;
+
+                        // A continued record starts on a fresh page so its
+                        // chunks are delivered in strict order without overlap.
+                        if (cursor < text.length()) {
+                            drafts.add(current);
+                            current = new PageDraft();
+                        }
                     }
-
-                    String heading =
-                        "[" + (selectedResults.length() + 1) +
-                        "] " + date + "\n";
-
-                    int remaining =
-                        MAX_TOTAL_CHARS - context.length();
-
-                    if (remaining <= heading.length() + 40) {
-                        break;
-                    }
-
-                    int available =
-                        remaining - heading.length();
-
-                    if (text.length() > available) {
-                        text =
-                            text.substring(0, available) + "…";
-                    }
-
-                    JSONObject selected = new JSONObject();
-                    selected.put("date", date);
-                    selected.put("context", text);
-                    selected.put("topic", item.optString("topic", ""));
-                    selected.put("source", item.optString("source", ""));
-                    selected.put("user_message_count",
-                        item.optInt("user_message_count", 0));
-                    selected.put("assistant_message_count",
-                        item.optInt("assistant_message_count", 0));
-                    if (item.has("call_number")) {
-                        selected.put("call_number", item.optInt("call_number", 0));
-                    }
-
-                    if (item.has("relevance")) {
-                        selected.put(
-                            "relevance",
-                            item.optDouble("relevance", 0)
-                        );
-                    }
-
-                    selectedResults.put(selected);
-
-                    if (context.length() > 0) {
-                        context.append("\n\n");
-                    }
-
-                    context.append(heading)
-                        .append("Topic: ")
-                        .append(item.optString("topic", ""))
-                        .append("\\nUser messages: ")
-                        .append(item.optInt("user_message_count", 0))
-                        .append(", Laiba messages: ")
-                        .append(item.optInt("assistant_message_count", 0))
-                        .append("\\n")
-                        .append(text);
                 }
             }
 
-            output.put("status", status);
-            output.put("message", message);
-            output.put("results", selectedResults);
-            output.put("choices", new JSONArray());
-            output.put("memory_context", context.toString());
-            output.put(
-                "pagination_policy",
-                "Each page contains at most three unique matching conversations. " +
-                "When the user asks to continue or tell more, repeat the same " +
-                "search query and pass the exact next_offset from this result. " +
-                "Do not restart at offset zero. Continue only when asked, and " +
-                "stop when has_more is false."
-            );
-
-            // Aggregate statistics describe only matching records.
-            String[] statisticKeys = {
-                "query_type",
-                "matched_conversations",
-                "user_message_count",
-                "assistant_message_count",
-                "total_message_count",
-                "first_discussion",
-                "last_discussion",
-                "has_more",
-                "detailed_query",
-                "page_offset",
-                "page_size",
-                "next_offset",
-                "total_matches"
-            };
-
-            for (String key : statisticKeys) {
-                if (searchResult.has(key)) {
-                    output.put(key, searchResult.get(key));
-                }
+            if (current.context.length() > 0 || drafts.isEmpty()) {
+                drafts.add(current);
             }
 
-            output.put(
-                "context_policy",
-                "Use only the supplied matching daily-memory context. " +
-                "This is a selected subset, never the complete memory folder. " +
-                "Explain the discussion in chronological order when dates " +
-                "are available. Use the supplied conversation and message " +
-                "counts accurately. If has_more is true, explain that more " +
-                "matching conversations exist and ask whether the user " +
-                "wants another part. Never invent missing details. " +
-                "For a continuation request, identify the last recorded " +
-                "point and continue only from the available context."
-            );
-
+            for (int i = 0; i < drafts.size(); i++) {
+                PageDraft draft = drafts.get(i);
+                JSONObject page = new JSONObject();
+                page.put("status", status);
+                page.put("message", message);
+                page.put("results", draft.results);
+                page.put("choices", new JSONArray());
+                page.put("memory_context", draft.context.toString());
+                copyStatistics(searchResult, page);
+                page.put("page_number", i + 1);
+                page.put("total_pages", drafts.size());
+                page.put("page_char_limit", MAX_PAGE_CHARS);
+                page.put("page_char_count", draft.context.length());
+                page.put("has_previous", i > 0);
+                page.put("has_more", i + 1 < drafts.size());
+                page.put("pagination_policy",
+                    "This is one cached page only. Each page contains at most 1000 memory-context characters. " +
+                    "Long records are split at paragraph, sentence or word boundaries without truncation. " +
+                    "Use navigation=next or navigation=previous to move through this same cached search; never search again for pagination. " +
+                    "Do not repeat earlier chunks during forward navigation. Each chunk_id is unique.");
+                page.put("context_policy",
+                    "Use only the supplied memory_context and result fragments. Preserve their exact meaning and order. " +
+                    "Do not invent missing content. If has_more is true, more cached pages exist; if false, this is the final page.");
+                output.add(page);
+            }
         } catch (Exception error) {
-            try {
-                output.put("status", "error");
-                output.put(
-                    "message",
-                    "Daily memory context preparation failed."
-                );
-                output.put("memory_context", "");
-                output.put("results", new JSONArray());
-                output.put("choices", new JSONArray());
-            } catch (Exception ignored) {
+            output.clear();
+            output.add(errorPage());
+        }
+        return output;
+    }
+
+    private JSONObject buildAmbiguousPage(JSONObject source, String message)
+            throws Exception {
+        JSONArray choices = source.optJSONArray("choices");
+        JSONArray selectedChoices = new JSONArray();
+        StringBuilder context = new StringBuilder();
+
+        if (choices != null) {
+            for (int i = 0; i < choices.length(); i++) {
+                JSONObject choice = choices.optJSONObject(i);
+                if (choice == null) continue;
+                JSONObject selected = new JSONObject();
+                selected.put("number", choice.optInt("number", i + 1));
+                selected.put("date", choice.optString("date", ""));
+                selected.put("topic", choice.optString("topic", ""));
+                selected.put("summary", choice.optString("summary", ""));
+                String line = selected.optInt("number") + ". "
+                    + selected.optString("date") + " — "
+                    + selected.optString("topic") + ": "
+                    + selected.optString("summary");
+                int extra = line.length() + (context.length() == 0 ? 0 : 1);
+                if (context.length() + extra > MAX_PAGE_CHARS) break;
+                if (context.length() > 0) context.append("\n");
+                context.append(line);
+                selectedChoices.put(selected);
             }
         }
 
-        return output;
+        JSONObject page = new JSONObject();
+        page.put("status", "ambiguous");
+        page.put("message", message);
+        page.put("results", new JSONArray());
+        page.put("choices", selectedChoices);
+        page.put("memory_context", context.toString());
+        copyStatistics(source, page);
+        page.put("page_number", 1);
+        page.put("total_pages", 1);
+        page.put("page_char_limit", MAX_PAGE_CHARS);
+        page.put("page_char_count", context.length());
+        page.put("has_previous", false);
+        page.put("has_more", false);
+        page.put("pagination_policy",
+            "Clarification choices are from the current cached search. Do not run another search unless the user supplies a clarified new query.");
+        page.put("context_policy",
+            "Present the available numbered choices and ask which conversation the user means. Do not choose one without sufficient evidence.");
+        return page;
+    }
+
+    private static int chooseBoundary(String text, int start, int maxChars) {
+        int hardEnd = Math.min(text.length(), start + Math.max(1, maxChars));
+        if (hardEnd >= text.length()) return text.length();
+
+        int paragraph = -1;
+        int sentence = -1;
+        int whitespace = -1;
+        for (int i = start; i < hardEnd; i++) {
+            char c = text.charAt(i);
+            if (c == '\n' || c == '\r') paragraph = i + 1;
+            if (c == '.' || c == '!' || c == '?' || c == '۔' || c == '؟') {
+                sentence = i + 1;
+            }
+            if (Character.isWhitespace(c)) whitespace = i + 1;
+        }
+
+        int preferredMinimum = start + Math.max(1, maxChars / 2);
+        if (paragraph >= preferredMinimum) return paragraph;
+        if (sentence >= preferredMinimum) return sentence;
+        if (whitespace > start) return whitespace;
+        return hardEnd;
+    }
+
+    private static JSONObject copyMetadata(JSONObject item) throws Exception {
+        JSONObject selected = new JSONObject();
+        String[] keys = {
+            "date", "topic", "source", "user_message_count",
+            "assistant_message_count", "call_number", "relevance"
+        };
+        for (String key : keys) {
+            if (item.has(key)) selected.put(key, item.get(key));
+        }
+        return selected;
+    }
+
+    private static void copyStatistics(JSONObject source, JSONObject target)
+            throws Exception {
+        String[] keys = {
+            "query_type", "matched_conversations", "user_message_count",
+            "assistant_message_count", "total_message_count",
+            "first_discussion", "last_discussion", "detailed_query",
+            "total_matches"
+        };
+        for (String key : keys) {
+            if (source.has(key)) target.put(key, source.get(key));
+        }
+    }
+
+    private static JSONObject errorPage() {
+        JSONObject page = new JSONObject();
+        try {
+            page.put("status", "error");
+            page.put("message", "Daily memory context preparation failed.");
+            page.put("results", new JSONArray());
+            page.put("choices", new JSONArray());
+            page.put("memory_context", "");
+            page.put("page_number", 1);
+            page.put("total_pages", 1);
+            page.put("page_char_limit", MAX_PAGE_CHARS);
+            page.put("page_char_count", 0);
+            page.put("has_previous", false);
+            page.put("has_more", false);
+        } catch (Exception ignored) { }
+        return page;
     }
 }

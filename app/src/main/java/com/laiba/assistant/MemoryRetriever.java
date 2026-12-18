@@ -2,14 +2,13 @@ package com.laiba.assistant;
 
 import android.util.Log;
 
-import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.File;
 import java.util.ArrayList;
 import java.util.List;
 
-/** Async, read-only retrieval facade for the configurable daily memory reader. */
+/** Async, read-only retrieval facade with cached Next/Previous navigation. */
 public final class MemoryRetriever {
     private static final String TAG = "LAIBA_MEMORY_SEARCH";
 
@@ -18,6 +17,7 @@ public final class MemoryRetriever {
     }
 
     private final File appFilesDirectory;
+    private final MemoryPaginationCache paginationCache = new MemoryPaginationCache();
 
     public MemoryRetriever(File appFilesDirectory) {
         if (appFilesDirectory == null) {
@@ -26,8 +26,22 @@ public final class MemoryRetriever {
         this.appFilesDirectory = appFilesDirectory;
     }
 
-    public void searchAsync(final String query, final int offset, final Callback callback) {
+    public void searchAsync(final String query, final String navigation,
+            final Callback callback) {
         if (callback == null) throw new IllegalArgumentException("Callback is required");
+
+        String action = navigation == null || navigation.trim().isEmpty()
+            ? "search" : navigation.trim().toLowerCase();
+
+        if (!"search".equals(action)) {
+            callback.onResult(paginationCache.navigate(query, action));
+            return;
+        }
+
+        if (query == null || query.trim().isEmpty()) {
+            callback.onResult(errorResult("The memory question was empty."));
+            return;
+        }
 
         final List<MemoryRecord> records = new ArrayList<>();
         final JsonlMemoryReader reader;
@@ -37,7 +51,7 @@ public final class MemoryRetriever {
             reader = new JsonlMemoryReader(scanner);
         } catch (Exception error) {
             Log.e(TAG, "Unable to initialize daily memory reader", error);
-            callback.onResult(errorResult());
+            callback.onResult(errorResult("Daily memory is temporarily unavailable."));
             return;
         }
 
@@ -48,22 +62,16 @@ public final class MemoryRetriever {
 
             @Override public void onComplete(long recordsRead) {
                 try {
-                    // Forward Gemini's original inquiry unchanged.
-                    // Do not generate or search fallback queries.
-                    JSONObject searchResult =
-                        new MemorySearchEngine().search(
-                            records, query, offset);
-
-                    JSONObject compactContext =
-                        new MemoryContextBuilder().build(searchResult);
-
-                    callback.onResult(compactContext);
+                    // Keep Gemini's original query unchanged; do not rewrite dates or topics.
+                    JSONObject searchResult = new MemorySearchEngine().search(
+                        records, query, 0);
+                    callback.onResult(paginationCache.start(query, searchResult));
                 } catch (Exception error) {
                     if (error instanceof InterruptedException) {
                         Thread.currentThread().interrupt();
                     }
                     Log.e(TAG, "Search processing failed", error);
-                    callback.onResult(errorResult());
+                    callback.onResult(errorResult("Daily memory search failed."));
                 } finally {
                     reader.close();
                 }
@@ -72,39 +80,20 @@ public final class MemoryRetriever {
             @Override public void onError(Exception error) {
                 Log.e(TAG, "Daily memory read failed", error);
                 reader.close();
-                callback.onResult(errorResult());
+                callback.onResult(errorResult("Daily memory is temporarily unavailable."));
             }
         });
     }
 
-    private double bestRelevance(JSONObject result) {
-        if (result == null) return -1.0;
-
-        JSONArray results = result.optJSONArray("results");
-        if (results == null || results.length() == 0) {
-            return -1.0;
-        }
-
-        double best = -1.0;
-
-        for (int i = 0; i < results.length(); i++) {
-            JSONObject item = results.optJSONObject(i);
-            if (item == null) continue;
-
-            best = Math.max(
-                best,
-                item.optDouble("relevance", 0.0)
-            );
-        }
-
-        return best;
-    }
-
-    private JSONObject errorResult() {
+    private JSONObject errorResult(String message) {
         JSONObject result = new JSONObject();
         try {
             result.put("status", "error");
-            result.put("message", "Daily memory is temporarily unavailable.");
+            result.put("message", message);
+            result.put("results", new org.json.JSONArray());
+            result.put("memory_context", "");
+            result.put("has_more", false);
+            result.put("has_previous", false);
         } catch (Exception ignored) { }
         return result;
     }
