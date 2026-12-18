@@ -237,10 +237,20 @@ public class MainActivity extends Activity {
         LinearLayout l = new LinearLayout(this); l.setOrientation(LinearLayout.HORIZONTAL);
         l.setGravity(Gravity.CENTER_VERTICAL); return l;
     }
+    private void addFrozenShaderBackground() {
+        LaibaOrbTextureView backgroundView = new LaibaOrbTextureView(this);
+        // Reuse the existing shader, but leave its motion clock stopped.
+        // It renders one frame and then waits without continuous GPU work.
+        backgroundView.setAnimationEnabled(true);
+        root.addView(backgroundView, 0,
+            new FrameLayout.LayoutParams(-1, -1));
+    }
+
     private void base() {
         root = new FrameLayout(this); root.setBackgroundColor(bg);
         page = column(); page.setPadding(22, 18, 22, 18);
         root.addView(page, new FrameLayout.LayoutParams(-1, -1));
+        addFrozenShaderBackground();
         setContentView(root);
 
         // Keep screens clear of the Android status and navigation bars.
@@ -526,6 +536,7 @@ public class MainActivity extends Activity {
         root.addView(page, new FrameLayout.LayoutParams(-1, -1));
         root.addView(new SplashHeartsView(),
             new FrameLayout.LayoutParams(-1, -1));
+        addFrozenShaderBackground();
         setContentView(root);
 
         View topSpace = new View(this);
@@ -782,6 +793,7 @@ public class MainActivity extends Activity {
         page.setGravity(Gravity.CENTER_HORIZONTAL);
 
         root.addView(page, new FrameLayout.LayoutParams(-1, -1));
+        addFrozenShaderBackground();
         setContentView(root);
 
         View topSpace = new View(this);
