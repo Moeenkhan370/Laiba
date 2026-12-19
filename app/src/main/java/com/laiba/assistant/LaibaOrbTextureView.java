@@ -29,6 +29,7 @@ public final class LaibaOrbTextureView extends TextureView
     private volatile boolean animationEnabled;
     private volatile boolean motionEnabled;
     private volatile boolean orbVisible = true;
+    private volatile boolean transparentBackground;
     private volatile long motionStartNanos;
     private volatile float frozenShaderTime;
     private volatile float audioLevel;
@@ -51,6 +52,10 @@ public final class LaibaOrbTextureView extends TextureView
 
     public void setOrbVisible(boolean visible) {
         orbVisible = visible;
+    }
+
+    public void setTransparentBackground(boolean transparent) {
+        transparentBackground = transparent;
     }
 
     public void setAudioLevel(float level) {
@@ -247,6 +252,8 @@ public final class LaibaOrbTextureView extends TextureView
             int audio = GLES20.glGetUniformLocation(program, "audioLevel");
             int visual = GLES20.glGetUniformLocation(program, "visualState");
             int orbVisibility = GLES20.glGetUniformLocation(program, "orbVisibility");
+            int transparentBackgroundLocation =
+                    GLES20.glGetUniformLocation(program, "transparentBackground");
 
             float[] vertices = {-1f, -1f, 1f, -1f, -1f, 1f, 1f, 1f};
             FloatBuffer buffer = ByteBuffer.allocateDirect(vertices.length * 4)
@@ -297,6 +304,8 @@ public final class LaibaOrbTextureView extends TextureView
                     GLES20.glUniform1f(audio, smoothedAudio);
                     GLES20.glUniform1f(visual, visualState);
                     GLES20.glUniform1f(orbVisibility, orbVisible ? 1f : 0f);
+                    GLES20.glUniform1f(transparentBackgroundLocation,
+                            transparentBackground ? 1f : 0f);
                     GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4);
 
                     if (!EGL14.eglSwapBuffers(display, surface)) {
