@@ -568,7 +568,7 @@ public final class ReminderNotificationSystem {
             finished = false;
             speaking = true;
             createChannel(this);
-            startForeground(SERVICE_NOTIFICATION_ID,
+            startForeground(notificationId(reminderId),
                 buildServiceNotification(this, reminderId, reminderMessage));
 
             tts = new TextToSpeech(this, status -> {
@@ -598,11 +598,9 @@ public final class ReminderNotificationSystem {
                     Log.e(TAG, "Android TTS rejected reminder speech id=" + reminderId);
                     finishPlayback();
                 } else {
-                    // Keep the actual reminder alert in the shade, but remove the
-                    // temporary foreground-app card after TTS accepts playback.
-                    // No audio focus is requested, so other apps keep playing.
-                    stopForeground(true);
-                    Log.i(TAG, "REMINDER_FOREGROUND_NOTICE_REMOVED id=" + reminderId);
+                    // Keep the reminder service foreground until TTS finishes.
+                    // Reuse its existing notification ID to avoid adding another card.
+                    Log.i(TAG, "REMINDER_FOREGROUND_PLAYBACK_ACTIVE id=" + reminderId);
                 }
             });
         }
@@ -617,6 +615,14 @@ public final class ReminderNotificationSystem {
             if (Build.VERSION.SDK_INT >= 23) flags |= PendingIntent.FLAG_IMMUTABLE;
             PendingIntent content = PendingIntent.getActivity(context,
                 requestCodeFor(id, ACTION_ALARM), open, flags);
+            Intent snoozeIntent = new Intent(context, AlarmReceiver.class).setAction(ACTION_SNOOZE)
+                .putExtra(EXTRA_ID, id).putExtra(EXTRA_MESSAGE, message);
+            PendingIntent snooze = PendingIntent.getBroadcast(context,
+                requestCodeFor(id, ACTION_SNOOZE), snoozeIntent, flags);
+            Intent dismissIntent = new Intent(context, AlarmReceiver.class).setAction(ACTION_DISMISS)
+                .putExtra(EXTRA_ID, id);
+            PendingIntent dismiss = PendingIntent.getBroadcast(context,
+                requestCodeFor(id, ACTION_DISMISS), dismissIntent, flags);
             return builder.setSmallIcon(R.drawable.ic_reminder_alarm)
                 .setLargeIcon(BitmapFactory.decodeResource(context.getResources(), R.drawable.laiba_icon))
                 .setContentTitle("Laiba • Reminder")
@@ -624,8 +630,10 @@ public final class ReminderNotificationSystem {
                 .setStyle(new Notification.BigTextStyle().bigText(message))
                 .setCategory(Notification.CATEGORY_REMINDER)
                 .setPriority(Notification.PRIORITY_HIGH)
-                .setOngoing(true).setOnlyAlertOnce(true)
-                .setContentIntent(content).build();
+                .setOngoing(false).setOnlyAlertOnce(true)
+                .setContentIntent(content)
+                .addAction(0, "Snooze 5 min", snooze)
+                .addAction(0, "Dismiss", dismiss).build();
         }
 
         private void finishPlayback() {
