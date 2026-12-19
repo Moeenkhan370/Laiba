@@ -32,7 +32,6 @@ public final class ReminderNotificationSystem {
     private static final String TAG = "LAIBA_REMINDER";
     private static final String PREFS = "laiba_user_reminders";
     private static final String CHANNEL_ID = "laiba_reminders";
-    private static final String SCHEDULED_CHANNEL_ID = "laiba_scheduled_reminders";
     private static final int SERVICE_NOTIFICATION_ID = 7301;
     private static final String ACTION_ALARM = "com.laiba.assistant.REMINDER_ALARM";
     private static final String ACTION_SNOOZE = "com.laiba.assistant.REMINDER_SNOOZE";
@@ -52,11 +51,6 @@ public final class ReminderNotificationSystem {
         AlarmManager alarms = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
         if (alarms == null || !canScheduleExact(alarms)) return false;
         createChannel(context);
-        if (!canPostNotifications(context)) {
-            Log.e(TAG, "Notifications are disabled; cannot confirm reminder scheduling");
-            return false;
-        }
-
         JSONArray reminders = loadReminders(context);
         long id = System.currentTimeMillis() * 1000L;
         while (findIndex(reminders, id) >= 0) id++;
@@ -76,8 +70,7 @@ public final class ReminderNotificationSystem {
         }
 
         if (!saveArray(context, "reminders", reminders)) return false;
-        if (!setAlarm(context, ACTION_ALARM, id, dueAt) ||
-                !showScheduledNotification(context, id, message.trim(), dueAt)) {
+        if (!setAlarm(context, ACTION_ALARM, id, dueAt)) {
             cancelAlarm(context, ACTION_ALARM, id);
             removeById(reminders, id);
             saveArray(context, "reminders", reminders);
@@ -139,7 +132,6 @@ public final class ReminderNotificationSystem {
                     cancelLegacyAlarm(context, ACTION_ALARM, 7302);
                     setAlarm(context, ACTION_ALARM, id,
                         Math.max(System.currentTimeMillis() + 1000L, dueAt));
-                    showScheduledNotification(context, id, message, dueAt);
                 } catch (Exception error) {
                     Log.e(TAG, "Could not migrate previous reminder", error);
                 }
@@ -247,23 +239,6 @@ public final class ReminderNotificationSystem {
         }
     }
 
-    private static boolean canPostNotifications(Context context) {
-        if (Build.VERSION.SDK_INT >= 33 &&
-                context.checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)
-                    != android.content.pm.PackageManager.PERMISSION_GRANTED) return false;
-        NotificationManager manager = (NotificationManager)
-            context.getSystemService(Context.NOTIFICATION_SERVICE);
-        if (manager == null || !manager.areNotificationsEnabled()) return false;
-        if (Build.VERSION.SDK_INT >= 26) {
-            NotificationChannel active = manager.getNotificationChannel(CHANNEL_ID);
-            NotificationChannel scheduled = manager.getNotificationChannel(SCHEDULED_CHANNEL_ID);
-            return active != null && scheduled != null &&
-                active.getImportance() != NotificationManager.IMPORTANCE_NONE &&
-                scheduled.getImportance() != NotificationManager.IMPORTANCE_NONE;
-        }
-        return true;
-    }
-
     private static boolean canScheduleExact(AlarmManager alarms) {
         return Build.VERSION.SDK_INT < 31 || alarms.canScheduleExactAlarms();
     }
@@ -285,7 +260,15 @@ public final class ReminderNotificationSystem {
                 return false;
             }
             PendingIntent pending = alarmPendingIntent(context, action, id);
-            alarms.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pending);
+            Intent showIntent = new Intent(context, MainActivity.class)
+                .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+            int showFlags = PendingIntent.FLAG_UPDATE_CURRENT;
+            if (Build.VERSION.SDK_INT >= 23) showFlags |= PendingIntent.FLAG_IMMUTABLE;
+            PendingIntent show = PendingIntent.getActivity(
+                context, requestCodeFor(id, ACTION_ALARM), showIntent, showFlags);
+            AlarmManager.AlarmClockInfo alarmClockInfo =
+                new AlarmManager.AlarmClockInfo(at, show);
+            alarms.setAlarmClock(alarmClockInfo, pending);
             Log.i(TAG, "ANDROID_EXACT_ALARM_REGISTERED action=" + action +
                 " id=" + id + " triggerAt=" + at);
             return true;
@@ -320,9 +303,8 @@ public final class ReminderNotificationSystem {
             long restoredAt = Math.max(System.currentTimeMillis() + 1000L, dueAt);
             if (!setAlarm(context, ACTION_ALARM, id, restoredAt)) {
                 Log.e(TAG, "Could not restore reminder id=" + id);
-            } else {
-                showScheduledNotification(context, id, message, dueAt);
             }
+            cancelScheduledNotification(context, id);
         }
 
         JSONArray snoozes = loadSnoozes(context);
@@ -336,6 +318,7 @@ public final class ReminderNotificationSystem {
                         Math.max(System.currentTimeMillis() + 1000L, dueAt))) {
                 Log.e(TAG, "Could not restore snooze id=" + id);
             }
+            cancelScheduledNotification(context, id);
         }
     }
 
@@ -349,13 +332,7 @@ public final class ReminderNotificationSystem {
             removeById(snoozes, id);
             saveArray(context, "snoozes", snoozes);
 
-            JSONObject original = findById(loadReminders(context), id);
-            if (original != null) {
-                showScheduledNotification(context, id, original.optString("message", ""),
-                    original.optLong("due_at", 0L));
-            } else {
-                cancelScheduledNotification(context, id);
-            }
+            cancelScheduledNotification(context, id);
         } else {
             JSONArray reminders = loadReminders(context);
             JSONObject item = findById(reminders, id);
@@ -374,8 +351,6 @@ public final class ReminderNotificationSystem {
                     saveArray(context, "reminders", reminders);
                     cancelScheduledNotification(context, id);
                     Log.e(TAG, "Repeating reminder could not be rescheduled id=" + id);
-                } else {
-                    showScheduledNotification(context, id, message, next);
                 }
             } else {
                 removeById(reminders, id);
@@ -455,49 +430,6 @@ public final class ReminderNotificationSystem {
         }
     }
 
-    private static boolean showScheduledNotification(
-            Context context, long id, String message, long dueAt) {
-        if (message == null || message.trim().isEmpty()) return false;
-        createChannel(context);
-        try {
-            Intent open = new Intent(context, MainActivity.class)
-                .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
-            int flags = PendingIntent.FLAG_UPDATE_CURRENT;
-            if (Build.VERSION.SDK_INT >= 23) flags |= PendingIntent.FLAG_IMMUTABLE;
-            PendingIntent content = PendingIntent.getActivity(
-                context, requestCodeFor(id, ACTION_ALARM), open, flags);
-
-            Notification.Builder builder = Build.VERSION.SDK_INT >= 26
-                ? new Notification.Builder(context, SCHEDULED_CHANNEL_ID)
-                : new Notification.Builder(context);
-            builder.setSmallIcon(R.drawable.ic_reminder_alarm)
-                .setLargeIcon(BitmapFactory.decodeResource(context.getResources(), R.drawable.laiba_icon))
-                .setContentTitle("Laiba • Reminder scheduled")
-                .setContentText("Your reminder is set")
-                .setStyle(new Notification.BigTextStyle().bigText("Your reminder is set."))
-                .setSubText("Alarm active")
-                .setCategory(Notification.CATEGORY_ALARM)
-                .setPriority(Notification.PRIORITY_DEFAULT)
-                .setVisibility(Notification.VISIBILITY_PUBLIC)
-                .setWhen(dueAt)
-                .setShowWhen(true)
-                .setOnlyAlertOnce(true)
-                .setOngoing(true)
-                .setAutoCancel(false)
-                .setContentIntent(content);
-
-            NotificationManager manager = (NotificationManager)
-                context.getSystemService(Context.NOTIFICATION_SERVICE);
-            if (manager == null || !manager.areNotificationsEnabled()) return false;
-            manager.notify(scheduledNotificationId(id), builder.build());
-            Log.i(TAG, "REMINDER_CONFIRMATION_NOTIFICATION_POSTED id=" + id);
-            return true;
-        } catch (SecurityException error) {
-            Log.e(TAG, "Could not post reminder confirmation notification id=" + id, error);
-            return false;
-        }
-    }
-
     private static RemoteViews createReminderCompactView(Context context, String message) {
         RemoteViews view = new RemoteViews(context.getPackageName(),
             R.layout.reminder_notification_compact);
@@ -530,15 +462,6 @@ public final class ReminderNotificationSystem {
             manager.createNotificationChannel(channel);
         }
 
-        if (manager.getNotificationChannel(SCHEDULED_CHANNEL_ID) == null) {
-            NotificationChannel scheduled = new NotificationChannel(
-                SCHEDULED_CHANNEL_ID, "Scheduled Laiba Reminders",
-                NotificationManager.IMPORTANCE_DEFAULT);
-            scheduled.setDescription("Quiet confirmation that a Laiba reminder is scheduled.");
-            scheduled.setSound(null, null);
-            scheduled.enableVibration(false);
-            manager.createNotificationChannel(scheduled);
-        }
     }
 
     static void startVoice(Context context, long id, String message) {
@@ -574,7 +497,7 @@ public final class ReminderNotificationSystem {
             saveArray(context, "snoozes", snoozes);
             return;
         }
-        showScheduledNotification(context, id, message, at);
+        cancelScheduledNotification(context, id);
         cancelReminderNotification(context, id);
         Log.i(TAG, "REMINDER_SNOOZED id=" + id + " until=" + at);
     }
