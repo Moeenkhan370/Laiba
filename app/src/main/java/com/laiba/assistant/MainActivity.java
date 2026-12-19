@@ -547,6 +547,9 @@ public class MainActivity extends Activity {
         // Use the same live OpenGL ES orbit renderer as Call Mode,
         // keeping the existing splash logo slot at exactly 250 x 250 dp.
         LaibaOrbTextureView splashOrb = new LaibaOrbTextureView(this);
+        // Render only the live orb here; keep the full-screen shader behind it.
+        splashOrb.setOpaque(false);
+        splashOrb.setTransparentBackground(true);
         splashOrb.setAnimationEnabled(true);
         splashOrb.setMotionEnabled(true);
         page.addView(splashOrb,
