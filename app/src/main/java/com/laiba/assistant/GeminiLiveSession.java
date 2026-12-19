@@ -81,6 +81,7 @@ public final class GeminiLiveSession {
     private volatile boolean proactiveCheckInFlight;
     private volatile boolean proactiveResponseActive;
     private final LiveAwarenessScheduler awarenessScheduler = new LiveAwarenessScheduler(this::runProactiveAwarenessCheck);
+    private final UserReminderScheduler userReminderScheduler = new UserReminderScheduler(this::deliverUserReminder);
     private final Object modeSwitchLock = new Object();
     private PendingModeSwitch pendingModeSwitch;
     private Runnable modeSwitchTask;
@@ -368,7 +369,8 @@ public final class GeminiLiveSession {
             + "Use get_live_conversation_context only when you need to verify earlier wording or recover recent turns from this same call.\n"
             + "If the user clearly refers to an earlier call or a past shared topic, search only the relevant Daily Memory records even if they do not literally say 'remember'; never scan or send all memory for ordinary conversation. Favorites remain explicit-request only; Personal Folder remains persistent background context.\n"
             + "A proactive quiet-time trigger is an explicit exception to the normal preference for silence: when it arrives and the current call has a conversation topic, you MUST speak one brief, natural sentence to restart the conversation, preferably a relevant follow-up question or useful continuation. Do not wait for the user to ask another question. Never remain silent just because the user is quiet. Stay silent only after clear goodbye/end-call intent or when there is genuinely no usable conversation context. Never mention internal checks or timers, interrupt speech, repeat yourself, or pressure the user.\n"
-            + "The user can explicitly turn proactive Live awareness ON or OFF at any time. When they clearly ask to enable/turn it on, call set_live_awareness_enabled with enabled=true. When they clearly ask to disable/turn it off, call it with enabled=false. Do not infer a change from casual mentions. The setting persists across app restarts. The user may also choose a quiet interval of 10, 15, 30, 50, or 60 seconds; call set_live_awareness_interval only when explicitly requested. Keep the active conversation mode and natural Pakistani Urdu voice style.";
+            + "Proactive awareness is separate from user reminders. Only change its recurring quiet-time interval when the user explicitly asks to change proactive awareness.\\n"
+            + "For a user reminder, call schedule_user_reminder. A phrase such as 'remind me in 15 seconds', 'tell me after one day', or any single future time means repeat=false and must fire exactly once. Set repeat=true ONLY when the user explicitly says every/repeatedly/at intervals. For repeat=true, use interval_seconds as the repeat interval. Never use set_live_awareness_interval for a user reminder. If the user asks to cancel the reminder, call cancel_user_reminder. Keep the reminder message faithful to the user's words.";
     }
 
     private String buildActiveModeInstruction() {
@@ -935,6 +937,27 @@ public final class GeminiLiveSession {
             awarenessParameters.put("required", new JSONArray().put("seconds"));
             awarenessIntervalFunction.put("parameters", awarenessParameters);
 
+            JSONObject reminderFunction = new JSONObject();
+            reminderFunction.put("name", "schedule_user_reminder");
+            reminderFunction.put("description", "Create or replace the user's reminder. One-time requests MUST use repeat=false. Only explicitly recurring requests may use repeat=true. This is separate from proactive Live awareness.");
+            reminderFunction.put("behavior", "NON_BLOCKING");
+            JSONObject reminderProperties = new JSONObject();
+            reminderProperties.put("delay_seconds", new JSONObject().put("type", "INTEGER").put("description", "Seconds from now until the first reminder; 1 through 2592000."));
+            reminderProperties.put("message", new JSONObject().put("type", "STRING").put("description", "Short reminder text, preserving the user's intended task."));
+            reminderProperties.put("repeat", new JSONObject().put("type", "BOOLEAN").put("description", "false for one-time; true only when user explicitly requests repetition."));
+            reminderProperties.put("interval_seconds", new JSONObject().put("type", "INTEGER").put("description", "Required only for repeating reminders; repeat interval in seconds."));
+            JSONObject reminderParameters = new JSONObject();
+            reminderParameters.put("type", "OBJECT");
+            reminderParameters.put("properties", reminderProperties);
+            reminderParameters.put("required", new JSONArray().put("delay_seconds").put("message").put("repeat"));
+            reminderFunction.put("parameters", reminderParameters);
+
+            JSONObject cancelReminderFunction = new JSONObject();
+            cancelReminderFunction.put("name", "cancel_user_reminder");
+            cancelReminderFunction.put("description", "Cancel the currently scheduled user reminder when the user explicitly asks to cancel it.");
+            cancelReminderFunction.put("behavior", "NON_BLOCKING");
+            cancelReminderFunction.put("parameters", new JSONObject().put("type", "OBJECT").put("properties", new JSONObject()));
+
             JSONObject awarenessStatusFunction = new JSONObject();
             awarenessStatusFunction.put("name", "get_live_awareness_schedule");
             awarenessStatusFunction.put("description", "Get the saved recurring Live awareness schedule. Use when the user asks whether it is ON or OFF, its interval, or its schedule details.");
@@ -962,6 +985,8 @@ public final class GeminiLiveSession {
             functionDeclarations.put(awarenessEnabledFunction);
             functionDeclarations.put(awarenessIntervalFunction);
             functionDeclarations.put(awarenessStatusFunction);
+            functionDeclarations.put(reminderFunction);
+            functionDeclarations.put(cancelReminderFunction);
 
             JSONObject tool = new JSONObject();
             tool.put("functionDeclarations", functionDeclarations);
@@ -1409,6 +1434,43 @@ public final class GeminiLiveSession {
                             continue;
                         }
 
+                        if ("schedule_user_reminder".equals(functionName)) {
+                            JSONObject args = call.optJSONObject("args");
+                            JSONObject result = new JSONObject();
+                            try {
+                                if (args == null) throw new IllegalArgumentException("Reminder details are missing.");
+                                int delay = args.optInt("delay_seconds", -1);
+                                String reminderMessage = args.optString("message", "").trim();
+                                Object repeatValue = args.opt("repeat");
+                                if (!(repeatValue instanceof Boolean)) throw new IllegalArgumentException("repeat must be true or false.");
+                                boolean repeat = (Boolean) repeatValue;
+                                int interval = repeat ? args.optInt("interval_seconds", -1) : 0;
+                                if (reminderMessage.isEmpty()) throw new IllegalArgumentException("Reminder message is empty.");
+                                if (!userReminderScheduler.schedule(delay, interval, repeat, reminderMessage)) {
+                                    throw new IllegalArgumentException("Use a delay from 1 to 2592000 seconds; repeating interval must also be at least 1 second.");
+                                }
+                                result.put("status", "scheduled");
+                                result.put("repeat", repeat);
+                                result.put("delay_seconds", delay);
+                                if (repeat) result.put("interval_seconds", interval);
+                                result.put("message", repeat ? "Repeating reminder scheduled." : "One-time reminder scheduled; it will fire once and then clear.");
+                            } catch (Exception error) {
+                                result.put("status", "error");
+                                result.put("message", error.getMessage() == null ? "Unable to schedule reminder." : error.getMessage());
+                            }
+                            sendPersonalFunctionResponse(callId, functionName, result);
+                            continue;
+                        }
+
+                        if ("cancel_user_reminder".equals(functionName)) {
+                            userReminderScheduler.cancel();
+                            JSONObject result = new JSONObject();
+                            result.put("status", "cancelled");
+                            result.put("message", "The active user reminder was cancelled.");
+                            sendPersonalFunctionResponse(callId, functionName, result);
+                            continue;
+                        }
+
                         if ("get_live_awareness_schedule".equals(functionName)) {
                             JSONObject result = new JSONObject();
                             result.put("status", "ok");
@@ -1785,6 +1847,7 @@ public final class GeminiLiveSession {
             if (modelTurnComplete) proactiveResponseActive = false;
         }
         if (modelTurnComplete) awarenessScheduler.onReady();
+        userReminderScheduler.onReady();
     }
 
     /** Suppress speaker loopback only while a proactive response is playing. */
@@ -1800,6 +1863,25 @@ public final class GeminiLiveSession {
                 proactiveCheckInFlight = false;
                 proactiveResponseActive = false;
             }
+        }
+    }
+
+    private boolean deliverUserReminder(String reminderMessage) {
+        if (!ready || disconnecting || !audioPlaybackIdle || !modelTurnComplete) return false;
+        try {
+            String prompt = "USER REMINDER — This is a reminder the user explicitly scheduled. Speak it naturally and briefly in the active mode and language. Do not mention internal tools or scheduling mechanics. Reminder: " + reminderMessage;
+            JSONObject part = new JSONObject().put("text", prompt);
+            JSONObject content = new JSONObject().put("role", "user").put("parts", new JSONArray().put(part));
+            JSONObject clientContent = new JSONObject().put("turns", new JSONArray().put(content)).put("turnComplete", true);
+            boolean sent = socket != null && socket.send(new JSONObject().put("clientContent", clientContent).toString());
+            if (sent) {
+                synchronized (awarenessLock) { modelTurnComplete = false; }
+            }
+            Log.i(TAG, "USER_REMINDER_DELIVERED=" + sent);
+            return sent;
+        } catch (Exception error) {
+            Log.e(TAG, "USER_REMINDER_DELIVERY_FAILED", error);
+            return false;
         }
     }
 
@@ -2112,6 +2194,7 @@ public final class GeminiLiveSession {
         ready = false;
         
         cancelPendingModeSwitch();
+        userReminderScheduler.stop();
 
         // Save both pending transcripts before closing the connection.
         flushPendingTranscriptions();
