@@ -2039,11 +2039,14 @@ public class MainActivity extends Activity {
 
                 @Override
                 public void onSearchStarted(String functionName) {
+                    // Set this immediately on the WebSocket callback thread.
+                    // UI updates are queued and must not lose a race with
+                    // microphone / turn-complete callbacks.
+                    searchInProgress = true;
                     runOnUiThread(() -> {
                         if (!listening || geminiLiveSession != sessionHolder[0]) {
                             return;
                         }
-                        searchInProgress = true;
                         if ("search_daily_memory".equals(functionName)) {
                             setConversationState("Searching memory...");
                         } else if ("web_search".equals(functionName)) {
@@ -2096,13 +2099,16 @@ public class MainActivity extends Activity {
                 @Override
                 public void onTurnComplete() {
                     modelGenerating = false;
-                    searchInProgress = false;
 
+                    // A turn-complete event must not end a background search.
+                    // Search state is cleared when the model's answer starts
+                    // arriving (onAudioResponse), or when the call is stopped
+                    // / interrupted.
                     // Remember completion even if end_call arrives afterwards.
                     endCallTurnComplete = true;
 
                     runOnUiThread(() -> {
-                        if (!listening) return;
+                        if (!listening || searchInProgress) return;
 
                         if (endCallRequested) {
                             checkAutomaticCallEnd();
@@ -2230,10 +2236,20 @@ public class MainActivity extends Activity {
     }
 
     private void setConversationState(String state) {
+        if (state == null) return;
+
+        String normalized = state.toLowerCase(java.util.Locale.US);
+        // While a memory/web search is pending, routine listening/thinking
+        // callbacks must not hide the active search indicator. Speaking is
+        // allowed through when the answer audio actually begins.
+        if (searchInProgress &&
+                (normalized.contains("listen") || normalized.contains("think"))) {
+            return;
+        }
+
         if (callStatusText != null) {
             callStatusText.setText(state);
         }
-        if (state == null) return;
 
         LaibaOrbTextureView orb = laibaOrbTextureView;
         if (orb == null) return;
