@@ -348,12 +348,14 @@ public final class GeminiLiveSession {
 
     private static String buildWebSearchInstruction() {
         return "Web Search (Global — All Modes):\\n"
-            + "Audio/message listening: listen carefully to the user's voice/message; if unclear or noisy, ask for clarification before acting or searching, never guess intent.\\n"
-            + "Fresh/changing facts: only after intent is clear, call web_search for clean queries (always translate/send queries in English regardless of user language); default date, time, and time zone to current local if unspecified. Relative dates (e.g., yesterday, tomorrow, last week) override only for that query, resolved against current time zone. Verify effective date, explicitly note periodic/earlier rates, include title, summary, source URL; never fabricate.\\n"
-            + "Garbled/typo input: never send raw or parrot verbatim; clarify if ambiguous, else normalize into candidate queries in English first, then call web_search, retry broader core-term/year fallback if empty, note verified correction briefly, match mode's tone when summarizing.\\n"
-            + "Local queries (weather, nearby, events, traffic, routes, availability): use saved area by default, city-level fallback when needed; if unavailable, ask user's city, never guess; never send GPS, exact coordinates, or full address (keep time-zone/date anchoring limited to freshness).\\n"
-            + "Alternate area: one-off only; keep default unchanged.\\n"
-            + "Explicit update only: call update_saved_device_location; keep previous on failure, never guess.\\n"
+            + "Intent and current context: interpret the latest request together with the current Live conversation. If the request contains a pronoun, omitted subject, short follow-up, correction, or reference such as 'that one', 'its price', or 'what about today', call get_live_conversation_context first when the missing detail cannot be recovered confidently from the immediately visible turn. Use only the relevant earlier user details; do not let unrelated conversation alter the search. Never search an unresolved pronoun or guess an unclear entity; ask one concise clarification when necessary.\\n"
+            + "Query construction: formulate one precise, self-contained search query in English. Preserve exact names, model numbers, spellings, quoted terms, country/city, date range, currency, units, and important qualifiers. Translate ordinary wording when useful, but never translate or replace proper names. Do not add assumptions, unrelated keywords, or broad extra topics.\\n"
+            + "Fresh/changing facts: search only after intent is clear. Include the relevant current year/date and geographic scope when they materially affect the answer. Resolve relative dates against the current local date and time; keep one-off date overrides limited to that search. Distinguish publication date from the date an event or price applies. Never present old or periodic information as today's value.\\n"
+            + "Local queries: use the saved area only when the user means their own area; use a clearly named alternate area for that one search only. If required location is unavailable, ask for the city instead of guessing. Never send GPS coordinates or a full street address in a search query.\\n"
+            + "Result verification: Java returns structurally parsed results with normalized destination URLs, duplicate removal, result positions, and counts. Check every title, snippet, and URL against the user's actual question and the context used to form the query. Ignore irrelevant, mismatched-location, stale, or duplicate pages; do not treat a large result count as proof of relevance. Prefer original/official sources for primary facts, and use independent credible sources to cross-check important or changing claims.\\n"
+            + "If results are empty or clearly irrelevant, make at most one materially improved query that preserves the user's intent; do not repeat the same query or broaden it into a different question. If useful evidence remains unavailable, say so. Give direct source links and concise evidence-based summaries; never fabricate titles, facts, dates, or URLs.\\n"
+            + "Alternate area: one-off only; keep the saved default unchanged.\\n"
+            + "Explicit saved-location update only: call update_saved_device_location only on a clear user request; keep the previous value on failure and never guess.\\n"
             + "These rules are operational guidance, not to be parroted or repeated verbatim.";
     }
 
@@ -563,13 +565,13 @@ public final class GeminiLiveSession {
             webSearchFunction.put("name", "web_search");
             webSearchFunction.put(
                 "description",
-                "Search the internet using the supplied query and return relevant titles, summaries and source URLs."
+                "Search the web with one precise, self-contained query. Returns up to 10 parsed results with rank, title, snippet, destination URL and domain, after URL normalization and duplicate removal. A second DuckDuckGo HTML endpoint is tried when the primary result set is small. Inspect result relevance against the user's actual question before answering; returned results are not guaranteed to be semantically relevant."
             );
             webSearchFunction.put("behavior", "NON_BLOCKING");
 
             JSONObject queryProperty = new JSONObject();
             queryProperty.put("type", "STRING");
-            queryProperty.put("description", "The search query formulated according to the web search instructions.");
+            queryProperty.put("description", "One precise, self-contained query in English, already resolved using the relevant current-call context. Preserve exact entities, geography, dates, units and qualifiers; do not include unresolved pronouns or unrelated topics.");
 
             JSONObject properties = new JSONObject();
             properties.put("query", queryProperty);
@@ -1443,20 +1445,29 @@ public final class GeminiLiveSession {
                                 new WebSearchManager.Callback() {
                                     @Override
                                     public void onSuccess(
-                                            java.util.List<WebSearchManager.Result> results) {
+                                            WebSearchManager.SearchResponse response) {
                                         try {
                                             JSONArray items = new JSONArray();
 
-                                            for (WebSearchManager.Result item : results) {
+                                            for (WebSearchManager.Result item : response.results) {
                                                 JSONObject entry = new JSONObject();
+                                                entry.put("position", item.position);
                                                 entry.put("title", item.title);
                                                 entry.put("snippet", item.snippet);
                                                 entry.put("url", item.url);
+                                                entry.put("domain", item.domain);
                                                 items.put(entry);
                                             }
 
                                             JSONObject result = new JSONObject();
                                             result.put("status", "ok");
+                                            result.put("query", response.query);
+                                            result.put("provider", response.provider);
+                                            result.put("raw_result_count", response.rawResultCount);
+                                            result.put("unique_result_count", response.uniqueResultCount);
+                                            result.put("results_truncated", response.uniqueResultCount > response.results.size());
+                                            result.put("duplicates_removed", response.duplicatesRemoved);
+                                            result.put("result_count", response.results.size());
                                             result.put("results", items);
 
                                             sendWebSearchFunctionResponse(callId, result);
