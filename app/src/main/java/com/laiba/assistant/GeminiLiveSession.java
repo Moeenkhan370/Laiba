@@ -82,9 +82,8 @@ public final class GeminiLiveSession {
     private volatile long lastMicrophoneActivityAt = SystemClock.elapsedRealtime();
     private volatile boolean modelTurnComplete;
     private volatile boolean modelAudioSeen;
-    private long userTurnSequence;
-    private long proactiveHandledTurn;
-    private boolean userTurnAudioStarted;
+    // A user turn is eligible for one proactive check until it is consumed.
+    private boolean userTurnPendingAwareness;
     private volatile boolean proactiveCheckInFlight;
     private volatile boolean proactiveResponseActive;
     private final Object modeSwitchLock = new Object();
@@ -1676,7 +1675,6 @@ public final class GeminiLiveSession {
                 flushPendingTranscriptions();
                 synchronized (awarenessLock) {
                     modelTurnComplete = true;
-                    userTurnAudioStarted = false;
                     proactiveCheckInFlight = false;
                     if (audioPlaybackIdle) proactiveResponseActive = false;
                 }
@@ -1732,12 +1730,8 @@ public final class GeminiLiveSession {
         if (user) {
             liveAwarenessEngine.record("USER", completed);
             synchronized (awarenessLock) {
-                // If microphone activity already opened this user turn,
-                // the finalized transcript must not count it a second time.
-                if (!userTurnAudioStarted) {
-                    userTurnSequence++;
-                    userTurnAudioStarted = true;
-                }
+                // Transcript completion is another reliable confirmation of user speech.
+                userTurnPendingAwareness = true;
                 modelTurnComplete = false;
                 modelAudioSeen = false;
                 proactiveCheckInFlight = false;
@@ -1796,13 +1790,9 @@ public final class GeminiLiveSession {
     public void onMicrophoneActivity() {
         lastMicrophoneActivityAt = SystemClock.elapsedRealtime();
         synchronized (awarenessLock) {
-            // A fresh microphone turn after Laiba has completed is the
-            // authoritative signal that the user has replied. Register it
-            // immediately instead of depending on transcription delivery.
-            if (modelTurnComplete && modelAudioSeen && audioPlaybackIdle
-                    && !userTurnAudioStarted) {
-                userTurnSequence++;
-                userTurnAudioStarted = true;
+            // Register speech independently of transcript callback timing.
+            userTurnPendingAwareness = true;
+            if (modelTurnComplete && modelAudioSeen && audioPlaybackIdle) {
                 modelTurnComplete = false;
                 modelAudioSeen = false;
                 proactiveCheckInFlight = false;
@@ -1818,8 +1808,7 @@ public final class GeminiLiveSession {
         synchronized (awarenessLock) {
             if (!ready || disconnecting || !proactiveAwarenessEnabled ||
                     !modelTurnComplete || !modelAudioSeen ||
-                    userTurnSequence == 0 ||
-                    proactiveHandledTurn >= userTurnSequence ||
+                    !userTurnPendingAwareness ||
                     proactiveCheckInFlight || !audioPlaybackIdle) {
                 return;
             }
@@ -1838,8 +1827,7 @@ public final class GeminiLiveSession {
             proactiveAwarenessTask = null;
             if (!ready || disconnecting || !proactiveAwarenessEnabled ||
                     !modelTurnComplete || !modelAudioSeen ||
-                    !audioPlaybackIdle || userTurnSequence == 0 ||
-                    proactiveHandledTurn >= userTurnSequence ||
+                    !audioPlaybackIdle || !userTurnPendingAwareness ||
                     proactiveCheckInFlight) {
                 return;
             }
@@ -1852,6 +1840,8 @@ public final class GeminiLiveSession {
             proactiveCheckInFlight = true;
             proactiveResponseActive = true;
             modelTurnComplete = false;
+            // Consume before sending so later user speech cannot be overwritten.
+            userTurnPendingAwareness = false;
         }
 
         try {
@@ -1874,15 +1864,12 @@ public final class GeminiLiveSession {
             Log.i(TAG, "PROACTIVE_AWARENESS_SENT=" + sent
                 + " enabled=" + proactiveAwarenessEnabled
                 + " quietForMs=" + (SystemClock.elapsedRealtime() - lastMicrophoneActivityAt)
-                + " turn=" + userTurnSequence);
-            if (sent) {
-                synchronized (awarenessLock) {
-                    proactiveHandledTurn = userTurnSequence;
-                }
-            } else {
+                + " pending=" + userTurnPendingAwareness);
+            if (!sent) {
                 synchronized (awarenessLock) {
                     proactiveCheckInFlight = false;
                     proactiveResponseActive = false;
+                    userTurnPendingAwareness = true;
                     modelTurnComplete = true;
                 }
                 awarenessHandler.postDelayed(this::scheduleProactiveAwareness, 2000L);
@@ -1891,6 +1878,7 @@ public final class GeminiLiveSession {
             synchronized (awarenessLock) {
                 proactiveCheckInFlight = false;
                 proactiveResponseActive = false;
+                userTurnPendingAwareness = true;
                 modelTurnComplete = true;
             }
             awarenessHandler.postDelayed(this::scheduleProactiveAwareness, 2000L);
