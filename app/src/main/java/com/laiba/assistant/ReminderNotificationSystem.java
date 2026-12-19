@@ -389,7 +389,7 @@ public final class ReminderNotificationSystem {
         Log.i(TAG, "REMINDER_FIRED id=" + id + " snoozed=" + snoozed);
         addHistory(context, id, message);
         showNotification(context, id, message, false);
-        if (!UserReminderScheduler.deliverIfLive(message)) startVoice(context, id, message);
+        startVoice(context, id, message);
     }
 
     private static void addHistory(Context context, long id, String message) {
@@ -473,10 +473,10 @@ public final class ReminderNotificationSystem {
                 : new Notification.Builder(context);
             builder.setSmallIcon(R.drawable.ic_reminder_alarm)
                 .setLargeIcon(BitmapFactory.decodeResource(context.getResources(), R.drawable.laiba_icon))
-                .setContentTitle("Laiba • Reminder set")
-                .setContentText(message)
-                .setStyle(new Notification.BigTextStyle().bigText(message))
-                .setSubText("Scheduled")
+                .setContentTitle("Laiba • Reminder scheduled")
+                .setContentText("Your reminder is set")
+                .setStyle(new Notification.BigTextStyle().bigText("Your reminder is set."))
+                .setSubText("Alarm active")
                 .setCategory(Notification.CATEGORY_ALARM)
                 .setPriority(Notification.PRIORITY_DEFAULT)
                 .setVisibility(Notification.VISIBILITY_PUBLIC)
@@ -661,7 +661,7 @@ public final class ReminderNotificationSystem {
                     return;
                 }
                 AudioAttributes attributes = new AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_ASSISTANCE_ACCESSIBILITY)
+                    .setUsage(AudioAttributes.USAGE_ALARM)
                     .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build();
                 tts.setAudioAttributes(attributes);
                 int language = tts.setLanguage(new Locale("ur", "PK"));
@@ -675,8 +675,14 @@ public final class ReminderNotificationSystem {
                     @Override public void onDone(String utteranceId) { finishPlayback(); }
                     @Override public void onError(String utteranceId) { finishPlayback(); }
                 });
-                tts.speak(reminderMessage, TextToSpeech.QUEUE_FLUSH, null,
+                int speakResult = tts.speak(reminderMessage, TextToSpeech.QUEUE_FLUSH, null,
                     "laiba-reminder-" + reminderId);
+                Log.i(TAG, "REMINDER_TTS_START_RESULT=" + speakResult +
+                    " id=" + reminderId);
+                if (speakResult == TextToSpeech.ERROR) {
+                    Log.e(TAG, "Android TTS rejected reminder speech id=" + reminderId);
+                    finishPlayback();
+                }
             });
         }
 
@@ -708,15 +714,19 @@ public final class ReminderNotificationSystem {
             audioManager = (AudioManager) getSystemService(AUDIO_SERVICE);
             if (audioManager == null) return;
             if (Build.VERSION.SDK_INT >= 26) {
-                focusRequest = new AudioFocusRequest.Builder(
-                    AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+                focusRequest = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
                     .setAudioAttributes(attributes)
+                    .setWillPauseWhenDucked(true)
                     .setOnAudioFocusChangeListener(change -> { })
                     .build();
-                audioManager.requestAudioFocus(focusRequest);
+                int focusResult = audioManager.requestAudioFocus(focusRequest);
+                Log.i(TAG, "REMINDER_AUDIO_FOCUS_GRANTED=" +
+                    (focusResult == AudioManager.AUDIOFOCUS_REQUEST_GRANTED));
             } else {
-                audioManager.requestAudioFocus(null, AudioManager.STREAM_MUSIC,
-                    AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK);
+                int focusResult = audioManager.requestAudioFocus(null, AudioManager.STREAM_ALARM,
+                    AudioManager.AUDIOFOCUS_GAIN_TRANSIENT);
+                Log.i(TAG, "REMINDER_AUDIO_FOCUS_GRANTED=" +
+                    (focusResult == AudioManager.AUDIOFOCUS_REQUEST_GRANTED));
             }
         }
 

@@ -121,6 +121,7 @@ public class MainActivity extends Activity {
 
     @Override public void onCreate(Bundle b) {
         super.onCreate(b);
+        ReminderNotificationSystem.restore(getApplicationContext());
         conversationMemoryStore = new ConversationMemoryStore(getFilesDir());
         callMemoryStore = new CallMemoryStore(getFilesDir());
         callMemoryStore.recoverPendingCall(conversationMemoryStore);
