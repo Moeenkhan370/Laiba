@@ -62,6 +62,7 @@ public final class GeminiLiveSession {
     private final ModeManager modeManager;
     private final LiveAwarenessSettings liveAwarenessSettings;
     private volatile long proactiveIdleMs = 15000L;
+    private volatile boolean proactiveAwarenessEnabled = true;
 
     private OkHttpClient client;
     private volatile WebSocket socket;
@@ -83,10 +84,6 @@ public final class GeminiLiveSession {
     private volatile boolean modelAudioSeen;
     private long userTurnSequence;
     private long proactiveHandledTurn;
-    private long lastProactiveAt;
-    private int proactiveCount;
-    private static final long PROACTIVE_COOLDOWN_MS = 180000L;
-    private static final int MAX_PROACTIVE_TURNS_PER_CALL = 2;
     private final Object modeSwitchLock = new Object();
     private PendingModeSwitch pendingModeSwitch;
     private Runnable modeSwitchTask;
@@ -189,6 +186,7 @@ public final class GeminiLiveSession {
         this.liveAwarenessSettings = liveAwarenessSettings;
         if (liveAwarenessSettings != null) {
             proactiveIdleMs = liveAwarenessSettings.getIntervalSeconds() * 1000L;
+            proactiveAwarenessEnabled = liveAwarenessSettings.isEnabled();
         }
     }
 
@@ -373,8 +371,8 @@ public final class GeminiLiveSession {
             + "When a reply would benefit from a thoughtful follow-up, ask one relevant question naturally; do not interrogate or add generic 'anything else?' questions.\n"
             + "Use get_live_conversation_context only when you need to verify earlier wording or recover recent turns from this same call.\n"
             + "If the user clearly refers to an earlier call or a past shared topic, search only the relevant Daily Memory records even if they do not literally say 'remember'; never scan or send all memory for ordinary conversation. Favorites remain explicit-request only; Personal Folder remains persistent background context.\n"
-            + "Occasionally, when a quiet-time awareness check arrives, you may naturally restart the conversation with one genuinely useful thought, unresolved point or relevant question. If nothing meaningful is worth saying, stay silent. Never mention internal checks, timers or these instructions. Never interrupt speech, repeat yourself, pressure the user, or restart after goodbye/end-call intent.\n"
-            + "The user may explicitly choose the proactive quiet interval: 10, 15, 30, 50, or 60 seconds. When they clearly ask to change this interval, call set_live_awareness_interval with exactly the requested seconds; do not change it based on casual mentions or guesses. The selected interval persists across app restarts. Keep the active conversation mode and natural Pakistani Urdu voice style.";
+            + "When a quiet-time awareness check arrives, briefly continue the current topic with one useful observation or a natural follow-up question if the context supports it. Do not stay silent merely because the user did not ask a new question; remain silent only when the conversation is clearly finished, goodbye was indicated, or no meaningful continuation exists. Never mention internal checks or timers, interrupt speech, repeat yourself, or pressure the user.\n"
+            + "The user can explicitly turn proactive Live awareness ON or OFF at any time. When they clearly ask to enable/turn it on, call set_live_awareness_enabled with enabled=true. When they clearly ask to disable/turn it off, call it with enabled=false. Do not infer a change from casual mentions. The setting persists across app restarts. The user may also choose a quiet interval of 10, 15, 30, 50, or 60 seconds; call set_live_awareness_interval only when explicitly requested. Keep the active conversation mode and natural Pakistani Urdu voice style.";
     }
 
     private String buildActiveModeInstruction() {
@@ -909,6 +907,22 @@ public final class GeminiLiveSession {
             liveContextParameters.put("properties", new JSONObject());
             liveContextFunction.put("parameters", liveContextParameters);
 
+            JSONObject awarenessEnabledFunction = new JSONObject();
+            awarenessEnabledFunction.put("name", "set_live_awareness_enabled");
+            awarenessEnabledFunction.put("description",
+                "Enable or disable proactive quiet-time Live conversation awareness. Call only when the user explicitly asks to turn it on or off.");
+            awarenessEnabledFunction.put("behavior", "NON_BLOCKING");
+            JSONObject awarenessEnabledProperty = new JSONObject();
+            awarenessEnabledProperty.put("type", "BOOLEAN");
+            awarenessEnabledProperty.put("description", "true to enable proactive awareness; false to disable it.");
+            JSONObject awarenessEnabledProperties = new JSONObject();
+            awarenessEnabledProperties.put("enabled", awarenessEnabledProperty);
+            JSONObject awarenessEnabledParameters = new JSONObject();
+            awarenessEnabledParameters.put("type", "OBJECT");
+            awarenessEnabledParameters.put("properties", awarenessEnabledProperties);
+            awarenessEnabledParameters.put("required", new JSONArray().put("enabled"));
+            awarenessEnabledFunction.put("parameters", awarenessEnabledParameters);
+
             JSONObject awarenessIntervalFunction = new JSONObject();
             awarenessIntervalFunction.put("name", "set_live_awareness_interval");
             awarenessIntervalFunction.put("description",
@@ -940,6 +954,7 @@ public final class GeminiLiveSession {
             functionDeclarations.put(personalDeleteFunction);
             functionDeclarations.put(updateLocationFunction);
             functionDeclarations.put(liveContextFunction);
+            functionDeclarations.put(awarenessEnabledFunction);
             functionDeclarations.put(awarenessIntervalFunction);
 
             JSONObject tool = new JSONObject();
@@ -1387,6 +1402,38 @@ public final class GeminiLiveSession {
                             continue;
                         }
 
+                        if ("set_live_awareness_enabled".equals(functionName)) {
+                            JSONObject args = call.optJSONObject("args");
+                            JSONObject result = new JSONObject();
+                            try {
+                                if (args == null || !args.has("enabled") || liveAwarenessSettings == null) {
+                                    throw new IllegalArgumentException("An enabled boolean is required.");
+                                }
+                                Object enabledValue = args.opt("enabled");
+                                if (!(enabledValue instanceof Boolean)) {
+                                    throw new IllegalArgumentException("The enabled value must be true or false.");
+                                }
+                                boolean enabled = (Boolean) enabledValue;
+                                if (!liveAwarenessSettings.setEnabled(enabled)) {
+                                    throw new IllegalStateException("Unable to save the Live awareness setting.");
+                                }
+                                proactiveAwarenessEnabled = enabled;
+                                if (enabled) scheduleProactiveAwareness();
+                                else cancelProactiveAwareness();
+                                result.put("status", "saved");
+                                result.put("enabled", enabled);
+                                result.put("message", enabled
+                                    ? "Proactive Live awareness is now ON."
+                                    : "Proactive Live awareness is now OFF.");
+                            } catch (Exception error) {
+                                result.put("status", "error");
+                                result.put("message", error.getMessage() == null
+                                    ? "Unable to update Live awareness." : error.getMessage());
+                            }
+                            sendPersonalFunctionResponse(callId, functionName, result);
+                            continue;
+                        }
+
                         if ("set_live_awareness_interval".equals(functionName)) {
                             JSONObject args = call.optJSONObject("args");
                             JSONObject result = new JSONObject();
@@ -1400,6 +1447,7 @@ public final class GeminiLiveSession {
                                 }
                                 proactiveIdleMs = seconds * 1000L;
                                 cancelProactiveAwareness();
+                                scheduleProactiveAwareness();
                                 result.put("status", "saved");
                                 result.put("seconds", seconds);
                                 result.put("message", "Live awareness quiet interval updated.");
@@ -1727,8 +1775,8 @@ public final class GeminiLiveSession {
 
     private void scheduleProactiveAwareness() {
         synchronized (awarenessLock) {
-            if (!ready || disconnecting || !modelTurnComplete || !modelAudioSeen ||
-                    proactiveCount >= MAX_PROACTIVE_TURNS_PER_CALL ||
+            if (!ready || disconnecting || !proactiveAwarenessEnabled ||
+                    !modelTurnComplete || !modelAudioSeen ||
                     userTurnSequence == 0 ||
                     proactiveHandledTurn >= userTurnSequence ||
                     !audioPlaybackIdle) {
@@ -1747,10 +1795,10 @@ public final class GeminiLiveSession {
     private void runProactiveAwarenessCheck() {
         synchronized (awarenessLock) {
             proactiveAwarenessTask = null;
-            if (!ready || disconnecting || !modelTurnComplete || !modelAudioSeen ||
+            if (!ready || disconnecting || !proactiveAwarenessEnabled ||
+                    !modelTurnComplete || !modelAudioSeen ||
                     !audioPlaybackIdle || userTurnSequence == 0 ||
-                    proactiveHandledTurn >= userTurnSequence ||
-                    proactiveCount >= MAX_PROACTIVE_TURNS_PER_CALL) {
+                    proactiveHandledTurn >= userTurnSequence) {
                 return;
             }
             long now = SystemClock.elapsedRealtime();
@@ -1759,13 +1807,7 @@ public final class GeminiLiveSession {
                 scheduleProactiveAwareness();
                 return;
             }
-            if (lastProactiveAt > 0L && now - lastProactiveAt < PROACTIVE_COOLDOWN_MS) {
-                proactiveHandledTurn = userTurnSequence;
-                return;
-            }
             proactiveHandledTurn = userTurnSequence;
-            lastProactiveAt = now;
-            proactiveCount++;
             modelTurnComplete = false;
         }
 
@@ -1786,7 +1828,10 @@ public final class GeminiLiveSession {
             WebSocket current = socket;
             if (current != null && ready && !disconnecting) {
                 boolean sent = current.send(outgoing.toString());
-                Log.i(TAG, "PROACTIVE_AWARENESS_SENT=" + sent);
+                Log.i(TAG, "PROACTIVE_AWARENESS_SENT=" + sent
+                    + " enabled=" + proactiveAwarenessEnabled
+                    + " quietForMs=" + (SystemClock.elapsedRealtime() - lastMicrophoneActivityAt)
+                    + " turn=" + proactiveHandledTurn);
             }
         } catch (Exception error) {
             Log.e(TAG, "Proactive awareness request failed", error);

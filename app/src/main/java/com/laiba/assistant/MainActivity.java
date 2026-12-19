@@ -1975,7 +1975,8 @@ public class MainActivity extends Activity {
                                 }
 
                                 float visualLevel = getPcmAudioLevel(pcmData);
-                                if (visualLevel >= 0.035f) {
+                                if (visualLevel >= 0.08f && !modelSpeaking &&
+                                        !modelGenerating && !searchInProgress) {
                                     GeminiLiveSession activeSession = sessionHolder[0];
                                     if (activeSession != null) {
                                         activeSession.onMicrophoneActivity();

@@ -5,6 +5,7 @@ import android.content.SharedPreferences;
 /** Persistent, user-selectable quiet interval for proactive Live awareness. */
 public final class LiveAwarenessSettings {
     private static final String KEY_INTERVAL_SECONDS = "proactive_interval_seconds";
+    private static final String KEY_ENABLED = "proactive_enabled";
     private static final int DEFAULT_SECONDS = 15;
     private static final int[] ALLOWED = {10, 15, 30, 50, 60};
     private final SharedPreferences preferences;
@@ -12,6 +13,14 @@ public final class LiveAwarenessSettings {
     public LiveAwarenessSettings(SharedPreferences preferences) {
         if (preferences == null) throw new IllegalArgumentException("Preferences are required");
         this.preferences = preferences;
+    }
+
+    public boolean isEnabled() {
+        return preferences.getBoolean(KEY_ENABLED, true);
+    }
+
+    public boolean setEnabled(boolean enabled) {
+        return preferences.edit().putBoolean(KEY_ENABLED, enabled).commit();
     }
 
     public int getIntervalSeconds() {
