@@ -620,10 +620,7 @@ public final class ReminderNotificationSystem {
                 .setLargeIcon(BitmapFactory.decodeResource(context.getResources(), R.drawable.laiba_icon))
                 .setContentTitle("Laiba • Reminder")
                 .setContentText(message)
-                .setStyle(new Notification.DecoratedCustomViewStyle())
-                .setCustomContentView(createReminderCompactView(context, message))
-                .setCustomBigContentView(createReminderExpandedView(context, message))
-                .setCustomHeadsUpContentView(createReminderCompactView(context, message))
+                .setStyle(new Notification.BigTextStyle().bigText(message))
                 .setCategory(Notification.CATEGORY_REMINDER)
                 .setPriority(Notification.PRIORITY_HIGH)
                 .setOngoing(true).setOnlyAlertOnce(true)
@@ -638,7 +635,8 @@ public final class ReminderNotificationSystem {
                     try { tts.shutdown(); } catch (Exception ignored) { }
                     tts = null;
                 }
-                showNotification(this, reminderId, reminderMessage, false);
+                // The full, user-dismissible reminder notification is posted
+                // immediately by fire(), before voice playback starts.
                 speaking = false;
                 startNextReminder();
             });
