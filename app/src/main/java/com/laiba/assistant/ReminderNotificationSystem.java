@@ -644,8 +644,10 @@ public final class ReminderNotificationSystem {
                     try { tts.shutdown(); } catch (Exception ignored) { }
                     tts = null;
                 }
-                // The full, user-dismissible reminder notification is posted
-                // immediately by fire(), before voice playback starts.
+                // Replace the foreground-service notification with the persistent,
+                // user-dismissible reminder notification after speech has completed.
+                stopForeground(true);
+                showNotification(this, reminderId, reminderMessage, false);
                 speaking = false;
                 startNextReminder();
             });
