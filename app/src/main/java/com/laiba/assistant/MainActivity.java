@@ -544,8 +544,12 @@ public class MainActivity extends Activity {
         page.addView(topSpace,
             new LinearLayout.LayoutParams(1, 0, 0.45f));
 
-        SplashOrbView orb = new SplashOrbView();
-        page.addView(orb,
+        // Use the same live OpenGL ES orbit renderer as Call Mode,
+        // keeping the existing splash logo slot at exactly 250 x 250 dp.
+        LaibaOrbTextureView splashOrb = new LaibaOrbTextureView(this);
+        splashOrb.setAnimationEnabled(true);
+        splashOrb.setMotionEnabled(true);
+        page.addView(splashOrb,
             new LinearLayout.LayoutParams(dp(250), dp(250)));
 
         gap(page, 10);
