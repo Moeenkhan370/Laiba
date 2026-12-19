@@ -102,6 +102,7 @@ public class MainActivity extends Activity {
 
     private volatile boolean modelGenerating;
     private volatile boolean modelSpeaking;
+    private volatile boolean searchInProgress;
     private volatile boolean microphoneMuted;
 
     // Automatic semantic end-of-call state.
@@ -1957,7 +1958,7 @@ public class MainActivity extends Activity {
                                     if (currentSession != null) {
                                         currentSession.onAudioPlaybackDrained();
                                     }
-                                    if (!modelGenerating) {
+                                    if (!modelGenerating && !searchInProgress) {
                                         if (endCallRequested) {
                                             checkAutomaticCallEnd();
                                         } else {
@@ -1989,6 +1990,7 @@ public class MainActivity extends Activity {
                                             audioInputManager == input &&
                                             !modelSpeaking &&
                                             !modelGenerating &&
+                                            !searchInProgress &&
                                             (currentOutput == null ||
                                                 !currentOutput.isSpeaking())) {
                                         setConversationState(STATE_LISTENING);
@@ -2036,6 +2038,21 @@ public class MainActivity extends Activity {
                 }
 
                 @Override
+                public void onSearchStarted(String functionName) {
+                    runOnUiThread(() -> {
+                        if (!listening || geminiLiveSession != sessionHolder[0]) {
+                            return;
+                        }
+                        searchInProgress = true;
+                        if ("search_daily_memory".equals(functionName)) {
+                            setConversationState("Searching memory...");
+                        } else if ("web_search".equals(functionName)) {
+                            setConversationState("Searching web...");
+                        }
+                    });
+                }
+
+                @Override
                 public void onUserTranscription(String text) {
                     if (modeManager != null) {
                         modeManager.recordUserUtterance(text);
@@ -2053,6 +2070,8 @@ public class MainActivity extends Activity {
                     AudioOutputManager output = audioOutputManager;
 
                     if (!listening || output == null) return;
+
+                    searchInProgress = false;
 
                     // New model audio invalidates an older turn-complete signal.
                     endCallTurnComplete = false;
@@ -2077,6 +2096,7 @@ public class MainActivity extends Activity {
                 @Override
                 public void onTurnComplete() {
                     modelGenerating = false;
+                    searchInProgress = false;
 
                     // Remember completion even if end_call arrives afterwards.
                     endCallTurnComplete = true;
@@ -2143,6 +2163,7 @@ public class MainActivity extends Activity {
 
                     modelGenerating = false;
                     modelSpeaking = false;
+                    searchInProgress = false;
                     endCallRequested = false;
                     endCallTurnComplete = false;
                     endCallCheckScheduled = false;
@@ -2444,6 +2465,7 @@ public class MainActivity extends Activity {
 
         modelGenerating = false;
         modelSpeaking = false;
+        searchInProgress = false;
         endCallRequested = false;
         endCallTurnComplete = false;
         endCallCheckScheduled = false;

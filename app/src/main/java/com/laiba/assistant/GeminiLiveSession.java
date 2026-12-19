@@ -41,6 +41,9 @@ public final class GeminiLiveSession {
         void onEndCallRequested();
         void onEndCallCancelled();
         void onLocationUpdateRequested(String callId);
+
+        /** A background memory or web search has started. */
+        void onSearchStarted(String functionName);
     }
 
     private static final String TAG = "LAIBA_LIVE";
@@ -1009,6 +1012,11 @@ public final class GeminiLiveSession {
                         String callId = call.optString("id", "");
 
                         if (callId.isEmpty()) continue;
+
+                        if ("search_daily_memory".equals(functionName)
+                                || "web_search".equals(functionName)) {
+                            listener.onSearchStarted(functionName);
+                        }
 
                         if ("set_conversation_mode".equals(functionName)) {
                             JSONObject args = call.optJSONObject("args");
