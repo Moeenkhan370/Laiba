@@ -12,7 +12,6 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.graphics.BitmapFactory;
 import android.media.AudioAttributes;
-import android.media.AudioFocusRequest;
 import android.media.AudioManager;
 import android.os.Build;
 import android.os.IBinder;
@@ -619,8 +618,6 @@ public final class ReminderNotificationSystem {
 
         private final ArrayDeque<ReminderTask> queue = new ArrayDeque<>();
         private TextToSpeech tts;
-        private AudioManager audioManager;
-        private AudioFocusRequest focusRequest;
         private long reminderId;
         private String reminderMessage;
         private boolean finished;
@@ -661,7 +658,7 @@ public final class ReminderNotificationSystem {
                     return;
                 }
                 AudioAttributes attributes = new AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_ALARM)
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
                     .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build();
                 tts.setAudioAttributes(attributes);
                 int language = tts.setLanguage(new Locale("ur", "PK"));
@@ -669,7 +666,6 @@ public final class ReminderNotificationSystem {
                         language == TextToSpeech.LANG_NOT_SUPPORTED) {
                     tts.setLanguage(Locale.getDefault());
                 }
-                requestFocus(attributes);
                 tts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
                     @Override public void onStart(String utteranceId) { }
                     @Override public void onDone(String utteranceId) { finishPlayback(); }
@@ -682,6 +678,12 @@ public final class ReminderNotificationSystem {
                 if (speakResult == TextToSpeech.ERROR) {
                     Log.e(TAG, "Android TTS rejected reminder speech id=" + reminderId);
                     finishPlayback();
+                } else {
+                    // Keep the actual reminder alert in the shade, but remove the
+                    // temporary foreground-app card after TTS accepts playback.
+                    // No audio focus is requested, so other apps keep playing.
+                    stopForeground(true);
+                    Log.i(TAG, "REMINDER_FOREGROUND_NOTICE_REMOVED id=" + reminderId);
                 }
             });
         }
@@ -710,26 +712,6 @@ public final class ReminderNotificationSystem {
                 .setContentIntent(content).build();
         }
 
-        private void requestFocus(AudioAttributes attributes) {
-            audioManager = (AudioManager) getSystemService(AUDIO_SERVICE);
-            if (audioManager == null) return;
-            if (Build.VERSION.SDK_INT >= 26) {
-                focusRequest = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
-                    .setAudioAttributes(attributes)
-                    .setWillPauseWhenDucked(true)
-                    .setOnAudioFocusChangeListener(change -> { })
-                    .build();
-                int focusResult = audioManager.requestAudioFocus(focusRequest);
-                Log.i(TAG, "REMINDER_AUDIO_FOCUS_GRANTED=" +
-                    (focusResult == AudioManager.AUDIOFOCUS_REQUEST_GRANTED));
-            } else {
-                int focusResult = audioManager.requestAudioFocus(null, AudioManager.STREAM_ALARM,
-                    AudioManager.AUDIOFOCUS_GAIN_TRANSIENT);
-                Log.i(TAG, "REMINDER_AUDIO_FOCUS_GRANTED=" +
-                    (focusResult == AudioManager.AUDIOFOCUS_REQUEST_GRANTED));
-            }
-        }
-
         private void finishPlayback() {
             if (finished) return;
             finished = true;
@@ -749,13 +731,6 @@ public final class ReminderNotificationSystem {
                 try { tts.stop(); } catch (Exception ignored) { }
                 tts.shutdown();
                 tts = null;
-            }
-            if (audioManager != null) {
-                try {
-                    if (Build.VERSION.SDK_INT >= 26 && focusRequest != null)
-                        audioManager.abandonAudioFocusRequest(focusRequest);
-                    else audioManager.abandonAudioFocus(null);
-                } catch (Exception ignored) { }
             }
             super.onDestroy();
         }
