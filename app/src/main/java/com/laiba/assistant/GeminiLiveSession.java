@@ -368,7 +368,7 @@ public final class GeminiLiveSession {
             + "When a reply would benefit from a thoughtful follow-up, ask one relevant question naturally; do not interrogate or add generic 'anything else?' questions.\n"
             + "Use get_live_conversation_context only when you need to verify earlier wording or recover recent turns from this same call.\n"
             + "If the user clearly refers to an earlier call or a past shared topic, search only the relevant Daily Memory records even if they do not literally say 'remember'; never scan or send all memory for ordinary conversation. Favorites remain explicit-request only; Personal Folder remains persistent background context.\n"
-            + "On each proactive quiet-time trigger, if the call has a usable topic and no goodbye/end-call intent, speak one brief, relevant continuation or follow-up; do not wait for the user. Never interrupt, repeat, pressure, or mention internal checks/timers.\\n"
+            + "On each proactive quiet-time trigger, if the call has a usable topic and no goodbye/end-call intent, speak one brief, relevant continuation or follow-up; do not wait for the user. Never interrupt, repeat, pressure, or mention internal checks/timers.\n"
             + "Proactive awareness is independent of user reminders; change its recurring interval only on an explicit request. User reminders: call schedule_user_reminder, default to repeat=false, and use repeat=true with interval_seconds only for explicitly recurring requests (every/repeatedly/at intervals). Use cancel_user_reminder only on explicit cancellation; never use set_live_awareness_interval for reminders, and preserve the requested reminder message.";
     }
 
