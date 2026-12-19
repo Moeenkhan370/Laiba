@@ -348,9 +348,9 @@ public final class GeminiLiveSession {
 
     private static String buildWebSearchInstruction() {
         return "Web Search (Global — All Modes):\\n"
-            + "- Fresh/changing facts: call web_search immediately; include title, summary, source URL. Never fabricate.\\n"
-            + "- Garbled/typo input: never send raw queries or parrot verbatim; normalize into candidate queries, retry broader core-term/year fallback if empty, note verified correction briefly, match current mode's tone when summarizing.\\n"
-            + "- Local queries (weather, nearby, events, traffic, routes, availability): use saved area by default; never send GPS/full address.\\n"
+            + "- Fresh/changing facts: call web_search immediately for clean queries; default date, time, and time zone to current local if unspecified. Relative dates (e.g., yesterday, tomorrow, last week) override only for that query, resolved against current time zone. Verify effective date, explicitly note periodic/earlier rates, include title, summary, source URL; never fabricate.\\n"
+            + "- Garbled/typo input: never send raw or parrot verbatim; normalize into candidate queries first (then call web_search immediately), retry broader core-term/year fallback if empty, note verified correction briefly, match mode's tone when summarizing.\\n"
+            + "- Local queries (weather, nearby, events, traffic, routes, availability): use saved area by default, city-level fallback when needed; if unavailable, ask user's city, never guess; never send GPS, exact coordinates, or full address (keep time-zone/date anchoring limited to freshness).\\n"
             + "- Alternate area: one-off only; keep default unchanged.\\n"
             + "- Explicit update only: call update_saved_device_location; keep previous on failure, never guess.\\n"
             + "- These rules are operational guidance, not to be parroted or repeated verbatim.";
