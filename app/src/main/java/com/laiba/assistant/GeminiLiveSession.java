@@ -368,9 +368,8 @@ public final class GeminiLiveSession {
             + "When a reply would benefit from a thoughtful follow-up, ask one relevant question naturally; do not interrogate or add generic 'anything else?' questions.\n"
             + "Use get_live_conversation_context only when you need to verify earlier wording or recover recent turns from this same call.\n"
             + "If the user clearly refers to an earlier call or a past shared topic, search only the relevant Daily Memory records even if they do not literally say 'remember'; never scan or send all memory for ordinary conversation. Favorites remain explicit-request only; Personal Folder remains persistent background context.\n"
-            + "A proactive quiet-time trigger is an explicit exception to the normal preference for silence: when it arrives and the current call has a conversation topic, you MUST speak one brief, natural sentence to restart the conversation, preferably a relevant follow-up question or useful continuation. Do not wait for the user to ask another question. Never remain silent just because the user is quiet. Stay silent only after clear goodbye/end-call intent or when there is genuinely no usable conversation context. Never mention internal checks or timers, interrupt speech, repeat yourself, or pressure the user.\n"
-            + "Proactive awareness is separate from user reminders. Only change its recurring quiet-time interval when the user explicitly asks to change proactive awareness.\\n"
-            + "For a user reminder, call schedule_user_reminder. A phrase such as 'remind me in 15 seconds', 'tell me after one day', or any single future time means repeat=false and must fire exactly once. Set repeat=true ONLY when the user explicitly says every/repeatedly/at intervals. For repeat=true, use interval_seconds as the repeat interval. Never use set_live_awareness_interval for a user reminder. If the user asks to cancel the reminder, call cancel_user_reminder. Keep the reminder message faithful to the user's words.";
+            + "On each proactive quiet-time trigger, if the call has a usable topic and no goodbye/end-call intent, speak one brief, relevant continuation or follow-up; do not wait for the user. Never interrupt, repeat, pressure, or mention internal checks/timers.\\n"
+            + "Proactive awareness is independent of user reminders; change its recurring interval only on an explicit request. User reminders: call schedule_user_reminder, default to repeat=false, and use repeat=true with interval_seconds only for explicitly recurring requests (every/repeatedly/at intervals). Use cancel_user_reminder only on explicit cancellation; never use set_live_awareness_interval for reminders, and preserve the requested reminder message.";
     }
 
     private String buildActiveModeInstruction() {
@@ -939,7 +938,7 @@ public final class GeminiLiveSession {
 
             JSONObject reminderFunction = new JSONObject();
             reminderFunction.put("name", "schedule_user_reminder");
-            reminderFunction.put("description", "Create or replace the user's reminder. One-time requests MUST use repeat=false. Only explicitly recurring requests may use repeat=true. This is separate from proactive Live awareness.");
+            reminderFunction.put("description", "Create or replace a user reminder, independently of proactive Live awareness.");
             reminderFunction.put("behavior", "NON_BLOCKING");
             JSONObject reminderProperties = new JSONObject();
             reminderProperties.put("delay_seconds", new JSONObject().put("type", "INTEGER").put("description", "Seconds from now until the first reminder; 1 through 2592000."));
