@@ -81,7 +81,10 @@ public final class GeminiLiveSession {
     private volatile boolean proactiveCheckInFlight;
     private volatile boolean proactiveResponseActive;
     private final LiveAwarenessScheduler awarenessScheduler = new LiveAwarenessScheduler(this::runProactiveAwarenessCheck);
-    private final UserReminderScheduler userReminderScheduler = new UserReminderScheduler(this::deliverUserReminder);
+    private final UserReminderScheduler userReminderScheduler;
+    private final android.content.Context appContext;
+    private final Object reminderLock = new Object();
+    private String pendingReminderMessage;
     private final Object modeSwitchLock = new Object();
     private PendingModeSwitch pendingModeSwitch;
     private Runnable modeSwitchTask;
@@ -171,7 +174,8 @@ public final class GeminiLiveSession {
             PersonalMemoryStore personalMemoryStore,
             MemoryRetriever memoryRetriever,
             ModeManager modeManager,
-            LiveAwarenessSettings liveAwarenessSettings) {
+            LiveAwarenessSettings liveAwarenessSettings,
+            android.content.Context appContext) {
         if (listener == null) {
             throw new IllegalArgumentException("Listener is required");
         }
@@ -182,6 +186,9 @@ public final class GeminiLiveSession {
         this.memoryRetriever = memoryRetriever;
         this.modeManager = modeManager;
         this.liveAwarenessSettings = liveAwarenessSettings;
+        if (appContext == null) throw new IllegalArgumentException("Application context is required");
+        this.appContext = appContext.getApplicationContext();
+        this.userReminderScheduler = new UserReminderScheduler(this.appContext, this::deliverUserReminder);
         if (liveAwarenessSettings != null) {
             proactiveAwarenessEnabled = liveAwarenessSettings.isEnabled();
         }
@@ -1038,6 +1045,8 @@ public final class GeminiLiveSession {
                 }
 
                 awarenessScheduler.start(proactiveAwarenessEnabled, liveAwarenessSettings == null ? 15 : liveAwarenessSettings.getIntervalSeconds());
+                modelTurnComplete = true;
+                userReminderScheduler.activate();
                 listener.onConnected();
                 return;
             }
@@ -1446,8 +1455,9 @@ public final class GeminiLiveSession {
                                 int interval = repeat ? args.optInt("interval_seconds", -1) : 0;
                                 if (reminderMessage.isEmpty()) throw new IllegalArgumentException("Reminder message is empty.");
                                 if (!userReminderScheduler.schedule(delay, interval, repeat, reminderMessage)) {
-                                    throw new IllegalArgumentException("Use a delay from 1 to 2592000 seconds; repeating interval must also be at least 1 second.");
+                                    throw new IllegalArgumentException("Exact reminder scheduling is unavailable. Allow Laiba's Notifications and Alarms & reminders access, then try again.");
                                 }
+                                synchronized (reminderLock) { pendingReminderMessage = null; }
                                 result.put("status", "scheduled");
                                 result.put("repeat", repeat);
                                 result.put("delay_seconds", delay);
@@ -1463,6 +1473,7 @@ public final class GeminiLiveSession {
 
                         if ("cancel_user_reminder".equals(functionName)) {
                             userReminderScheduler.cancel();
+                            synchronized (reminderLock) { pendingReminderMessage = null; }
                             JSONObject result = new JSONObject();
                             result.put("status", "cancelled");
                             result.put("message", "The active user reminder was cancelled.");
@@ -1757,7 +1768,10 @@ public final class GeminiLiveSession {
 
                 Log.i(TAG, "SERVER_TURN_COMPLETE");
                 listener.onTurnComplete();
-                if (audioPlaybackIdle) awarenessScheduler.onReady();
+                if (audioPlaybackIdle) {
+                    awarenessScheduler.onReady();
+                    dispatchPendingUserReminder();
+                }
             }
 
         } catch (Exception error) {
@@ -1847,6 +1861,7 @@ public final class GeminiLiveSession {
         }
         if (modelTurnComplete) awarenessScheduler.onReady();
         userReminderScheduler.onReady();
+        dispatchPendingUserReminder();
     }
 
     /** Suppress speaker loopback only while a proactive response is playing. */
@@ -1866,6 +1881,18 @@ public final class GeminiLiveSession {
     }
 
     private boolean deliverUserReminder(String reminderMessage) {
+        if (!ready || disconnecting) return false;
+        synchronized (reminderLock) {
+            if (!audioPlaybackIdle || !modelTurnComplete) {
+                pendingReminderMessage = reminderMessage;
+                Log.i(TAG, "USER_REMINDER_QUEUED_UNTIL_LIVE_AUDIO_IDLE");
+                return true;
+            }
+        }
+        return sendUserReminderNow(reminderMessage);
+    }
+
+    private boolean sendUserReminderNow(String reminderMessage) {
         if (!ready || disconnecting || !audioPlaybackIdle || !modelTurnComplete) return false;
         try {
             String prompt = "USER REMINDER — This is a reminder the user explicitly scheduled. Speak it naturally and briefly in the active mode and language. Do not mention internal tools or scheduling mechanics. Reminder: " + reminderMessage;
@@ -1881,6 +1908,30 @@ public final class GeminiLiveSession {
         } catch (Exception error) {
             Log.e(TAG, "USER_REMINDER_DELIVERY_FAILED", error);
             return false;
+        }
+    }
+
+    private void dispatchPendingUserReminder() {
+        if (!ready || disconnecting || !audioPlaybackIdle || !modelTurnComplete) return;
+        String pending;
+        synchronized (reminderLock) {
+            pending = pendingReminderMessage;
+            pendingReminderMessage = null;
+        }
+        if (pending == null) return;
+        if (!sendUserReminderNow(pending)) {
+            ReminderNotificationSystem.startVoice(appContext, System.currentTimeMillis(), pending);
+        }
+    }
+
+    private void speakPendingReminderLocally() {
+        String pending;
+        synchronized (reminderLock) {
+            pending = pendingReminderMessage;
+            pendingReminderMessage = null;
+        }
+        if (pending != null) {
+            ReminderNotificationSystem.startVoice(appContext, System.currentTimeMillis(), pending);
         }
     }
 
@@ -2193,6 +2244,7 @@ public final class GeminiLiveSession {
         ready = false;
         
         cancelPendingModeSwitch();
+        speakPendingReminderLocally();
         userReminderScheduler.stop();
 
         // Save both pending transcripts before closing the connection.
@@ -2221,7 +2273,9 @@ public final class GeminiLiveSession {
 
     private synchronized void cleanup() {
         ready = false;
-        
+        speakPendingReminderLocally();
+        userReminderScheduler.stop();
+
         cancelPendingModeSwitch();
 
         Runnable timeoutTask = setupTimeoutTask;

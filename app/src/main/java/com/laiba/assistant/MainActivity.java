@@ -142,6 +142,8 @@ public class MainActivity extends Activity {
 
         initializePersonalLocationOnce();
         showSplash();
+        new android.os.Handler(android.os.Looper.getMainLooper())
+            .postDelayed(this::requestReminderPermissionsIfNeeded, 700L);
     }
 
 
@@ -1374,10 +1376,48 @@ public class MainActivity extends Activity {
 
 
 
+    private void requestReminderPermissionsIfNeeded() {
+        if (Build.VERSION.SDK_INT >= 33 &&
+                checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)
+                    != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(
+                new String[]{android.Manifest.permission.POST_NOTIFICATIONS}, 702);
+            return;
+        }
+        requestExactAlarmAccessIfNeeded();
+    }
+
+    private void requestExactAlarmAccessIfNeeded() {
+        if (Build.VERSION.SDK_INT < 31) return;
+        android.app.AlarmManager alarms =
+            (android.app.AlarmManager) getSystemService(ALARM_SERVICE);
+        if (alarms == null || alarms.canScheduleExactAlarms()) return;
+        new android.app.AlertDialog.Builder(this)
+            .setTitle("Allow exact reminders")
+            .setMessage("Laiba needs Alarms & reminders access so scheduled reminders arrive at their exact time, even when the app is in the background.")
+            .setPositiveButton("Continue", (dialog, which) -> {
+                try {
+                    android.content.Intent intent = new android.content.Intent(
+                        android.provider.Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
+                        android.net.Uri.parse("package:" + getPackageName()));
+                    startActivity(intent);
+                } catch (Exception error) {
+                    android.util.Log.e("LAIBA_REMINDERS", "Could not open exact-alarm settings", error);
+                }
+            })
+            .setNegativeButton("Later", null)
+            .show();
+    }
+
     @Override
     public void onRequestPermissionsResult(
             int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+
+        if (requestCode == 702) {
+            requestExactAlarmAccessIfNeeded();
+            return;
+        }
 
         if (requestCode == 701) {
             if (grantResults.length > 0 &&
@@ -2173,7 +2213,8 @@ public class MainActivity extends Activity {
             personalMemoryStore,
             memoryRetriever,
             modeManager,
-            new LiveAwarenessSettings(getSharedPreferences("laiba_live_awareness", MODE_PRIVATE))
+            new LiveAwarenessSettings(getSharedPreferences("laiba_live_awareness", MODE_PRIVATE)),
+            getApplicationContext()
         );
 
         geminiLiveSession = sessionHolder[0];
