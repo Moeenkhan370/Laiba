@@ -19,7 +19,6 @@ import android.os.SystemClock;
 import android.speech.tts.TextToSpeech;
 import android.speech.tts.UtteranceProgressListener;
 import android.util.Log;
-import android.widget.RemoteViews;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -400,23 +399,18 @@ public final class ReminderNotificationSystem {
         Notification.Builder builder = Build.VERSION.SDK_INT >= 26
             ? new Notification.Builder(context, CHANNEL_ID)
             : new Notification.Builder(context);
-        RemoteViews compact = createReminderCompactView(context, message);
-        RemoteViews expanded = createReminderExpandedView(context, message);
         builder.setSmallIcon(R.drawable.ic_reminder_alarm)
             .setLargeIcon(BitmapFactory.decodeResource(context.getResources(), R.drawable.laiba_icon))
             .setContentTitle("Laiba • Reminder")
             .setContentText(message)
-            .setStyle(new Notification.DecoratedCustomViewStyle())
-            .setCustomContentView(compact)
-            .setCustomBigContentView(expanded)
-            .setCustomHeadsUpContentView(compact)
+            .setStyle(new Notification.BigTextStyle().bigText(message))
             .setCategory(Notification.CATEGORY_REMINDER)
             .setPriority(Notification.PRIORITY_HIGH)
             .setVisibility(Notification.VISIBILITY_PUBLIC)
             .setWhen(System.currentTimeMillis())
             .setShowWhen(true)
             .setOnlyAlertOnce(true)
-            .setOngoing(ongoing)
+            .setOngoing(false)
             .setAutoCancel(false)
             .setContentIntent(content)
             .addAction(0, "Snooze 5 min", snooze)
@@ -424,26 +418,27 @@ public final class ReminderNotificationSystem {
         try {
             NotificationManager manager = (NotificationManager)
                 context.getSystemService(Context.NOTIFICATION_SERVICE);
-            if (manager != null) manager.notify(notificationId(id), builder.build());
+            if (manager == null) {
+                Log.e(TAG, "NotificationManager is unavailable; id=" + id);
+                return;
+            }
+            if (!manager.areNotificationsEnabled()) {
+                Log.e(TAG, "App notifications are disabled; cannot display reminder id=" + id);
+                return;
+            }
+            if (Build.VERSION.SDK_INT >= 26) {
+                NotificationChannel channel = manager.getNotificationChannel(CHANNEL_ID);
+                if (channel == null || channel.getImportance() == NotificationManager.IMPORTANCE_NONE) {
+                    Log.e(TAG, "Reminder notification channel is disabled; id=" + id);
+                    return;
+                }
+            }
+            manager.notify(notificationId(id), builder.build());
+            Log.i(TAG, "REMINDER_NOTIFICATION_POSTED id=" + id +
+                " messageLength=" + message.length());
         } catch (SecurityException error) {
-            Log.w(TAG, "Notification permission is not granted", error);
+            Log.e(TAG, "Notification permission is not granted; id=" + id, error);
         }
-    }
-
-    private static RemoteViews createReminderCompactView(Context context, String message) {
-        RemoteViews view = new RemoteViews(context.getPackageName(),
-            R.layout.reminder_notification_compact);
-        view.setImageViewResource(R.id.reminder_logo, R.drawable.laiba_icon);
-        view.setTextViewText(R.id.reminder_message, message);
-        return view;
-    }
-
-    private static RemoteViews createReminderExpandedView(Context context, String message) {
-        RemoteViews view = new RemoteViews(context.getPackageName(),
-            R.layout.reminder_notification_expanded);
-        view.setImageViewResource(R.id.reminder_logo, R.drawable.laiba_icon);
-        view.setTextViewText(R.id.reminder_message, message);
-        return view;
     }
 
     private static void createChannel(Context context) {
