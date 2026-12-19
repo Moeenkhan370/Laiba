@@ -922,7 +922,7 @@ public final class GeminiLiveSession {
             JSONObject awarenessIntervalFunction = new JSONObject();
             awarenessIntervalFunction.put("name", "set_live_awareness_interval");
             awarenessIntervalFunction.put("description",
-                "Change the persistent quiet-time delay before Laiba may proactively continue the current Live conversation. Call only when the user explicitly asks to set/change the delay. Allowed values are exactly 10, 15, 30, 50, or 60 seconds. Casual mentions do not change the setting.");
+                "Set the recurring Live awareness schedule interval to the exact whole number of seconds requested, from 1 to 86400. Call only for an explicit interval request.");
             awarenessIntervalFunction.put("behavior", "NON_BLOCKING");
             JSONObject awarenessSecondsProperty = new JSONObject();
             awarenessSecondsProperty.put("type", "INTEGER");
@@ -934,6 +934,15 @@ public final class GeminiLiveSession {
             awarenessParameters.put("properties", awarenessProperties);
             awarenessParameters.put("required", new JSONArray().put("seconds"));
             awarenessIntervalFunction.put("parameters", awarenessParameters);
+
+            JSONObject awarenessStatusFunction = new JSONObject();
+            awarenessStatusFunction.put("name", "get_live_awareness_schedule");
+            awarenessStatusFunction.put("description", "Get the saved recurring Live awareness schedule. Use when the user asks whether it is ON or OFF, its interval, or its schedule details.");
+            awarenessStatusFunction.put("behavior", "NON_BLOCKING");
+            JSONObject awarenessStatusParameters = new JSONObject();
+            awarenessStatusParameters.put("type", "OBJECT");
+            awarenessStatusParameters.put("properties", new JSONObject());
+            awarenessStatusFunction.put("parameters", awarenessStatusParameters);
 
             JSONArray functionDeclarations = new JSONArray();
             functionDeclarations.put(endCallFunction);
@@ -952,6 +961,7 @@ public final class GeminiLiveSession {
             functionDeclarations.put(liveContextFunction);
             functionDeclarations.put(awarenessEnabledFunction);
             functionDeclarations.put(awarenessIntervalFunction);
+            functionDeclarations.put(awarenessStatusFunction);
 
             JSONObject tool = new JSONObject();
             tool.put("functionDeclarations", functionDeclarations);
@@ -1395,6 +1405,17 @@ public final class GeminiLiveSession {
                                 result.put("status", "error");
                                 result.put("message", "Personal Folder deletion failed.");
                             }
+                            sendPersonalFunctionResponse(callId, functionName, result);
+                            continue;
+                        }
+
+                        if ("get_live_awareness_schedule".equals(functionName)) {
+                            JSONObject result = new JSONObject();
+                            result.put("status", "ok");
+                            result.put("enabled", liveAwarenessSettings != null && liveAwarenessSettings.isEnabled());
+                            result.put("interval_seconds", liveAwarenessSettings == null ? 15 : liveAwarenessSettings.getIntervalSeconds());
+                            result.put("repeats_automatically", true);
+                            result.put("waits_when_conversation_busy", true);
                             sendPersonalFunctionResponse(callId, functionName, result);
                             continue;
                         }
