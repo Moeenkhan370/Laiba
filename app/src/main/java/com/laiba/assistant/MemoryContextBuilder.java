@@ -160,10 +160,11 @@ public final class MemoryContextBuilder {
                 selected.put("number", choice.optInt("number", i + 1));
                 selected.put("date", choice.optString("date", ""));
                 selected.put("topic", choice.optString("topic", ""));
+                String summary = choice.optString("summary", "");
                 String line = selected.optInt("number") + ". "
                     + selected.optString("date") + " — "
                     + selected.optString("topic") + ": "
-                    + selected.optString("summary");
+                    + summary;
                 int extra = line.length() + (context.length() == 0 ? 0 : 1);
                 if (context.length() + extra > MAX_PAGE_CHARS) break;
                 if (context.length() > 0) context.append("\n");

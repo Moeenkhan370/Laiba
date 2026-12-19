@@ -5,55 +5,49 @@ import java.util.ArrayList;
 import java.util.Deque;
 import java.util.List;
 
-/**
- * Keeps a small, in-memory transcript window for current-call awareness.
- * It never reads or modifies persistent memory files.
- */
+/** Keeps a small, in-memory transcript window for current-call awareness. */
 public final class LiveAwarenessEngine {
     private static final int MAX_MESSAGES = 12;
     private static final int MAX_ENTRY_CHARS = 1500;
     private static final int MAX_CONTEXT_CHARS = 4500;
-
     private final Deque<String> recentMessages = new ArrayDeque<>();
     private int storedChars;
 
     public synchronized void record(String speaker, String text) {
-        if (speaker == null || text == null || text.trim().isEmpty()) {
-            return;
-        }
-
+        if (speaker == null || text == null || text.trim().isEmpty()) return;
         String role = "USER".equalsIgnoreCase(speaker) ? "USER" : "LAIBA";
         String clean = text.trim();
-        if (clean.length() > MAX_ENTRY_CHARS) {
-            clean = clean.substring(0, MAX_ENTRY_CHARS) + "…";
-        }
-
+        if (clean.length() > MAX_ENTRY_CHARS) clean = clean.substring(0, MAX_ENTRY_CHARS) + "…";
         String entry = role + ": " + clean;
         recentMessages.addLast(entry);
         storedChars += entry.length();
-
-        while (recentMessages.size() > MAX_MESSAGES ||
-                storedChars > MAX_CONTEXT_CHARS) {
+        while (recentMessages.size() > MAX_MESSAGES || storedChars > MAX_CONTEXT_CHARS) {
             String removed = recentMessages.pollFirst();
             if (removed == null) break;
             storedChars -= removed.length();
         }
     }
 
-    public synchronized String buildContext() {
-        if (recentMessages.isEmpty()) {
-            return "No completed utterances are available in this Live call yet.";
-        }
+    public synchronized boolean hasMessages() {
+        return !recentMessages.isEmpty();
+    }
 
-        StringBuilder context = new StringBuilder(
-            "Recent completed utterances from this current Live call (oldest to newest):\n"
-        );
+    public synchronized String buildContext() {
+        if (recentMessages.isEmpty()) return "No completed utterances are available in this Live call yet.";
+        String header = "Recent completed utterances from this current Live call (oldest to newest):\n";
         List<String> snapshot = new ArrayList<>(recentMessages);
-        for (String entry : snapshot) {
-            if (context.length() + entry.length() + 1 > MAX_CONTEXT_CHARS) {
-                break;
-            }
-            context.append(entry).append('\n');
+        List<String> selectedNewestFirst = new ArrayList<>();
+        int usedChars = header.length();
+        for (int i = snapshot.size() - 1; i >= 0; i--) {
+            String entry = snapshot.get(i);
+            int required = entry.length() + 1;
+            if (usedChars + required > MAX_CONTEXT_CHARS) break;
+            selectedNewestFirst.add(entry);
+            usedChars += required;
+        }
+        StringBuilder context = new StringBuilder(header);
+        for (int i = selectedNewestFirst.size() - 1; i >= 0; i--) {
+            context.append(selectedNewestFirst.get(i)).append('\n');
         }
         return context.toString().trim();
     }

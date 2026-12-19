@@ -3,6 +3,7 @@ package com.laiba.assistant;
 import android.util.Log;
 
 import org.json.JSONObject;
+import org.json.JSONArray;
 
 import java.io.BufferedReader;
 import java.io.File;
@@ -106,6 +107,35 @@ public final class JsonlMemoryReader {
                                     continue;
                                 }
 
+                                JSONArray validUtterances = null;
+                                JSONArray sourceUtterances = json.optJSONArray("utterances");
+                                if (sourceUtterances != null) {
+                                    JSONArray cleanUtterances = new JSONArray();
+                                    for (int u = 0; u < sourceUtterances.length(); u++) {
+                                        JSONObject utterance = sourceUtterances.optJSONObject(u);
+                                        if (utterance == null) continue;
+                                        String utteranceTimestamp =
+                                            utterance.optString("timestamp", "");
+                                        String utteranceRole = normalizeRole(
+                                            utterance.optString("role", ""));
+                                        String utteranceText =
+                                            utterance.optString("text", "").trim();
+                                        if (!isValidTimestamp(utteranceTimestamp) ||
+                                                utteranceRole == null ||
+                                                utteranceText.isEmpty()) {
+                                            continue;
+                                        }
+                                        JSONObject cleanUtterance = new JSONObject();
+                                        cleanUtterance.put("timestamp", utteranceTimestamp);
+                                        cleanUtterance.put("role", utteranceRole);
+                                        cleanUtterance.put("text", utteranceText);
+                                        cleanUtterances.put(cleanUtterance);
+                                    }
+                                    if (cleanUtterances.length() > 0) {
+                                        validUtterances = cleanUtterances;
+                                    }
+                                }
+
                                 sequence++;
 
                                 record = new MemoryRecord(
@@ -120,7 +150,8 @@ public final class JsonlMemoryReader {
                                     json.optInt("callNumber", 0),
                                     json.optString("topics", topic),
                                     json.optInt("userMessageCount", 0),
-                                    json.optInt("assistantMessageCount", 0)
+                                    json.optInt("assistantMessageCount", 0),
+                                    validUtterances
                                 );
 
                             } catch (Exception malformed) {

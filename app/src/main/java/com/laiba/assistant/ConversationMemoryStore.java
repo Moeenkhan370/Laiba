@@ -3,6 +3,7 @@ package com.laiba.assistant;
 import android.util.Log;
 
 import org.json.JSONObject;
+import org.json.JSONArray;
 
 import java.io.BufferedWriter;
 import java.io.File;
@@ -44,7 +45,7 @@ public final class ConversationMemoryStore {
      * callId makes startup recovery safe to retry without duplicating records.
      */
     public void appendCallRecord(String callId, String timestamp, String topics,
-            String transcript, int userCount, int assistantCount) {
+            String transcript, JSONArray utterances, int userCount, int assistantCount) {
         if (callId == null || callId.trim().isEmpty() ||
                 transcript == null || transcript.trim().isEmpty()) return;
         final String id = callId.trim();
@@ -94,6 +95,9 @@ public final class ConversationMemoryStore {
                 entry.put("callNumber", highestCallNumber + 1);
                 entry.put("userMessageCount", Math.max(0, userCount));
                 entry.put("assistantMessageCount", Math.max(0, assistantCount));
+                if (utterances != null && utterances.length() > 0) {
+                    entry.put("utterances", utterances);
+                }
                 try (FileOutputStream file = new FileOutputStream(dailyFile, true);
                      BufferedWriter output = new BufferedWriter(
                         new OutputStreamWriter(file, "UTF-8"))) {

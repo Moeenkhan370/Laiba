@@ -1415,7 +1415,7 @@ public final class GeminiLiveSession {
                         if ("get_live_conversation_context".equals(functionName)) {
                             JSONObject result = new JSONObject();
                             String context = liveAwarenessEngine.buildContext();
-                            result.put("status", context.isEmpty() ? "empty" : "ok");
+                            result.put("status", liveAwarenessEngine.hasMessages() ? "ok" : "empty");
                             result.put("context", context);
                             sendPersonalFunctionResponse(callId, functionName, result);
                             continue;

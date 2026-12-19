@@ -73,28 +73,64 @@ public final class MemorySearchEngine {
             for (int i = 0; i < records.size();) {
                 MemoryRecord first = records.get(i);
 
-                // A complete call is one standalone record, never merged with
-                // the adjacent call or legacy per-message records.
+                // A complete call is standalone. New records retain each utterance
+                // timestamp so narrow date/time searches can return only matching turns.
                 if (first.isCallRecord()) {
                     i++;
-                    boolean inRange = range == null ||
-                        range.includes(first.getTimestamp());
-                    double callScore = hasTerms
-                        ? analyzer.score(safeQuery,
-                            first.getTopics() + " " + first.getTopic() + " " + first.getText())
-                        : 0.0;
-                    if (range != null && callScore <= 0.0) callScore = 0.5;
-                    if (inRange && callScore > 0.0) {
-                        Candidate call = new Candidate();
-                        call.timestamp = first.getTimestamp();
-                        call.context = "Complete call: " + first.getText();
-                        call.source = first.getSourceFile();
-                        call.topic = first.getTopics();
-                        call.score = callScore;
-                        call.userMessageCount = first.getUserMessageCount();
-                        call.assistantMessageCount = first.getAssistantMessageCount();
-                        call.callNumber = first.getCallNumber();
-                        candidates.add(call);
+                    org.json.JSONArray utterances = first.getUtterances();
+                    StringBuilder callContext = new StringBuilder();
+                    String matchedTimestamp = null;
+                    int matchedUsers = 0;
+                    int matchedAssistants = 0;
+
+                    if (utterances != null && utterances.length() > 0) {
+                        for (int u = 0; u < utterances.length(); u++) {
+                            org.json.JSONObject utterance = utterances.optJSONObject(u);
+                            if (utterance == null) continue;
+                            String utteranceTimestamp = utterance.optString("timestamp", "");
+                            if (range != null && !range.includes(utteranceTimestamp)) continue;
+                            String utteranceRole = utterance.optString("role", "user");
+                            String utteranceText = utterance.optString("text", "").trim();
+                            if (utteranceText.isEmpty()) continue;
+                            if (callContext.length() > 0) callContext.append('\n');
+                            callContext.append(utteranceRole).append(": ").append(utteranceText);
+                            if (matchedTimestamp == null) matchedTimestamp = utteranceTimestamp;
+                            if ("user".equalsIgnoreCase(utteranceRole)) matchedUsers++;
+                            else if ("assistant".equalsIgnoreCase(utteranceRole)) matchedAssistants++;
+                        }
+                        if (callContext.length() == 0) continue;
+                        double callScore = hasTerms ? analyzer.score(safeQuery, callContext.toString()) : 0.0;
+                        if (range != null && callScore <= 0.0) callScore = 0.5;
+                        if (callScore > 0.0) {
+                            Candidate call = new Candidate();
+                            call.timestamp = matchedTimestamp == null ? first.getTimestamp() : matchedTimestamp;
+                            call.context = callContext.toString();
+                            call.source = first.getSourceFile();
+                            call.topic = first.getTopics();
+                            call.score = callScore;
+                            call.userMessageCount = matchedUsers;
+                            call.assistantMessageCount = matchedAssistants;
+                            call.callNumber = first.getCallNumber();
+                            candidates.add(call);
+                        }
+                    } else {
+                        // Older call records have only a call-start timestamp.
+                        boolean inRange = range == null || range.includes(first.getTimestamp());
+                        double callScore = hasTerms ? analyzer.score(safeQuery,
+                            first.getTopics() + " " + first.getTopic() + " " + first.getText()) : 0.0;
+                        if (range != null && callScore <= 0.0) callScore = 0.5;
+                        if (inRange && callScore > 0.0) {
+                            Candidate call = new Candidate();
+                            call.timestamp = first.getTimestamp();
+                            call.context = "Complete call: " + first.getText();
+                            call.source = first.getSourceFile();
+                            call.topic = first.getTopics();
+                            call.score = callScore;
+                            call.userMessageCount = first.getUserMessageCount();
+                            call.assistantMessageCount = first.getAssistantMessageCount();
+                            call.callNumber = first.getCallNumber();
+                            candidates.add(call);
+                        }
                     }
                     continue;
                 }
@@ -107,63 +143,44 @@ public final class MemorySearchEngine {
                 int userMessageCount = 0;
                 int assistantMessageCount = 0;
 
-                context.append(role).append(": ");
-
-                while (i < records.size() &&
-                        role.equals(records.get(i).getRole())) {
+                while (i < records.size() && role.equals(records.get(i).getRole())) {
                     MemoryRecord record = records.get(i++);
-
-                    if ("user".equalsIgnoreCase(role)) {
-                        userMessageCount++;
-                    } else if ("assistant".equalsIgnoreCase(role)) {
-                        assistantMessageCount++;
-                    }
-
-                    if (context.length() > role.length() + 2) {
-                        context.append("\\n");
-                    }
+                    if (range != null && !range.includes(record.getTimestamp())) continue;
+                    if (context.length() == 0) context.append(role).append(": ");
+                    else context.append('\n');
                     context.append(record.getText());
-
-                    if (range == null ||
-                            range.includes(record.getTimestamp())) {
-                        if (matchedTimestamp == null) {
-                            matchedTimestamp = record.getTimestamp();
-                            matchedSource = record.getSourceFile();
-                        }
-                        inRange = true;
+                    inRange = true;
+                    if (matchedTimestamp == null) {
+                        matchedTimestamp = record.getTimestamp();
+                        matchedSource = record.getSourceFile();
                     }
+                    if ("user".equalsIgnoreCase(role)) userMessageCount++;
+                    else if ("assistant".equalsIgnoreCase(role)) assistantMessageCount++;
                 }
 
-                if ("user".equalsIgnoreCase(role) &&
-                        i < records.size() &&
-                        "assistant".equalsIgnoreCase(
-                            records.get(i).getRole())) {
-
-                    context.append("\\nassistant: ");
-
+                if ("user".equalsIgnoreCase(role) && i < records.size() &&
+                        "assistant".equalsIgnoreCase(records.get(i).getRole())) {
+                    boolean assistantHeaderAdded = false;
                     while (i < records.size() &&
-                            "assistant".equalsIgnoreCase(
-                                records.get(i).getRole())) {
+                            "assistant".equalsIgnoreCase(records.get(i).getRole())) {
                         MemoryRecord reply = records.get(i++);
-                        assistantMessageCount++;
-
-                        if (!context.toString().endsWith("assistant: ")) {
-                            context.append("\\n");
-                        }
+                        if (range != null && !range.includes(reply.getTimestamp())) continue;
+                        if (!assistantHeaderAdded) {
+                            if (context.length() > 0) context.append('\n');
+                            context.append("assistant: ");
+                            assistantHeaderAdded = true;
+                        } else context.append('\n');
                         context.append(reply.getText());
-
-                        if (range == null ||
-                                range.includes(reply.getTimestamp())) {
-                            if (matchedTimestamp == null) {
-                                matchedTimestamp = reply.getTimestamp();
-                                matchedSource = reply.getSourceFile();
-                            }
-                            inRange = true;
+                        inRange = true;
+                        if (matchedTimestamp == null) {
+                            matchedTimestamp = reply.getTimestamp();
+                            matchedSource = reply.getSourceFile();
                         }
+                        assistantMessageCount++;
                     }
                 }
 
-                if (inRange) {
+                if (inRange && context.length() > 0) {
                     double score = hasTerms
                         ? analyzer.score(safeQuery, context.toString())
                         : 0.0;
@@ -449,7 +466,7 @@ public final class MemorySearchEngine {
         }
 
         String userContext = context == null ? "" : context;
-        int assistantStart = userContext.indexOf("\\nassistant:");
+        int assistantStart = userContext.indexOf("\nassistant:");
 
         if (assistantStart >= 0) {
             userContext = userContext.substring(0, assistantStart);

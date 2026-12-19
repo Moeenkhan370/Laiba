@@ -2,6 +2,7 @@ package com.laiba.assistant;
 
 import android.util.Log;
 import org.json.JSONObject;
+import org.json.JSONArray;
 import java.io.*;
 import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
@@ -58,6 +59,7 @@ public final class CallMemoryStore {
         if (store == null) return false;
         String callId = "", startedAt = "";
         StringBuilder transcript = new StringBuilder();
+        JSONArray utterances = new JSONArray();
         int users = 0, laiba = 0;
         try (BufferedReader in = new BufferedReader(new InputStreamReader(
                 new FileInputStream(pendingFile), StandardCharsets.UTF_8))) {
@@ -71,10 +73,16 @@ public final class CallMemoryStore {
                         startedAt = item.optString("startedAt", startedAt);
                     } else if ("message".equals(item.optString("type", ""))) {
                         String role = item.optString("role", "");
+                        String timestamp = item.optString("timestamp", "");
                         String text = item.optString("text", "").trim();
                         if (text.isEmpty()) continue;
                         if (transcript.length() > 0) transcript.append('\n');
                         transcript.append(role).append(": ").append(text);
+                        JSONObject utterance = new JSONObject();
+                        utterance.put("role", role);
+                        utterance.put("timestamp", timestamp);
+                        utterance.put("text", text);
+                        utterances.put(utterance);
                         if ("USER".equals(role)) users++;
                         if ("LAIBA".equals(role)) laiba++;
                     }
@@ -86,7 +94,7 @@ public final class CallMemoryStore {
                 return !pendingFile.exists() || pendingFile.delete();
             }
             String topics = buildTopics(transcript.toString());
-            store.appendCallRecord(callId, startedAt, topics, transcript.toString(), users, laiba);
+            store.appendCallRecord(callId, startedAt, topics, transcript.toString(), utterances, users, laiba);
             store.awaitPendingWrites();
             if (!store.containsCallRecord(callId, startedAt)) {
                 Log.e(TAG, "Daily record verification failed; retaining journal.");
