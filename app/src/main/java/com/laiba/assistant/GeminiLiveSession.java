@@ -84,6 +84,7 @@ public final class GeminiLiveSession {
     private volatile boolean modelAudioSeen;
     private long userTurnSequence;
     private long proactiveHandledTurn;
+    private boolean userTurnAudioStarted;
     private volatile boolean proactiveCheckInFlight;
     private volatile boolean proactiveResponseActive;
     private final Object modeSwitchLock = new Object();
@@ -1675,6 +1676,7 @@ public final class GeminiLiveSession {
                 flushPendingTranscriptions();
                 synchronized (awarenessLock) {
                     modelTurnComplete = true;
+                    userTurnAudioStarted = false;
                     proactiveCheckInFlight = false;
                     if (audioPlaybackIdle) proactiveResponseActive = false;
                 }
@@ -1730,7 +1732,12 @@ public final class GeminiLiveSession {
         if (user) {
             liveAwarenessEngine.record("USER", completed);
             synchronized (awarenessLock) {
-                userTurnSequence++;
+                // If microphone activity already opened this user turn,
+                // the finalized transcript must not count it a second time.
+                if (!userTurnAudioStarted) {
+                    userTurnSequence++;
+                    userTurnAudioStarted = true;
+                }
                 modelTurnComplete = false;
                 modelAudioSeen = false;
                 proactiveCheckInFlight = false;
@@ -1788,8 +1795,22 @@ public final class GeminiLiveSession {
     /** Called by the microphone path when actual voice-level audio is detected. */
     public void onMicrophoneActivity() {
         lastMicrophoneActivityAt = SystemClock.elapsedRealtime();
-        // Ambient noise or a brief sound may postpone the check, but must
-        // never permanently cancel it. Re-arm the quiet timer from now.
+        synchronized (awarenessLock) {
+            // A fresh microphone turn after Laiba has completed is the
+            // authoritative signal that the user has replied. Register it
+            // immediately instead of depending on transcription delivery.
+            if (modelTurnComplete && modelAudioSeen && audioPlaybackIdle
+                    && !userTurnAudioStarted) {
+                userTurnSequence++;
+                userTurnAudioStarted = true;
+                modelTurnComplete = false;
+                modelAudioSeen = false;
+                proactiveCheckInFlight = false;
+                proactiveResponseActive = false;
+            }
+        }
+        // New user audio starts a new turn; the quiet timer is armed again
+        // after Gemini completes that response and playback drains.
         scheduleProactiveAwareness();
     }
 
