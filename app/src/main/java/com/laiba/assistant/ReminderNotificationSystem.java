@@ -66,7 +66,12 @@ public final class ReminderNotificationSystem {
             .remove("snooze_id").remove("snooze_at").remove("snooze_message")
             .commit();
         if (!saved) return false;
-        setAlarm(context, ACTION_ALARM, ALARM_REQUEST, id, dueAt);
+        if (!setAlarm(context, ACTION_ALARM, ALARM_REQUEST, id, dueAt)) {
+            prefs.edit().remove("active").remove("id").remove("due_at")
+                .remove("message").remove("repeat").remove("interval").commit();
+            cancelAlarm(context, ACTION_ALARM, ALARM_REQUEST);
+            return false;
+        }
         Log.i(TAG, "PERSISTENT_REMINDER_SCHEDULED repeat=" + repeating + " delay=" + delaySeconds);
         return true;
     }
@@ -94,14 +99,21 @@ public final class ReminderNotificationSystem {
         return PendingIntent.getBroadcast(context, requestCode, intent, flags);
     }
 
-    private static void setAlarm(Context context, String action, int requestCode, long id, long at) {
+    private static boolean setAlarm(Context context, String action, int requestCode, long id, long at) {
         AlarmManager alarms = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
-        if (alarms == null) return;
-        PendingIntent pending = alarmPendingIntent(context, action, requestCode, id);
-        if (Build.VERSION.SDK_INT >= 23 && canScheduleExact(alarms)) {
+        if (alarms == null) return false;
+        try {
+            if (!canScheduleExact(alarms)) {
+                Log.e(TAG, "Exact alarm access is not granted; refusing to report success");
+                return false;
+            }
+            PendingIntent pending = alarmPendingIntent(context, action, requestCode, id);
             alarms.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pending);
-        } else {
-            alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pending);
+            Log.i(TAG, "ANDROID_EXACT_ALARM_REGISTERED action=" + action + " triggerAt=" + at);
+            return true;
+        } catch (RuntimeException error) {
+            Log.e(TAG, "Android rejected exact reminder alarm", error);
+            return false;
         }
     }
 
@@ -121,8 +133,10 @@ public final class ReminderNotificationSystem {
         if (prefs.getBoolean("active", false)) {
             long id = prefs.getLong("id", 0L);
             long due = prefs.getLong("due_at", 0L);
-            if (id != 0L && due != 0L) setAlarm(context, ACTION_ALARM, ALARM_REQUEST, id,
-                Math.max(System.currentTimeMillis() + 1000L, due));
+            if (id != 0L && due != 0L && !setAlarm(context, ACTION_ALARM, ALARM_REQUEST, id,
+                    Math.max(System.currentTimeMillis() + 1000L, due))) {
+                Log.e(TAG, "Could not restore reminder after device restart; exact alarm access may be disabled");
+            }
         }
         long snoozeId = prefs.getLong("snooze_id", 0L);
         long snoozeAt = prefs.getLong("snooze_at", 0L);
@@ -194,10 +208,15 @@ public final class ReminderNotificationSystem {
         Notification.Builder builder = Build.VERSION.SDK_INT >= 26
             ? new Notification.Builder(context, CHANNEL_ID)
             : new Notification.Builder(context);
+        RemoteViews compact = createReminderCompactView(context, message);
+        RemoteViews expanded = createReminderExpandedView(context, message);
         builder.setSmallIcon(R.drawable.laiba_icon)
-            .setContentTitle("Laiba")
+            .setContentTitle("Laiba • Reminder")
             .setContentText(message)
-            .setStyle(new Notification.BigTextStyle().bigText(message))
+            .setStyle(new Notification.DecoratedCustomViewStyle())
+            .setCustomContentView(compact)
+            .setCustomBigContentView(expanded)
+            .setCustomHeadsUpContentView(compact)
             .setCategory(Notification.CATEGORY_REMINDER)
             .setPriority(Notification.PRIORITY_HIGH)
             .setVisibility(Notification.VISIBILITY_PUBLIC)
@@ -216,6 +235,22 @@ public final class ReminderNotificationSystem {
         } catch (SecurityException error) {
             Log.w(TAG, "Notification permission is not granted", error);
         }
+    }
+
+    private static RemoteViews createReminderCompactView(Context context, String message) {
+        RemoteViews view = new RemoteViews(context.getPackageName(),
+            R.layout.reminder_notification_compact);
+        view.setImageViewResource(R.id.reminder_logo, R.drawable.laiba_icon);
+        view.setTextViewText(R.id.reminder_message, message);
+        return view;
+    }
+
+    private static RemoteViews createReminderExpandedView(Context context, String message) {
+        RemoteViews view = new RemoteViews(context.getPackageName(),
+            R.layout.reminder_notification_expanded);
+        view.setImageViewResource(R.id.reminder_logo, R.drawable.laiba_icon);
+        view.setTextViewText(R.id.reminder_message, message);
+        return view;
     }
 
     private static void createChannel(Context context) {
@@ -250,7 +285,11 @@ public final class ReminderNotificationSystem {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
             .putLong("snooze_id", id).putLong("snooze_at", at)
             .putString("snooze_message", message).commit();
-        setAlarm(context, ACTION_SNOOZE, SNOOZE_REQUEST, id, at);
+        if (!setAlarm(context, ACTION_SNOOZE, SNOOZE_REQUEST, id, at)) {
+            context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+                .remove("snooze_id").remove("snooze_at").remove("snooze_message").commit();
+            return;
+        }
         NotificationManager manager = (NotificationManager)
             context.getSystemService(Context.NOTIFICATION_SERVICE);
         if (manager != null) manager.cancel(NOTIFICATION_ID);
@@ -345,9 +384,12 @@ public final class ReminderNotificationSystem {
             PendingIntent content = PendingIntent.getActivity(context,
                 (int) (id & 0x7fffffff), open, flags);
             return builder.setSmallIcon(R.drawable.laiba_icon)
-                .setContentTitle("Laiba is speaking")
+                .setContentTitle("Laiba • Reminder")
                 .setContentText(message)
-                .setStyle(new Notification.BigTextStyle().bigText(message))
+                .setStyle(new Notification.DecoratedCustomViewStyle())
+                .setCustomContentView(createReminderCompactView(context, message))
+                .setCustomBigContentView(createReminderExpandedView(context, message))
+                .setCustomHeadsUpContentView(createReminderCompactView(context, message))
                 .setCategory(Notification.CATEGORY_REMINDER)
                 .setPriority(Notification.PRIORITY_HIGH)
                 .setOngoing(true).setOnlyAlertOnce(true)

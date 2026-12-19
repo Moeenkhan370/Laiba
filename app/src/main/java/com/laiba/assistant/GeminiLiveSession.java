@@ -376,7 +376,7 @@ public final class GeminiLiveSession {
             + "Use get_live_conversation_context only when you need to verify earlier wording or recover recent turns from this same call.\n"
             + "If the user clearly refers to an earlier call or a past shared topic, search only the relevant Daily Memory records even if they do not literally say 'remember'; never scan or send all memory for ordinary conversation. Favorites remain explicit-request only; Personal Folder remains persistent background context.\n"
             + "On each proactive quiet-time trigger, if the call has a usable topic and no goodbye/end-call intent, speak one brief, relevant continuation or follow-up; do not wait for the user. Never interrupt, repeat, pressure, or mention internal checks/timers.\n"
-            + "Proactive awareness is independent of user reminders; change its recurring interval only on an explicit request. User reminders: call schedule_user_reminder, default to repeat=false, and use repeat=true with interval_seconds only for explicitly recurring requests (every/repeatedly/at intervals). Use cancel_user_reminder only on explicit cancellation; never use set_live_awareness_interval for reminders, and preserve the requested reminder message.";
+            + "Proactive awareness is independent of user reminders; change its recurring interval only on an explicit request. User reminders: call schedule_user_reminder, default to repeat=false, and use repeat=true with interval_seconds only for explicitly recurring requests (every/repeatedly/at intervals). Use cancel_user_reminder only on explicit cancellation; never use set_live_awareness_interval for reminders, and preserve the requested reminder message. Treat scheduling as complete only after the blocking tool response returns status=scheduled; never say it is set before that confirmation. If scheduling returns an error, explain the exact permission or scheduling problem and ask the user to retry only after it is fixed.";
     }
 
     private String buildActiveModeInstruction() {
@@ -946,7 +946,7 @@ public final class GeminiLiveSession {
             JSONObject reminderFunction = new JSONObject();
             reminderFunction.put("name", "schedule_user_reminder");
             reminderFunction.put("description", "Create or replace a user reminder, independently of proactive Live awareness.");
-            reminderFunction.put("behavior", "NON_BLOCKING");
+            reminderFunction.put("behavior", "BLOCKING");
             JSONObject reminderProperties = new JSONObject();
             reminderProperties.put("delay_seconds", new JSONObject().put("type", "INTEGER").put("description", "Seconds from now until the first reminder; 1 through 2592000."));
             reminderProperties.put("message", new JSONObject().put("type", "STRING").put("description", "Short reminder text, preserving the user's intended task."));
