@@ -61,7 +61,6 @@ public final class GeminiLiveSession {
     private final MemoryRetriever memoryRetriever;
     private final ModeManager modeManager;
     private final LiveAwarenessSettings liveAwarenessSettings;
-    private volatile long proactiveIdleMs = 15000L;
     private volatile boolean proactiveAwarenessEnabled = true;
 
     private OkHttpClient client;
@@ -76,16 +75,12 @@ public final class GeminiLiveSession {
 
     // Bounded current-call context and quiet-time proactive conversation checks.
     private final LiveAwarenessEngine liveAwarenessEngine = new LiveAwarenessEngine();
-    private final Handler awarenessHandler = new Handler(Looper.getMainLooper());
     private final Object awarenessLock = new Object();
-    private Runnable proactiveAwarenessTask;
-    private volatile long lastMicrophoneActivityAt = SystemClock.elapsedRealtime();
     private volatile boolean modelTurnComplete;
     private volatile boolean modelAudioSeen;
-    // A user turn is eligible for one proactive check until it is consumed.
-    private boolean userTurnPendingAwareness;
     private volatile boolean proactiveCheckInFlight;
     private volatile boolean proactiveResponseActive;
+    private final LiveAwarenessScheduler awarenessScheduler = new LiveAwarenessScheduler(this::runProactiveAwarenessCheck);
     private final Object modeSwitchLock = new Object();
     private PendingModeSwitch pendingModeSwitch;
     private Runnable modeSwitchTask;
@@ -187,7 +182,6 @@ public final class GeminiLiveSession {
         this.modeManager = modeManager;
         this.liveAwarenessSettings = liveAwarenessSettings;
         if (liveAwarenessSettings != null) {
-            proactiveIdleMs = liveAwarenessSettings.getIntervalSeconds() * 1000L;
             proactiveAwarenessEnabled = liveAwarenessSettings.isEnabled();
         }
     }
@@ -932,7 +926,7 @@ public final class GeminiLiveSession {
             awarenessIntervalFunction.put("behavior", "NON_BLOCKING");
             JSONObject awarenessSecondsProperty = new JSONObject();
             awarenessSecondsProperty.put("type", "INTEGER");
-            awarenessSecondsProperty.put("description", "Requested quiet interval in seconds: 10, 15, 30, 50, or 60.");
+            awarenessSecondsProperty.put("description", "Exact recurring interval in whole seconds, from 1 through 86400.");
             JSONObject awarenessProperties = new JSONObject();
             awarenessProperties.put("seconds", awarenessSecondsProperty);
             JSONObject awarenessParameters = new JSONObject();
@@ -1009,6 +1003,7 @@ public final class GeminiLiveSession {
                     setupTimeoutTask = null;
                 }
 
+                awarenessScheduler.start(proactiveAwarenessEnabled, liveAwarenessSettings == null ? 15 : liveAwarenessSettings.getIntervalSeconds());
                 listener.onConnected();
                 return;
             }
@@ -1420,8 +1415,7 @@ public final class GeminiLiveSession {
                                     throw new IllegalStateException("Unable to save the Live awareness setting.");
                                 }
                                 proactiveAwarenessEnabled = enabled;
-                                if (enabled) scheduleProactiveAwareness();
-                                else cancelProactiveAwareness();
+                                awarenessScheduler.setEnabled(enabled);
                                 result.put("status", "saved");
                                 result.put("enabled", enabled);
                                 result.put("message", enabled
@@ -1445,14 +1439,14 @@ public final class GeminiLiveSession {
                                 }
                                 int seconds = args.optInt("seconds", -1);
                                 if (!liveAwarenessSettings.setIntervalSeconds(seconds)) {
-                                    throw new IllegalArgumentException("Choose 10, 15, 30, 50, or 60 seconds.");
+                                    throw new IllegalArgumentException("Choose a whole-number interval from 1 to 86400 seconds.");
                                 }
-                                proactiveIdleMs = seconds * 1000L;
-                                cancelProactiveAwareness();
-                                scheduleProactiveAwareness();
+                                awarenessScheduler.setIntervalSeconds(seconds);
                                 result.put("status", "saved");
                                 result.put("seconds", seconds);
-                                result.put("message", "Live awareness quiet interval updated.");
+                                result.put("enabled", liveAwarenessSettings.isEnabled());
+                                result.put("repeats", true);
+                                result.put("message", "Recurring Live awareness interval saved.");
                             } catch (Exception error) {
                                 result.put("status", "invalid");
                                 result.put("message", error.getMessage() == null
@@ -1637,7 +1631,7 @@ public final class GeminiLiveSession {
                 modelTurnComplete = false;
                 proactiveCheckInFlight = false;
                 proactiveResponseActive = false;
-                cancelProactiveAwareness();
+        
                 flushPendingTranscriptions();
 
                 Log.i(TAG, "SERVER_INTERRUPTED");
@@ -1681,10 +1675,7 @@ public final class GeminiLiveSession {
 
                 Log.i(TAG, "SERVER_TURN_COMPLETE");
                 listener.onTurnComplete();
-                if (audioPlaybackIdle && modelAudioSeen) {
-                    lastMicrophoneActivityAt = SystemClock.elapsedRealtime();
-                    scheduleProactiveAwareness();
-                }
+                if (audioPlaybackIdle) awarenessScheduler.onReady();
             }
 
         } catch (Exception error) {
@@ -1731,14 +1722,12 @@ public final class GeminiLiveSession {
             liveAwarenessEngine.record("USER", completed);
             synchronized (awarenessLock) {
                 // Transcript completion is another reliable confirmation of user speech.
-                userTurnPendingAwareness = true;
                 modelTurnComplete = false;
                 modelAudioSeen = false;
                 proactiveCheckInFlight = false;
                 proactiveResponseActive = false;
             }
-            lastMicrophoneActivityAt = SystemClock.elapsedRealtime();
-            cancelProactiveAwareness();
+            
             listener.onUserTranscription(completed);
         } else {
             liveAwarenessEngine.record("LAIBA", completed);
@@ -1753,7 +1742,6 @@ public final class GeminiLiveSession {
      */
     public void onAudioPlaybackQueued() {
         modelAudioSeen = true;
-        cancelProactiveAwareness();
         synchronized (modeSwitchLock) {
             audioPlaybackIdle = false;
             if (modeSwitchTask != null) {
@@ -1775,10 +1763,7 @@ public final class GeminiLiveSession {
         synchronized (awarenessLock) {
             if (modelTurnComplete) proactiveResponseActive = false;
         }
-        if (modelTurnComplete && modelAudioSeen) {
-            lastMicrophoneActivityAt = SystemClock.elapsedRealtime();
-            scheduleProactiveAwareness();
-        }
+        if (modelTurnComplete) awarenessScheduler.onReady();
     }
 
     /** Suppress speaker loopback only while a proactive response is playing. */
@@ -1786,69 +1771,30 @@ public final class GeminiLiveSession {
         return proactiveResponseActive && !audioPlaybackIdle;
     }
 
-    /** Called by the microphone path when actual voice-level audio is detected. */
+    /** User speech defers delivery while Gemini processes it; the clock keeps running. */
     public void onMicrophoneActivity() {
-        lastMicrophoneActivityAt = SystemClock.elapsedRealtime();
         synchronized (awarenessLock) {
-            // Register speech independently of transcript callback timing.
-            userTurnPendingAwareness = true;
-            if (modelTurnComplete && modelAudioSeen && audioPlaybackIdle) {
+            if (modelTurnComplete && audioPlaybackIdle) {
                 modelTurnComplete = false;
-                modelAudioSeen = false;
                 proactiveCheckInFlight = false;
                 proactiveResponseActive = false;
             }
         }
-        // New user audio starts a new turn; the quiet timer is armed again
-        // after Gemini completes that response and playback drains.
-        scheduleProactiveAwareness();
     }
 
-    private void scheduleProactiveAwareness() {
+    private boolean runProactiveAwarenessCheck() {
         synchronized (awarenessLock) {
             if (!ready || disconnecting || !proactiveAwarenessEnabled ||
-                    !modelTurnComplete || !modelAudioSeen ||
-                    !userTurnPendingAwareness ||
-                    proactiveCheckInFlight || !audioPlaybackIdle) {
-                return;
-            }
-            if (proactiveAwarenessTask != null) {
-                awarenessHandler.removeCallbacks(proactiveAwarenessTask);
-            }
-            long quietFor = SystemClock.elapsedRealtime() - lastMicrophoneActivityAt;
-            long delay = Math.max(0L, proactiveIdleMs - quietFor);
-            proactiveAwarenessTask = this::runProactiveAwarenessCheck;
-            awarenessHandler.postDelayed(proactiveAwarenessTask, delay);
-        }
-    }
-
-    private void runProactiveAwarenessCheck() {
-        synchronized (awarenessLock) {
-            proactiveAwarenessTask = null;
-            if (!ready || disconnecting || !proactiveAwarenessEnabled ||
-                    !modelTurnComplete || !modelAudioSeen ||
-                    !audioPlaybackIdle || !userTurnPendingAwareness ||
-                    proactiveCheckInFlight) {
-                return;
-            }
-            long now = SystemClock.elapsedRealtime();
-            long quietFor = now - lastMicrophoneActivityAt;
-            if (quietFor < proactiveIdleMs) {
-                scheduleProactiveAwareness();
-                return;
-            }
+                    !modelTurnComplete || !audioPlaybackIdle ||
+                    proactiveCheckInFlight || !liveAwarenessEngine.hasMessages()) return false;
             proactiveCheckInFlight = true;
             proactiveResponseActive = true;
             modelTurnComplete = false;
-            // Keep awareness armed across proactive turns. The in-flight/model
-            // playback guards prevent duplicates; consuming this flag here would
-            // permanently stop the timer after its first successful trigger.
         }
-
         try {
             String recentContext = liveAwarenessEngine.buildContext();
             String prompt = "INTERNAL LIVE AWARENESS CHECK — this is not a user utterance and must never be mentioned. "
-                + "Your task is to restart the conversation now. You MUST produce one short spoken response in Laiba's active mode, naturally continuing the latest user topic or asking one relevant follow-up question that invites the user to respond. Do not wait for a new user question and do not remain silent merely because the user is quiet. Never give a generic timer/check-in announcement or repeat prior content. Remain silent only if the context clearly shows goodbye/end-call or contains no usable conversation topic.\n\n"
+                + "Your task is to restart the conversation now. You MUST produce one short spoken response in Laiba's active mode, naturally continuing the latest user topic or asking one relevant follow-up question that invites the user to respond. Do not wait for a new user question and do not remain silent merely because the user is quiet. Never give a generic timer/check-in announcement or repeat prior content. Remain silent only if the context clearly shows goodbye/end-call or contains no usable conversation topic.\\n\\n"
                 + recentContext;
             JSONObject part = new JSONObject().put("text", prompt);
             JSONObject content = new JSONObject();
@@ -1860,39 +1806,24 @@ public final class GeminiLiveSession {
             JSONObject outgoing = new JSONObject();
             outgoing.put("clientContent", clientContent);
             WebSocket current = socket;
-            boolean sent = current != null && ready && !disconnecting
-                && current.send(outgoing.toString());
-            Log.i(TAG, "PROACTIVE_AWARENESS_SENT=" + sent
-                + " enabled=" + proactiveAwarenessEnabled
-                + " quietForMs=" + (SystemClock.elapsedRealtime() - lastMicrophoneActivityAt)
-                + " pending=" + userTurnPendingAwareness);
+            boolean sent = current != null && ready && !disconnecting && current.send(outgoing.toString());
+            Log.i(TAG, "PROACTIVE_AWARENESS_SENT=" + sent + " intervalSeconds=" + awarenessScheduler.getIntervalSeconds());
             if (!sent) {
                 synchronized (awarenessLock) {
                     proactiveCheckInFlight = false;
                     proactiveResponseActive = false;
-                    userTurnPendingAwareness = true;
                     modelTurnComplete = true;
                 }
-                awarenessHandler.postDelayed(this::scheduleProactiveAwareness, 2000L);
             }
+            return sent;
         } catch (Exception error) {
             synchronized (awarenessLock) {
                 proactiveCheckInFlight = false;
                 proactiveResponseActive = false;
-                userTurnPendingAwareness = true;
                 modelTurnComplete = true;
             }
-            awarenessHandler.postDelayed(this::scheduleProactiveAwareness, 2000L);
             Log.e(TAG, "Proactive awareness request failed", error);
-        }
-    }
-
-    private void cancelProactiveAwareness() {
-        synchronized (awarenessLock) {
-            if (proactiveAwarenessTask != null) {
-                awarenessHandler.removeCallbacks(proactiveAwarenessTask);
-                proactiveAwarenessTask = null;
-            }
+            return false;
         }
     }
 
@@ -2158,7 +2089,7 @@ public final class GeminiLiveSession {
 
         disconnecting = true;
         ready = false;
-        cancelProactiveAwareness();
+        
         cancelPendingModeSwitch();
 
         // Save both pending transcripts before closing the connection.
@@ -2187,7 +2118,7 @@ public final class GeminiLiveSession {
 
     private synchronized void cleanup() {
         ready = false;
-        cancelProactiveAwareness();
+        
         cancelPendingModeSwitch();
 
         Runnable timeoutTask = setupTimeoutTask;

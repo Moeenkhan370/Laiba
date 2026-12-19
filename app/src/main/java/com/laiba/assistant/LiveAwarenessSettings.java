@@ -7,7 +7,8 @@ public final class LiveAwarenessSettings {
     private static final String KEY_INTERVAL_SECONDS = "proactive_interval_seconds";
     private static final String KEY_ENABLED = "proactive_enabled";
     private static final int DEFAULT_SECONDS = 15;
-    private static final int[] ALLOWED = {10, 15, 30, 50, 60};
+    private static final int MIN_SECONDS = 1;
+    private static final int MAX_SECONDS = 86400;
     private final SharedPreferences preferences;
 
     public LiveAwarenessSettings(SharedPreferences preferences) {
@@ -34,7 +35,6 @@ public final class LiveAwarenessSettings {
     }
 
     private static boolean isAllowed(int seconds) {
-        for (int allowed : ALLOWED) if (allowed == seconds) return true;
-        return false;
+        return seconds >= MIN_SECONDS && seconds <= MAX_SECONDS;
     }
 }
