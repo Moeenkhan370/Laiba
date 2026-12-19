@@ -83,6 +83,7 @@ public final class GeminiLiveSession {
     private volatile boolean modelTurnComplete;
     private volatile boolean modelAudioSeen;
     private long userTurnSequence;
+    private long proactiveHandledTurn;
     private volatile boolean proactiveCheckInFlight;
     private volatile boolean proactiveResponseActive;
     private final Object modeSwitchLock = new Object();
@@ -372,7 +373,7 @@ public final class GeminiLiveSession {
             + "When a reply would benefit from a thoughtful follow-up, ask one relevant question naturally; do not interrogate or add generic 'anything else?' questions.\n"
             + "Use get_live_conversation_context only when you need to verify earlier wording or recover recent turns from this same call.\n"
             + "If the user clearly refers to an earlier call or a past shared topic, search only the relevant Daily Memory records even if they do not literally say 'remember'; never scan or send all memory for ordinary conversation. Favorites remain explicit-request only; Personal Folder remains persistent background context.\n"
-            + "When a quiet-time awareness check arrives, briefly continue the current topic with one useful observation or a natural follow-up question if the context supports it. Do not stay silent merely because the user did not ask a new question; remain silent only when the conversation is clearly finished, goodbye was indicated, or no meaningful continuation exists. Never mention internal checks or timers, interrupt speech, repeat yourself, or pressure the user.\n"
+            + "A proactive quiet-time trigger is an explicit exception to the normal preference for silence: when it arrives and the current call has a conversation topic, you MUST speak one brief, natural sentence to restart the conversation, preferably a relevant follow-up question or useful continuation. Do not wait for the user to ask another question. Never remain silent just because the user is quiet. Stay silent only after clear goodbye/end-call intent or when there is genuinely no usable conversation context. Never mention internal checks or timers, interrupt speech, repeat yourself, or pressure the user.\n"
             + "The user can explicitly turn proactive Live awareness ON or OFF at any time. When they clearly ask to enable/turn it on, call set_live_awareness_enabled with enabled=true. When they clearly ask to disable/turn it off, call it with enabled=false. Do not infer a change from casual mentions. The setting persists across app restarts. The user may also choose a quiet interval of 10, 15, 30, 50, or 60 seconds; call set_live_awareness_interval only when explicitly requested. Keep the active conversation mode and natural Pakistani Urdu voice style.";
     }
 
@@ -1787,15 +1788,18 @@ public final class GeminiLiveSession {
     /** Called by the microphone path when actual voice-level audio is detected. */
     public void onMicrophoneActivity() {
         lastMicrophoneActivityAt = SystemClock.elapsedRealtime();
-        cancelProactiveAwareness();
+        // Ambient noise or a brief sound may postpone the check, but must
+        // never permanently cancel it. Re-arm the quiet timer from now.
+        scheduleProactiveAwareness();
     }
 
     private void scheduleProactiveAwareness() {
         synchronized (awarenessLock) {
             if (!ready || disconnecting || !proactiveAwarenessEnabled ||
                     !modelTurnComplete || !modelAudioSeen ||
-                    userTurnSequence == 0 || proactiveCheckInFlight ||
-                    !audioPlaybackIdle) {
+                    userTurnSequence == 0 ||
+                    proactiveHandledTurn >= userTurnSequence ||
+                    proactiveCheckInFlight || !audioPlaybackIdle) {
                 return;
             }
             if (proactiveAwarenessTask != null) {
@@ -1814,6 +1818,7 @@ public final class GeminiLiveSession {
             if (!ready || disconnecting || !proactiveAwarenessEnabled ||
                     !modelTurnComplete || !modelAudioSeen ||
                     !audioPlaybackIdle || userTurnSequence == 0 ||
+                    proactiveHandledTurn >= userTurnSequence ||
                     proactiveCheckInFlight) {
                 return;
             }
@@ -1831,7 +1836,7 @@ public final class GeminiLiveSession {
         try {
             String recentContext = liveAwarenessEngine.buildContext();
             String prompt = "INTERNAL LIVE AWARENESS CHECK — this is not a user utterance and must never be mentioned. "
-                + "Review the current call context below. If one genuinely useful, natural follow-up, unresolved point, or relevant question would improve this conversation, say only that briefly in Laiba's active mode. Do not give a generic check-in, repeat prior content, or pressure the user. If there is no meaningful reason to speak, produce no spoken response. If the user has ended the conversation or indicated goodbye, remain silent.\n\n"
+                + "Your task is to restart the conversation now. You MUST produce one short spoken response in Laiba's active mode, naturally continuing the latest user topic or asking one relevant follow-up question that invites the user to respond. Do not wait for a new user question and do not remain silent merely because the user is quiet. Never give a generic timer/check-in announcement or repeat prior content. Remain silent only if the context clearly shows goodbye/end-call or contains no usable conversation topic.\n\n"
                 + recentContext;
             JSONObject part = new JSONObject().put("text", prompt);
             JSONObject content = new JSONObject();
@@ -1849,7 +1854,11 @@ public final class GeminiLiveSession {
                 + " enabled=" + proactiveAwarenessEnabled
                 + " quietForMs=" + (SystemClock.elapsedRealtime() - lastMicrophoneActivityAt)
                 + " turn=" + userTurnSequence);
-            if (!sent) {
+            if (sent) {
+                synchronized (awarenessLock) {
+                    proactiveHandledTurn = userTurnSequence;
+                }
+            } else {
                 synchronized (awarenessLock) {
                     proactiveCheckInFlight = false;
                     proactiveResponseActive = false;
