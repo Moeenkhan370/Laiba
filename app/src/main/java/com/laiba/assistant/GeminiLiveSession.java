@@ -1840,8 +1840,9 @@ public final class GeminiLiveSession {
             proactiveCheckInFlight = true;
             proactiveResponseActive = true;
             modelTurnComplete = false;
-            // Consume before sending so later user speech cannot be overwritten.
-            userTurnPendingAwareness = false;
+            // Keep awareness armed across proactive turns. The in-flight/model
+            // playback guards prevent duplicates; consuming this flag here would
+            // permanently stop the timer after its first successful trigger.
         }
 
         try {
