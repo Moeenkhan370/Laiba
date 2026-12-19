@@ -2254,7 +2254,6 @@ public class MainActivity extends Activity {
         LaibaOrbTextureView orb = laibaOrbTextureView;
         if (orb == null) return;
 
-        String normalized = state.toLowerCase(java.util.Locale.US);
         if (normalized.contains("search")) {
             orb.setVisualState(LaibaOrbTextureView.STATE_SEARCHING);
         } else if (STATE_THINKING.equals(state)
