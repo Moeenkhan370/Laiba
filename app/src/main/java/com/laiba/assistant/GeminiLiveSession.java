@@ -83,7 +83,8 @@ public final class GeminiLiveSession {
     private volatile boolean modelTurnComplete;
     private volatile boolean modelAudioSeen;
     private long userTurnSequence;
-    private long proactiveHandledTurn;
+    private volatile boolean proactiveCheckInFlight;
+    private volatile boolean proactiveResponseActive;
     private final Object modeSwitchLock = new Object();
     private PendingModeSwitch pendingModeSwitch;
     private Runnable modeSwitchTask;
@@ -1633,6 +1634,8 @@ public final class GeminiLiveSession {
             // Preserve partial messages when an interruption occurs.
             if (serverContent.optBoolean("interrupted", false)) {
                 modelTurnComplete = false;
+                proactiveCheckInFlight = false;
+                proactiveResponseActive = false;
                 cancelProactiveAwareness();
                 flushPendingTranscriptions();
 
@@ -1669,7 +1672,11 @@ public final class GeminiLiveSession {
 
             if (serverContent.optBoolean("turnComplete", false)) {
                 flushPendingTranscriptions();
-                modelTurnComplete = true;
+                synchronized (awarenessLock) {
+                    modelTurnComplete = true;
+                    proactiveCheckInFlight = false;
+                    if (audioPlaybackIdle) proactiveResponseActive = false;
+                }
 
                 Log.i(TAG, "SERVER_TURN_COMPLETE");
                 listener.onTurnComplete();
@@ -1725,6 +1732,8 @@ public final class GeminiLiveSession {
                 userTurnSequence++;
                 modelTurnComplete = false;
                 modelAudioSeen = false;
+                proactiveCheckInFlight = false;
+                proactiveResponseActive = false;
             }
             lastMicrophoneActivityAt = SystemClock.elapsedRealtime();
             cancelProactiveAwareness();
@@ -1761,10 +1770,18 @@ public final class GeminiLiveSession {
             audioPlaybackIdle = true;
             schedulePendingModeSwitchLocked();
         }
+        synchronized (awarenessLock) {
+            if (modelTurnComplete) proactiveResponseActive = false;
+        }
         if (modelTurnComplete && modelAudioSeen) {
             lastMicrophoneActivityAt = SystemClock.elapsedRealtime();
             scheduleProactiveAwareness();
         }
+    }
+
+    /** Suppress speaker loopback only while a proactive response is playing. */
+    public boolean shouldSuppressMicrophoneDuringProactivePlayback() {
+        return proactiveResponseActive && !audioPlaybackIdle;
     }
 
     /** Called by the microphone path when actual voice-level audio is detected. */
@@ -1777,8 +1794,7 @@ public final class GeminiLiveSession {
         synchronized (awarenessLock) {
             if (!ready || disconnecting || !proactiveAwarenessEnabled ||
                     !modelTurnComplete || !modelAudioSeen ||
-                    userTurnSequence == 0 ||
-                    proactiveHandledTurn >= userTurnSequence ||
+                    userTurnSequence == 0 || proactiveCheckInFlight ||
                     !audioPlaybackIdle) {
                 return;
             }
@@ -1798,7 +1814,7 @@ public final class GeminiLiveSession {
             if (!ready || disconnecting || !proactiveAwarenessEnabled ||
                     !modelTurnComplete || !modelAudioSeen ||
                     !audioPlaybackIdle || userTurnSequence == 0 ||
-                    proactiveHandledTurn >= userTurnSequence) {
+                    proactiveCheckInFlight) {
                 return;
             }
             long now = SystemClock.elapsedRealtime();
@@ -1807,7 +1823,8 @@ public final class GeminiLiveSession {
                 scheduleProactiveAwareness();
                 return;
             }
-            proactiveHandledTurn = userTurnSequence;
+            proactiveCheckInFlight = true;
+            proactiveResponseActive = true;
             modelTurnComplete = false;
         }
 
@@ -1826,14 +1843,27 @@ public final class GeminiLiveSession {
             JSONObject outgoing = new JSONObject();
             outgoing.put("clientContent", clientContent);
             WebSocket current = socket;
-            if (current != null && ready && !disconnecting) {
-                boolean sent = current.send(outgoing.toString());
-                Log.i(TAG, "PROACTIVE_AWARENESS_SENT=" + sent
-                    + " enabled=" + proactiveAwarenessEnabled
-                    + " quietForMs=" + (SystemClock.elapsedRealtime() - lastMicrophoneActivityAt)
-                    + " turn=" + proactiveHandledTurn);
+            boolean sent = current != null && ready && !disconnecting
+                && current.send(outgoing.toString());
+            Log.i(TAG, "PROACTIVE_AWARENESS_SENT=" + sent
+                + " enabled=" + proactiveAwarenessEnabled
+                + " quietForMs=" + (SystemClock.elapsedRealtime() - lastMicrophoneActivityAt)
+                + " turn=" + userTurnSequence);
+            if (!sent) {
+                synchronized (awarenessLock) {
+                    proactiveCheckInFlight = false;
+                    proactiveResponseActive = false;
+                    modelTurnComplete = true;
+                }
+                awarenessHandler.postDelayed(this::scheduleProactiveAwareness, 2000L);
             }
         } catch (Exception error) {
+            synchronized (awarenessLock) {
+                proactiveCheckInFlight = false;
+                proactiveResponseActive = false;
+                modelTurnComplete = true;
+            }
+            awarenessHandler.postDelayed(this::scheduleProactiveAwareness, 2000L);
             Log.e(TAG, "Proactive awareness request failed", error);
         }
     }

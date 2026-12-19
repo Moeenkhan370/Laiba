@@ -1974,10 +1974,17 @@ public class MainActivity extends Activity {
                                     return;
                                 }
 
+                                GeminiLiveSession activeSession = sessionHolder[0];
+                                if (activeSession != null &&
+                                        activeSession.shouldSuppressMicrophoneDuringProactivePlayback()) {
+                                    LaibaOrbTextureView shaderOrb = laibaOrbTextureView;
+                                    if (shaderOrb != null) shaderOrb.setAudioLevel(0f);
+                                    return;
+                                }
+
                                 float visualLevel = getPcmAudioLevel(pcmData);
                                 if (visualLevel >= 0.08f && !modelSpeaking &&
                                         !modelGenerating && !searchInProgress) {
-                                    GeminiLiveSession activeSession = sessionHolder[0];
                                     if (activeSession != null) {
                                         activeSession.onMicrophoneActivity();
                                     }
