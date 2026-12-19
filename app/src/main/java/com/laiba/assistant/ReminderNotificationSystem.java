@@ -557,7 +557,8 @@ public final class ReminderNotificationSystem {
         private void startNextReminder() {
             ReminderTask task = queue.pollFirst();
             if (task == null) {
-                stopForeground(true);
+                // Detach foreground state but keep the user's reminder notification.
+                stopForeground(false);
                 stopSelf();
                 return;
             }
