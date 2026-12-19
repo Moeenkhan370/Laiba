@@ -1983,12 +1983,11 @@ public class MainActivity extends Activity {
                                 }
 
                                 float visualLevel = getPcmAudioLevel(pcmData);
-                                // Track real user microphone activity even while Gemini
-                                // is generating or speaking; the audio is still sent below.
-                                // Gating this signal on UI playback flags can lose the
-                                // re-arm event for the next quiet-time awareness cycle.
-                                if (visualLevel >= 0.08f && activeSession != null) {
-                                    activeSession.onMicrophoneActivity();
+                                if (visualLevel >= 0.08f && !modelSpeaking &&
+                                        !modelGenerating && !searchInProgress) {
+                                    if (activeSession != null) {
+                                        activeSession.onMicrophoneActivity();
+                                    }
                                 }
                                 LaibaOrbTextureView shaderOrb = laibaOrbTextureView;
                                 if (shaderOrb != null) {
