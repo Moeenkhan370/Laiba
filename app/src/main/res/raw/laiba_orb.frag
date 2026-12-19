@@ -10,6 +10,7 @@ uniform float orbTime;
 uniform float audioLevel;
 uniform float visualState;
 uniform float orbVisibility;
+uniform float transparentBackground;
 
 #define ORB_RADIUS 0.28
 #define ROTATION_SPEED 0.32
@@ -68,6 +69,8 @@ void main(void) {
     float radius = length(p);
 
     vec3 color = vec3(0.003, 0.006, 0.018);
+    vec3 isolatedOrbColor = vec3(0.0);
+    float isolatedOrbAlpha = 0.0;
 
     // Multi-layer flowing nebula: gentle rotation + warped drift make
     // the color clouds visibly travel while sharing the call freeze clock.
@@ -218,7 +221,17 @@ void main(void) {
             : (state == 3.0 ? vec3(0.18, 0.12, 0.78)
             : vec3(0.015, 0.16, 0.65)));
     color += glowColor * glow * GLOW_POWER;
+
+    // Premultiplied orb-only output lets the splash's full-screen
+    // background remain visible through the TextureView's transparent area.
+    isolatedOrbColor = fluidColor * lighting * orb
+            + glowColor * glow * GLOW_POWER;
+    isolatedOrbAlpha = clamp(orb + glow * GLOW_POWER, 0.0, 1.0);
     }
 
-    gl_FragColor = vec4(color, 1.0);
+    if (transparentBackground > 0.5) {
+        gl_FragColor = vec4(isolatedOrbColor, isolatedOrbAlpha);
+    } else {
+        gl_FragColor = vec4(color, 1.0);
+    }
 }
