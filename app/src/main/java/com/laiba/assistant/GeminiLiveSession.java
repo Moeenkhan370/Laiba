@@ -1835,36 +1835,26 @@ public final class GeminiLiveSession {
             JSONObject serverContent =
                 response.optJSONObject("serverContent");
 
-            if (serverContent == null) {
-                // Gemini 3.8 can deliver transcription as standalone top-level
-                // server messages, independent of serverContent ordering.
-                JSONObject standaloneInterim = response.optJSONObject("interimInputTranscription");
-                if (standaloneInterim != null) {
-                    updateInterimInputTranscription(standaloneInterim);
-                }
-                JSONObject standaloneInput = response.optJSONObject("inputTranscription");
-                if (standaloneInput != null) {
-                    appendTranscription(standaloneInput, inputTranscriptBuffer, true);
-                }
-                JSONObject standaloneOutput = response.optJSONObject("outputTranscription");
-                if (standaloneOutput != null) {
-                    appendTranscription(standaloneOutput, outputTranscriptBuffer, false);
-                }
-                // toolCall / toolCallCancellation / usageMetadata etc.
-                return;
+            // Transcription fields may arrive beside serverContent or inside it.
+            // Prefer the nested field and use the top-level field only as a fallback,
+            // so one server event is never processed twice.
+            JSONObject interimInputTranscription = serverContent == null
+                ? null
+                : serverContent.optJSONObject("interimInputTranscription");
+            if (interimInputTranscription == null) {
+                interimInputTranscription =
+                    response.optJSONObject("interimInputTranscription");
             }
-
-            // Low-latency cumulative hypothesis while the user is still speaking.
-            JSONObject interimInputTranscription =
-                serverContent.optJSONObject("interimInputTranscription");
             if (interimInputTranscription != null) {
                 updateInterimInputTranscription(interimInputTranscription);
             }
 
-            // Collect the user's finalized speech transcription.
-            JSONObject inputTranscription =
-                serverContent.optJSONObject("inputTranscription");
-
+            JSONObject inputTranscription = serverContent == null
+                ? null
+                : serverContent.optJSONObject("inputTranscription");
+            if (inputTranscription == null) {
+                inputTranscription = response.optJSONObject("inputTranscription");
+            }
             if (inputTranscription != null) {
                 appendTranscription(
                     inputTranscription,
@@ -1873,16 +1863,25 @@ public final class GeminiLiveSession {
                 );
             }
 
-            // Collect Laiba's spoken-response transcription.
-            JSONObject outputTranscription =
-                serverContent.optJSONObject("outputTranscription");
-
+            // Keep Laiba's output-transcription path unchanged; only fall back
+            // to the top-level location when serverContent does not contain it.
+            JSONObject outputTranscription = serverContent == null
+                ? null
+                : serverContent.optJSONObject("outputTranscription");
+            if (outputTranscription == null) {
+                outputTranscription = response.optJSONObject("outputTranscription");
+            }
             if (outputTranscription != null) {
                 appendTranscription(
                     outputTranscription,
                     outputTranscriptBuffer,
                     false
                 );
+            }
+
+            // A response containing only standalone transcription is still handled.
+            if (serverContent == null) {
+                return;
             }
 
             // Preserve partial messages when an interruption occurs.
