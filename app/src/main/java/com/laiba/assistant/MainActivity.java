@@ -1899,7 +1899,8 @@ public class MainActivity extends Activity {
 
         LaibaOrbTextureView activeShaderOrb = laibaOrbTextureView;
         if (activeShaderOrb != null) {
-            activeShaderOrb.setMotionEnabled(true);
+            // Keep the exact frozen Call Mode frame while the chat overlay is open.
+            activeShaderOrb.setMotionEnabled(!chatBoardOpen);
         }
 
         synchronized (conversationTranscriptLock) {
@@ -2300,6 +2301,11 @@ public class MainActivity extends Activity {
     private void toggleChatBoard() {
         if (chatBoardOverlay == null) return;
         chatBoardOpen = !chatBoardOpen;
+        LaibaOrbTextureView shaderOrb = laibaOrbTextureView;
+        if (shaderOrb != null) {
+            // Freeze both Orbit and the full-screen shader without destroying EGL.
+            shaderOrb.setMotionEnabled(listening && !chatBoardOpen);
+        }
         if (chatBoardOpen) {
             renderConversationTranscript();
             chatBoardOverlay.setVisibility(View.VISIBLE);

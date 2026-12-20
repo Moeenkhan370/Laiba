@@ -128,6 +128,8 @@ public final class GeminiLiveSession {
     // Temporary in-memory transcript buffers.
     private final StringBuilder inputTranscriptBuffer = new StringBuilder();
     private final StringBuilder outputTranscriptBuffer = new StringBuilder();
+    // Gemini interim input text is a cumulative hypothesis, not an append-only delta.
+    private String interimInputTranscript = "";
 
     public static boolean verifyApiKey(String apiKey)
             throws Exception {
@@ -1836,6 +1838,10 @@ public final class GeminiLiveSession {
             if (serverContent == null) {
                 // Gemini 3.8 can deliver transcription as standalone top-level
                 // server messages, independent of serverContent ordering.
+                JSONObject standaloneInterim = response.optJSONObject("interimInputTranscription");
+                if (standaloneInterim != null) {
+                    updateInterimInputTranscription(standaloneInterim);
+                }
                 JSONObject standaloneInput = response.optJSONObject("inputTranscription");
                 if (standaloneInput != null) {
                     appendTranscription(standaloneInput, inputTranscriptBuffer, true);
@@ -1846,6 +1852,13 @@ public final class GeminiLiveSession {
                 }
                 // toolCall / toolCallCancellation / usageMetadata etc.
                 return;
+            }
+
+            // Low-latency cumulative hypothesis while the user is still speaking.
+            JSONObject interimInputTranscription =
+                serverContent.optJSONObject("interimInputTranscription");
+            if (interimInputTranscription != null) {
+                updateInterimInputTranscription(interimInputTranscription);
             }
 
             // Collect the user's finalized speech transcription.
@@ -1941,8 +1954,21 @@ public final class GeminiLiveSession {
     }
 
     private synchronized void flushPendingTranscriptions() {
+        if (inputTranscriptBuffer.length() == 0 && !interimInputTranscript.isEmpty()) {
+            inputTranscriptBuffer.append(interimInputTranscript);
+        }
+        interimInputTranscript = "";
         flushTranscription(inputTranscriptBuffer, true);
         flushTranscription(outputTranscriptBuffer, false);
+    }
+
+    private synchronized void updateInterimInputTranscription(JSONObject transcription) {
+        String text = transcription.optString("text", "");
+        // The interim field contains the whole current hypothesis; replace, never append.
+        interimInputTranscript = text;
+        if (!text.isEmpty()) {
+            listener.onUserTranscriptionPartial(text);
+        }
     }
 
     private synchronized void appendTranscription(
@@ -1955,6 +1981,10 @@ public final class GeminiLiveSession {
         }
 
         String text = transcription.optString("text", "");
+        if (user && !text.isEmpty()) {
+            // A finalized transcript supersedes the interim hypothesis.
+            interimInputTranscript = "";
+        }
 
         if (!text.isEmpty()) {
             buffer.append(text);
