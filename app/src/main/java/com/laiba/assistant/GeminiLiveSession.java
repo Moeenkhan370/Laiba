@@ -428,7 +428,7 @@ public final class GeminiLiveSession {
 
             // Resolved saved location is context only; web-search rules are centralized below.
             String locationContextInstruction =
-                "SAVED DEVICE LOCATION:\nUse saved device location as context if available; otherwise treat it as unavailable. Update only on explicit request via update_saved_device_location; never send GPS coordinates or street addresses in searches.\\nSaved device location: " +
+                "SAVED DEVICE LOCATION:\nUse saved device location as context if available; otherwise treat it as unavailable. Update only on explicit request via update_saved_device_location; never send GPS coordinates or street addresses in searches.\nSaved device location: " +
                 (locationContext.trim().isEmpty() ? "unavailable" : locationContext);
 
             String webSearchInstruction = "\n\n" + buildWebSearchInstruction();
@@ -439,11 +439,11 @@ public final class GeminiLiveSession {
             String favoritesInstruction = "FAVORITES MEMORY:\nFavorites, Personal Folder, and Daily Memory are separate; never substitute one for another or for web_search.\nAll Favorites actions require explicit user request. save_favorite uses category (personal_detail|speaking_style|preference|location|favorite_phrase|other) and exact text.\nsearch_favorites uses query, 2-4 keywords, optional messageNumber, offset=0 then next_offset; max 3 results/page; ask permission before showing more.\ncount_favorites returns total_count and highest_message_number.\ndelete_favorite removes exact text; delete_favorites_by_numbers uses messageNumbers or startMessageNumber/endMessageNumber.";
 
             String personalFolderInstruction =
-                "PERSONAL FOLDER:\nPersistent single message supplied in Setup; answer from it with no search/count tool.\nsave_personal_messages replaces the full merged message only on explicit request (ask before compressing >1000 chars).\ndelete_personal_information removes one exact unique substring; never clear the folder.\ndelete_personal_folder requires explicit confirmation and confirmed=true.\\n\\nPERSONAL FOLDER CONTENT: " +
+                "PERSONAL FOLDER:\nPersistent single message supplied in Setup; answer from it with no search/count tool.\nsave_personal_messages replaces the full merged message only on explicit request (ask before compressing >1000 chars).\ndelete_personal_information removes one exact unique substring; never clear the folder.\ndelete_personal_folder requires explicit confirmation and confirmed=true.\n\nPERSONAL FOLDER CONTENT: " +
                 (personalFolderContext.trim().isEmpty() ? "(empty)" : personalFolderContext);
 
             String dailyMemoryInstruction =
-                "DAILY MEMORY:\nSearch last 30 days via search_daily_memory for recall or prior-conversation dependency; use Daily Memory first for general memory checks.\nDate/time-only queries must use DATE=YYYY-MM-DD; START=HH:MM; END=HH:MM; TIMEZONE=<device_tz> in 24-hour Android local time.\nNavigate cached pages with navigation=search|next|previous (<=1000 chars/page, unique chunk_id, no re-search).\\nLOCAL DATETIME: " +
+                "DAILY MEMORY:\nSearch last 30 days via search_daily_memory for recall or prior-conversation dependency; use Daily Memory first for general memory checks.\nDate/time-only queries must use DATE=YYYY-MM-DD; START=HH:MM; END=HH:MM; TIMEZONE=<device_tz> in 24-hour Android local time.\nNavigate cached pages with navigation=search|next|previous (<=1000 chars/page, unique chunk_id, no re-search).\nLOCAL DATETIME: " +
                 new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.ROOT).format(new java.util.Date()) +
                 "\nTIMEZONE: " + java.util.TimeZone.getDefault().getID() + ".";
 
