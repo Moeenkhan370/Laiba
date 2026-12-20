@@ -113,8 +113,8 @@ public class MainActivity extends Activity {
     private TextView muteButton;
     private FrameLayout chatToggleButton;
     private FrameLayout chatBoardOverlay;
-    private String liveDraftSpeaker = "";
-    private String liveDraftText = "";
+    private String liveUserDraftText = "";
+    private String liveLaibaDraftText = "";
     private LinearLayout chatMessagesContainer;
     private ScrollView chatScrollView;
     private boolean chatBoardOpen;
@@ -2363,16 +2363,22 @@ public class MainActivity extends Activity {
             copy = new java.util.ArrayList<>(conversationTranscript);
         }
         for (ConversationTranscriptEntry e : copy) addTranscriptMessageView(e);
-        if (!liveDraftText.isEmpty()) {
-            addTranscriptMessageView(new ConversationTranscriptEntry(liveDraftSpeaker, liveDraftText));
+        if (!liveUserDraftText.isEmpty()) {
+            addTranscriptMessageView(new ConversationTranscriptEntry("USER", liveUserDraftText));
+        }
+        if (!liveLaibaDraftText.isEmpty()) {
+            addTranscriptMessageView(new ConversationTranscriptEntry("LAIBA", liveLaibaDraftText));
         }
     }
 
     private void updateLiveTranscript(String speaker, String cumulativeText) {
         if (cumulativeText == null || cumulativeText.isEmpty()) return;
         runOnUiThread(() -> {
-            liveDraftSpeaker = speaker;
-            liveDraftText = cumulativeText;
+            if ("USER".equalsIgnoreCase(speaker)) {
+                liveUserDraftText = cumulativeText;
+            } else {
+                liveLaibaDraftText = cumulativeText;
+            }
             if (chatBoardOpen && chatMessagesContainer != null) {
                 renderConversationTranscript();
                 scrollChatToLatest();
@@ -2382,13 +2388,17 @@ public class MainActivity extends Activity {
 
     private void appendTranscriptToChat(ConversationTranscriptEntry e) {
         if (e == null) return;
-        if (e.speaker.equals(liveDraftSpeaker)) {
-            liveDraftSpeaker = "";
-            liveDraftText = "";
-        }
-        if (!chatBoardOpen || chatMessagesContainer == null) return;
-        renderConversationTranscript();
-        scrollChatToLatest();
+        runOnUiThread(() -> {
+            if ("USER".equalsIgnoreCase(e.speaker)) {
+                liveUserDraftText = "";
+            } else {
+                liveLaibaDraftText = "";
+            }
+            if (chatBoardOpen && chatMessagesContainer != null) {
+                renderConversationTranscript();
+                scrollChatToLatest();
+            }
+        });
     }
 
     private void addTranscriptMessageView(ConversationTranscriptEntry e) {
@@ -2396,10 +2406,10 @@ public class MainActivity extends Activity {
         boolean user = "USER".equalsIgnoreCase(e.speaker);
         LinearLayout card = new LinearLayout(this);
         card.setOrientation(LinearLayout.VERTICAL);
-        card.setPadding(dp(10), dp(8), dp(10), dp(9));
-        card.setBackground(shape(user ? 0xff17263a : 0xff111c2b, dp(13), dp(1),
-            user ? 0xff344e6b : 0xff293d55));
-        card.setElevation(dp(2));
+        card.setPadding(dp(12), dp(10), dp(12), dp(11));
+        card.setBackground(shape(user ? 0xff192b40 : 0xff121f2e, dp(14), dp(1),
+            user ? 0xff3d6287 : 0xff315d50));
+        card.setElevation(dp(3));
         int width = user ? (int)(getResources().getDisplayMetrics().widthPixels * 0.78f)
                          : ViewGroup.LayoutParams.MATCH_PARENT;
         LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(width, -2);
@@ -2414,13 +2424,14 @@ public class MainActivity extends Activity {
         TextView who = text(user ? "YOU" : "LAIBA", 10,
             user ? 0xff8fc5ff : 0xff79dfb3, true);
         who.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
-        who.setLetterSpacing(0.08f);
+        who.setLetterSpacing(0.12f);
         top.addView(who, new LinearLayout.LayoutParams(0, -2, 1f));
-        TextView copy = text("▢", 19, 0xffa9c8e8, true);
-        copy.setGravity(Gravity.CENTER);
-        copy.setContentDescription("Copy complete message");
-        top.addView(copy, new LinearLayout.LayoutParams(dp(34), dp(30)));
-        copy.setOnClickListener(v -> copyChatText(e.text, "Message copied"));
+        View accent = new View(this);
+        accent.setBackgroundColor(user ? 0xff4e9ce8 : 0xff42c89b);
+        LinearLayout.LayoutParams accentParams =
+            new LinearLayout.LayoutParams(dp(2), dp(18));
+        accentParams.rightMargin = dp(7);
+        top.addView(accent, accentParams);
         addFormattedMessageContent(card, e.text);
     }
 
@@ -2461,6 +2472,7 @@ public class MainActivity extends Activity {
         body.setText(value);
         body.setTextColor(code ? 0xffe0e9f5 : 0xffe7edf6);
         body.setTextSize(code ? 12 : 14);
+        body.setTypeface(code ? Typeface.MONOSPACE : Typeface.create("sans-serif", Typeface.NORMAL));
         body.setGravity(Gravity.START);
         body.setTextIsSelectable(true);
         body.setTextDirection(View.TEXT_DIRECTION_FIRST_STRONG);
