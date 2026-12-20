@@ -1527,7 +1527,7 @@ public final class GeminiLiveSession {
                                 JSONArray combined = ReminderNotificationSystem.searchSaved(appContext, query);
                                 JSONArray schedules = scheduleStore.search(query);
                                 int reminderCount = combined.length();
-                                for (int i = 0; i < schedules.length(); i++) combined.put(schedules.getJSONObject(i));
+                                for (int scheduleIndex = 0; scheduleIndex < schedules.length(); scheduleIndex++) combined.put(schedules.getJSONObject(scheduleIndex));
                                 result.put("status", "ok");
                                 result.put("query", query);
                                 result.put("reminder_count", reminderCount);
