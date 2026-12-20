@@ -82,6 +82,7 @@ public final class GeminiLiveSession {
     private volatile boolean proactiveResponseActive;
     private final LiveAwarenessScheduler awarenessScheduler = new LiveAwarenessScheduler(this::runProactiveAwarenessCheck);
     private final UserReminderScheduler userReminderScheduler;
+    private final ScheduleStore scheduleStore;
     private final android.content.Context appContext;
     private final LanguageManager languageManager;
     private final Object reminderLock = new Object();
@@ -191,6 +192,7 @@ public final class GeminiLiveSession {
         this.appContext = appContext.getApplicationContext();
         this.languageManager = new LanguageManager(this.appContext);
         this.userReminderScheduler = new UserReminderScheduler(this.appContext, this::deliverUserReminder);
+        this.scheduleStore = new ScheduleStore(this.appContext.getFilesDir());
         if (liveAwarenessSettings != null) {
             proactiveAwarenessEnabled = liveAwarenessSettings.isEnabled();
         }
@@ -367,7 +369,7 @@ public final class GeminiLiveSession {
     }
 
     private static String buildLiveAwarenessInstruction() {
-        return "LIVE CONVERSATION AWARENESS:\nKeep full call context active; use get_live_conversation_context only when verification is needed.\nOn proactive quiet-time triggers, speak one brief relevant follow-up if no exit intent exists.\nschedule_user_reminder(delay_seconds, message, repeat, interval_seconds; blocking) is complete only on status=scheduled. cancel_user_reminder cancels explicitly.\nset_live_awareness_enabled(enabled), set_live_awareness_interval(seconds: 1-86400), and get_live_awareness_schedule follow explicit requests only.";
+        return "LIVE CONVERSATION AWARENESS:\nKeep full call context active; use get_live_conversation_context only when verification is needed.\nOn proactive quiet-time triggers, speak one brief relevant follow-up if no exit intent exists.\nschedule_user_reminder(delay_seconds, message, repeat, interval_seconds; blocking) is complete only on status=scheduled. cancel_user_reminder(reminder_id) deletes only that reminder. save_user_schedule(date_time, title, details) stores a separate schedule entry. For explicit reminder or schedule questions, call search_user_schedule with concise keywords; it searches both stores and returns only relevant entries. Never preload reminders or schedules at call start. delete_user_schedule(schedule_id) deletes only that schedule.\nset_live_awareness_enabled(enabled), set_live_awareness_interval(seconds: 1-86400), and get_live_awareness_schedule follow explicit requests only.";
     }
 
     private String buildActiveModeInstruction() {
@@ -936,9 +938,44 @@ public final class GeminiLiveSession {
 
             JSONObject cancelReminderFunction = new JSONObject();
             cancelReminderFunction.put("name", "cancel_user_reminder");
-            cancelReminderFunction.put("description", "Cancel the currently scheduled user reminder when the user explicitly asks to cancel it.");
+            cancelReminderFunction.put("description", "Delete only the specific saved reminder identified by reminder_id. Use after identifying the exact reminder; never delete all reminders.");
             cancelReminderFunction.put("behavior", "NON_BLOCKING");
-            cancelReminderFunction.put("parameters", new JSONObject().put("type", "OBJECT").put("properties", new JSONObject()));
+            JSONObject cancelReminderProperties = new JSONObject();
+            cancelReminderProperties.put("reminder_id", new JSONObject().put("type", "INTEGER").put("description", "Exact id of the one reminder to delete."));
+            cancelReminderFunction.put("parameters", new JSONObject().put("type", "OBJECT")
+                .put("properties", cancelReminderProperties)
+                .put("required", new JSONArray().put("reminder_id")));
+
+            JSONObject scheduleSearchFunction = new JSONObject();
+            scheduleSearchFunction.put("name", "search_user_schedule");
+            scheduleSearchFunction.put("description", "Only for explicit user questions about saved reminders or schedules. Search both stores together using concise meaningful keywords; return only relevant matching entries.");
+            scheduleSearchFunction.put("behavior", "NON_BLOCKING");
+            JSONObject scheduleSearchProperties = new JSONObject();
+            scheduleSearchProperties.put("query", new JSONObject().put("type", "STRING").put("description", "Concise keywords describing the requested reminder or schedule."));
+            scheduleSearchFunction.put("parameters", new JSONObject().put("type", "OBJECT")
+                .put("properties", scheduleSearchProperties).put("required", new JSONArray().put("query")));
+
+            JSONObject saveScheduleFunction = new JSONObject();
+            saveScheduleFunction.put("name", "save_user_schedule");
+            saveScheduleFunction.put("description", "Save a user-requested schedule entry separately from reminders. Do not create unless explicitly requested.");
+            saveScheduleFunction.put("behavior", "BLOCKING");
+            JSONObject saveScheduleProperties = new JSONObject();
+            saveScheduleProperties.put("date_time", new JSONObject().put("type", "STRING").put("description", "The user's intended date and time, preserving their wording or exact date/time."));
+            saveScheduleProperties.put("title", new JSONObject().put("type", "STRING").put("description", "Short schedule event title."));
+            saveScheduleProperties.put("details", new JSONObject().put("type", "STRING").put("description", "Optional additional event details."));
+            saveScheduleFunction.put("parameters", new JSONObject().put("type", "OBJECT")
+                .put("properties", saveScheduleProperties)
+                .put("required", new JSONArray().put("date_time").put("title")));
+
+            JSONObject deleteScheduleFunction = new JSONObject();
+            deleteScheduleFunction.put("name", "delete_user_schedule");
+            deleteScheduleFunction.put("description", "Delete only the exact saved schedule identified by schedule_id after the user explicitly asks.");
+            deleteScheduleFunction.put("behavior", "NON_BLOCKING");
+            JSONObject deleteScheduleProperties = new JSONObject();
+            deleteScheduleProperties.put("schedule_id", new JSONObject().put("type", "INTEGER").put("description", "Exact id of the one schedule to delete."));
+            deleteScheduleFunction.put("parameters", new JSONObject().put("type", "OBJECT")
+                .put("properties", deleteScheduleProperties)
+                .put("required", new JSONArray().put("schedule_id")));
 
             JSONObject awarenessStatusFunction = new JSONObject();
             awarenessStatusFunction.put("name", "get_live_awareness_schedule");
@@ -981,6 +1018,9 @@ public final class GeminiLiveSession {
             functionDeclarations.put(awarenessStatusFunction);
             functionDeclarations.put(reminderFunction);
             functionDeclarations.put(cancelReminderFunction);
+            functionDeclarations.put(scheduleSearchFunction);
+            functionDeclarations.put(saveScheduleFunction);
+            functionDeclarations.put(deleteScheduleFunction);
 
             JSONObject tool = new JSONObject();
             tool.put("functionDeclarations", functionDeclarations);
@@ -1478,12 +1518,70 @@ public final class GeminiLiveSession {
                             continue;
                         }
 
-                        if ("cancel_user_reminder".equals(functionName)) {
-                            userReminderScheduler.cancel();
-                            synchronized (reminderLock) { pendingReminderMessage = null; }
+                        if ("search_user_schedule".equals(functionName)) {
+                            JSONObject args = call.optJSONObject("args");
                             JSONObject result = new JSONObject();
-                            result.put("status", "cancelled");
-                            result.put("message", "The active user reminder was cancelled.");
+                            try {
+                                String query = args == null ? "" : args.optString("query", "").trim();
+                                if (query.isEmpty()) throw new IllegalArgumentException("A schedule search query is required.");
+                                JSONArray combined = ReminderNotificationSystem.searchSaved(appContext, query);
+                                JSONArray schedules = scheduleStore.search(query);
+                                int reminderCount = combined.length();
+                                for (int i = 0; i < schedules.length(); i++) combined.put(schedules.getJSONObject(i));
+                                result.put("status", "ok");
+                                result.put("query", query);
+                                result.put("reminder_count", reminderCount);
+                                result.put("schedule_count", schedules.length());
+                                result.put("result_count", combined.length());
+                                result.put("results", combined);
+                            } catch (Exception error) {
+                                result.put("status", "error");
+                                result.put("message", error.getMessage() == null ? "Reminder and schedule search failed." : error.getMessage());
+                                result.put("results", new JSONArray());
+                            }
+                            sendPersonalFunctionResponse(callId, functionName, result);
+                            continue;
+                        }
+
+                        if ("save_user_schedule".equals(functionName)) {
+                            JSONObject args = call.optJSONObject("args");
+                            JSONObject result;
+                            try {
+                                if (args == null) throw new IllegalArgumentException("Schedule details are missing.");
+                                result = scheduleStore.save(args.optString("date_time", ""),
+                                    args.optString("title", ""), args.optString("details", ""));
+                            } catch (Exception error) {
+                                result = new JSONObject();
+                                result.put("status", "error");
+                                result.put("message", error.getMessage() == null ? "Could not save schedule." : error.getMessage());
+                            }
+                            sendPersonalFunctionResponse(callId, functionName, result);
+                            continue;
+                        }
+
+                        if ("delete_user_schedule".equals(functionName)) {
+                            JSONObject args = call.optJSONObject("args");
+                            JSONObject result;
+                            try {
+                                if (args == null) throw new IllegalArgumentException("A schedule_id is required.");
+                                result = scheduleStore.delete(args.optLong("schedule_id", 0L));
+                            } catch (Exception error) {
+                                result = new JSONObject();
+                                result.put("status", "error");
+                                result.put("message", error.getMessage() == null ? "Could not delete schedule." : error.getMessage());
+                            }
+                            sendPersonalFunctionResponse(callId, functionName, result);
+                            continue;
+                        }
+
+                        if ("cancel_user_reminder".equals(functionName)) {
+                            JSONObject args = call.optJSONObject("args");
+                            JSONObject result = new JSONObject();
+                            long reminderId = args == null ? 0L : args.optLong("reminder_id", 0L);
+                            boolean deleted = userReminderScheduler.cancel(reminderId);
+                            result.put("status", deleted ? "deleted" : "not_found");
+                            result.put("reminder_id", reminderId);
+                            result.put("message", deleted ? "Only the requested reminder was deleted." : "That saved reminder was not found.");
                             sendPersonalFunctionResponse(callId, functionName, result);
                             continue;
                         }

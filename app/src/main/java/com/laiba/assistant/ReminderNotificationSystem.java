@@ -36,6 +36,7 @@ public final class ReminderNotificationSystem {
     private static final String ACTION_SNOOZE = "com.laiba.assistant.REMINDER_SNOOZE";
     private static final String ACTION_SNOOZE_ALARM = "com.laiba.assistant.REMINDER_SNOOZE_ALARM";
     private static final String ACTION_DISMISS = "com.laiba.assistant.REMINDER_DISMISS";
+    private static final String ACTION_SPEAKER = "com.laiba.assistant.REMINDER_SPEAKER";
     private static final String EXTRA_ID = "reminder_id";
     private static final String EXTRA_MESSAGE = "reminder_message";
 
@@ -81,33 +82,6 @@ public final class ReminderNotificationSystem {
             " repeat=" + repeating + " delay=" + delaySeconds +
             " total=" + reminders.length());
         return true;
-    }
-
-    static void cancel(Context context) {
-        JSONArray reminders = loadReminders(context);
-        for (int i = 0; i < reminders.length(); i++) {
-            JSONObject item = reminders.optJSONObject(i);
-            if (item == null) continue;
-            long id = item.optLong("id", 0L);
-            cancelAlarm(context, ACTION_ALARM, id);
-            cancelScheduledNotification(context, id);
-            cancelReminderNotification(context, id);
-        }
-
-        JSONArray snoozes = loadSnoozes(context);
-        for (int i = 0; i < snoozes.length(); i++) {
-            JSONObject item = snoozes.optJSONObject(i);
-            if (item != null) cancelAlarm(context, ACTION_SNOOZE_ALARM,
-                item.optLong("id", 0L));
-        }
-
-        cancelLegacyAlarm(context, ACTION_ALARM, 7302);
-        cancelLegacyAlarm(context, ACTION_SNOOZE, 7303);
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().clear().commit();
-        NotificationManager manager = (NotificationManager)
-            context.getSystemService(Context.NOTIFICATION_SERVICE);
-        if (manager != null) manager.cancel(SERVICE_NOTIFICATION_ID);
-        context.stopService(new Intent(context, VoiceService.class));
     }
 
     private static JSONArray loadReminders(Context context) {
@@ -203,6 +177,7 @@ public final class ReminderNotificationSystem {
         if (ACTION_SNOOZE.equals(action)) value ^= 0x35A71;
         else if (ACTION_SNOOZE_ALARM.equals(action)) value ^= 0x62B43;
         else if (ACTION_DISMISS.equals(action)) value ^= 0x19C57;
+        else if (ACTION_SPEAKER.equals(action)) value ^= 0x4B821;
         return value & 0x7fffffff;
     }
 
@@ -321,6 +296,60 @@ public final class ReminderNotificationSystem {
         }
     }
 
+    static boolean deleteOne(Context context, long id) {
+        if (id <= 0L) return false;
+        JSONArray reminders = loadReminders(context);
+        JSONArray snoozes = loadSnoozes(context);
+        boolean found = findIndex(reminders, id) >= 0 || findIndex(snoozes, id) >= 0;
+        if (!found) return false;
+        cancelAlarm(context, ACTION_ALARM, id);
+        cancelAlarm(context, ACTION_SNOOZE_ALARM, id);
+        cancelScheduledNotification(context, id);
+        cancelReminderNotification(context, id);
+        removeById(reminders, id);
+        removeById(snoozes, id);
+        return saveArray(context, "reminders", reminders)
+            && saveArray(context, "snoozes", snoozes);
+    }
+
+    static JSONArray searchSaved(Context context, String query) {
+        JSONArray matches = new JSONArray();
+        if (query == null || query.trim().isEmpty()) return matches;
+        MemoryAnalyzer analyzer = new MemoryAnalyzer();
+        String specificQuery = query.toLowerCase(Locale.ROOT)
+            .replaceAll("(?iu)\\b(reminders?|schedules?|events?|appointments?|یاددہانی|یاددہانیاں|شیڈول)\\b", " ")
+            .trim();
+        boolean broadQuery = !analyzer.hasSearchTerms(specificQuery);
+        JSONArray[] groups = { loadReminders(context), loadSnoozes(context) };
+        for (int group = 0; group < groups.length; group++) {
+            JSONArray entries = groups[group];
+            for (int i = 0; i < entries.length(); i++) {
+                JSONObject item = entries.optJSONObject(i);
+                if (item == null) continue;
+                String message = item.optString("message", "").trim();
+                if (message.isEmpty()) continue;
+                long dueAt = item.optLong("due_at", 0L);
+                String dateText = dueAt > 0L
+                    ? new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault())
+                        .format(new java.util.Date(dueAt)) : "";
+                double score = broadQuery ? 1.0 : analyzer.score(query, message + " " + dateText);
+                if (score <= 0.0) continue;
+                JSONObject match = new JSONObject();
+                try {
+                    match.put("type", "reminder");
+                    match.put("id", item.optLong("id", 0L));
+                    match.put("message", message);
+                    match.put("due_at", dueAt);
+                    match.put("repeat", item.optBoolean("repeat", false));
+                    match.put("snoozed", group == 1);
+                    match.put("relevance", score);
+                    matches.put(match);
+                } catch (Exception ignored) { }
+            }
+        }
+        return matches;
+    }
+
     private static void fire(Context context, long id, boolean snoozed) {
         String message;
         if (snoozed) {
@@ -362,7 +391,7 @@ public final class ReminderNotificationSystem {
         Log.i(TAG, "REMINDER_FIRED id=" + id + " snoozed=" + snoozed);
         addHistory(context, id, message);
         showNotification(context, id, message, false);
-        startVoice(context, id, message);
+        // Silent by default; playback starts only from the Speaker action.
     }
 
     private static void addHistory(Context context, long id, String message) {
@@ -395,6 +424,10 @@ public final class ReminderNotificationSystem {
             .putExtra(EXTRA_ID, id);
         PendingIntent dismiss = PendingIntent.getBroadcast(
             context, requestCodeFor(id, ACTION_DISMISS), dismissIntent, flags);
+        Intent speakerIntent = new Intent(context, AlarmReceiver.class).setAction(ACTION_SPEAKER)
+            .putExtra(EXTRA_ID, id).putExtra(EXTRA_MESSAGE, message);
+        PendingIntent speaker = PendingIntent.getBroadcast(
+            context, requestCodeFor(id, ACTION_SPEAKER), speakerIntent, flags);
 
         Notification.Builder builder = Build.VERSION.SDK_INT >= 26
             ? new Notification.Builder(context, CHANNEL_ID)
@@ -413,6 +446,7 @@ public final class ReminderNotificationSystem {
             .setOngoing(false)
             .setAutoCancel(false)
             .setContentIntent(content)
+            .addAction(0, "Speaker", speaker)
             .addAction(0, "Snooze 5 min", snooze)
             .addAction(0, "Dismiss", dismiss);
         try {
@@ -450,7 +484,7 @@ public final class ReminderNotificationSystem {
         if (manager.getNotificationChannel(CHANNEL_ID) == null) {
             NotificationChannel channel = new NotificationChannel(
                 CHANNEL_ID, "Laiba Reminders", NotificationManager.IMPORTANCE_HIGH);
-            channel.setDescription("Voice alerts when a Laiba reminder is due.");
+            channel.setDescription("Silent reminder notifications with optional Speaker playback.");
             channel.setSound(null, null);
             channel.enableVibration(true);
             channel.setVibrationPattern(new long[]{0, 120, 80, 120});
@@ -512,6 +546,9 @@ public final class ReminderNotificationSystem {
                 fire(context, intent.getLongExtra(EXTRA_ID, 0L), true);
             } else if (ACTION_DISMISS.equals(action)) {
                 cancelReminderNotification(context, intent.getLongExtra(EXTRA_ID, 0L));
+            } else if (ACTION_SPEAKER.equals(action)) {
+                startVoice(context, intent.getLongExtra(EXTRA_ID, 0L),
+                    intent.getStringExtra(EXTRA_MESSAGE));
             }
         }
     }

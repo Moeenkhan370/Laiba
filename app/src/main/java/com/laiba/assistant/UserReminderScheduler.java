@@ -31,8 +31,8 @@ public final class UserReminderScheduler {
 
     public synchronized void onReady() { }
 
-    public void cancel() {
-        ReminderNotificationSystem.cancel(appContext);
+    public boolean cancel(long reminderId) {
+        return ReminderNotificationSystem.deleteOne(appContext, reminderId);
     }
 
     /** Disconnecting Live must not cancel the persisted OS alarm. */
