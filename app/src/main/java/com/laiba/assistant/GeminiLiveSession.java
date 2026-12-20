@@ -489,8 +489,8 @@ public final class GeminiLiveSession {
                 "Create the sentence naturally for the active mode; never use a fixed per-mode script. " +
                 "Invoke this function only after producing the spoken transition sentence. The app " +
                 "will wait for its audio playback to finish, then pause for one additional second " +
-                "before activating the requested mode. After the function response, continue using " +
-                "the returned mode_prompt. Never speak or quote the prompt itself."
+                "before activating the requested mode. After the function response, continue using the returned mode_prompt. " +
+                "Acknowledge the new mode once in its style, drop the previous mode habits, and never speak or quote the prompt itself."
             );
             modeFunction.put("behavior", "NON_BLOCKING");
 
