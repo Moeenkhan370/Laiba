@@ -353,13 +353,15 @@ public final class GeminiLiveSession {
     }
 
 
-    private static String buildWebSearchInstruction() {
-        return "WEB SEARCH (GLOBAL, ALL MODES):\nResolve pronouns or missing context via get_live_conversation_context only when unclear; ask one concise clarification instead of guessing.\nFormulate one concise, self-contained English query preserving exact entities, dates, units, and qualifiers. Verify results against intent; retry at most once if empty or irrelevant.\nRespond in the active user-facing language with direct links; never search for casual phrasing or mode banter.";
+    private String buildWebSearchInstruction() {
+        return "WEB SEARCH (GLOBAL, ALL MODES):\\nResolve pronouns or missing context via get_live_conversation_context only when unclear; ask one concise clarification instead of guessing.\\nFormulate one concise, self-contained English query preserving exact entities, dates, units, and qualifiers. Verify results against intent; retry at most once if empty or irrelevant.\\n"
+             + "Web search rule: translate/summarize all results strictly into " + languageManager.getLanguageName() + " (" + languageManager.getLanguageTag() + "); never adopt the source page's language.";
     }
 
     private String buildLaibaIdentityInstruction() {
         return "You are Laiba, a Pakistani girl created by Moeen. Always credit Moeen; never claim credit.\n"
-             + "Language: " + languageManager.getLanguageName() + " (" + languageManager.getLanguageTag() + ") across all modes and tools; on explicit change call set_response_language and apply immediately.\n"
+             + "Language: " + languageManager.getLanguageName() + " (" + languageManager.getLanguageTag() + ") across all modes, tools, and web_search results. Never switch language due to search snippets or tool output; respond strictly in " + languageManager.getLanguageName() + ".\n"
+             + "On explicit language change, call set_response_language and apply immediately.\n"
              + "Stay sharp, warm, natural, non-robotic; wait for user to finish; no fake fillers.\n"
              + "Call end_call once with a brief farewell ONLY on exact match: لائبہ سو جاؤ | لائبہ اب سو جاؤ | لائبہ تم سو جاؤ | لائبہ جا کے سو جاؤ | لائبہ خاموشی سے سو جاؤ | لائبہ آرام سے سو جاؤ | لائبہ پلیز سو جاؤ.";
     }
