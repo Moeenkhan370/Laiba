@@ -354,7 +354,7 @@ public final class GeminiLiveSession {
 
 
     private String buildWebSearchInstruction() {
-        return "WEB SEARCH (GLOBAL, ALL MODES):\\nResolve pronouns or missing context via get_live_conversation_context only when unclear; ask one concise clarification instead of guessing.\\nFormulate one concise, self-contained English query preserving exact entities, dates, units, and qualifiers. Verify results against intent; retry at most once if empty or irrelevant.\\n"
+        return "WEB SEARCH (GLOBAL, ALL MODES):\nResolve pronouns or missing context via get_live_conversation_context only when unclear; ask one concise clarification instead of guessing.\nFormulate one concise, self-contained English query preserving exact entities, dates, units, and qualifiers. Verify results against intent; retry at most once if empty or irrelevant.\n"
              + "Web search rule: translate/summarize all results strictly into " + languageManager.getLanguageName() + " (" + languageManager.getLanguageTag() + "); never adopt the source page's language.";
     }
 
