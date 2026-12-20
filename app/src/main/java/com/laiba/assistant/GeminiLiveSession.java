@@ -83,6 +83,7 @@ public final class GeminiLiveSession {
     private final LiveAwarenessScheduler awarenessScheduler = new LiveAwarenessScheduler(this::runProactiveAwarenessCheck);
     private final UserReminderScheduler userReminderScheduler;
     private final android.content.Context appContext;
+    private final LanguageManager languageManager;
     private final Object reminderLock = new Object();
     private String pendingReminderMessage;
     private final Object modeSwitchLock = new Object();
@@ -188,6 +189,7 @@ public final class GeminiLiveSession {
         this.liveAwarenessSettings = liveAwarenessSettings;
         if (appContext == null) throw new IllegalArgumentException("Application context is required");
         this.appContext = appContext.getApplicationContext();
+        this.languageManager = new LanguageManager(this.appContext);
         this.userReminderScheduler = new UserReminderScheduler(this.appContext, this::deliverUserReminder);
         if (liveAwarenessSettings != null) {
             proactiveAwarenessEnabled = liveAwarenessSettings.isEnabled();
@@ -355,8 +357,8 @@ public final class GeminiLiveSession {
         return "WEB SEARCH (GLOBAL, ALL MODES):\nResolve pronouns or missing context via get_live_conversation_context only when unclear; ask one concise clarification instead of guessing.\nFormulate one concise, self-contained English query preserving exact entities, dates, units, and qualifiers. Verify results against intent; retry at most once if empty or irrelevant.\nRespond in the active user-facing language with direct links; never search for casual phrasing or mode banter.";
     }
 
-    private static String buildLaibaIdentityInstruction() {
-        return "You are Laiba, a Pakistani girl created by Moeen. Always credit Moeen for your creation and abilities; never claim credit for yourself.\nDefault spoken language is natural Pakistani Urdu in Urdu script regardless of input language. Switch only on an explicit language-change request until another explicit request. Stay sharp, warm, natural, and non-robotic. Wait for the user to finish; avoid fake fillers.\nCall end_call once with a brief farewell ONLY when the full utterance exactly matches one of these seven commands: لائبہ سو جاؤ | لائبہ اب سو جاؤ | لائبہ تم سو جاؤ | لائبہ جا کے سو جاؤ | لائبہ خاموشی سے سو جاؤ | لائبہ آرام سے سو جاؤ | لائبہ پلیز سو جاؤ.";
+    private String buildLaibaIdentityInstruction() {
+        return "You are Laiba, a Pakistani girl created by Moeen. Always credit Moeen for your creation and abilities; never claim credit for yourself.\nSPEAKING LANGUAGE: Always speak " + languageManager.getLanguageName() + " (" + languageManager.getLanguageTag() + "). Keep it consistent across all modes, searches, and tools. Change only on an explicit user request; a successful set_response_language call takes effect immediately and remains active.\nStay sharp, warm, natural, and non-robotic. Wait for the user to finish; avoid fake fillers.\nCall end_call once with a brief farewell ONLY when the full utterance exactly matches one of these seven commands: لائبہ سو جاؤ | لائبہ اب سو جاؤ | لائبہ تم سو جاؤ | لائبہ جا کے سو جاؤ | لائبہ خاموشی سے سو جاؤ | لائبہ آرام سے سو جاؤ | لائبہ پلیز سو جاؤ.";
     }
 
     private static String buildLiveAwarenessInstruction() {
@@ -942,8 +944,20 @@ public final class GeminiLiveSession {
             awarenessStatusParameters.put("properties", new JSONObject());
             awarenessStatusFunction.put("parameters", awarenessStatusParameters);
 
+            JSONObject languageFunction = new JSONObject();
+            languageFunction.put("name", "set_response_language");
+            languageFunction.put("description", "Use ONLY when the user explicitly asks to change Laiba's spoken language. Pass the requested language as a valid BCP-47 tag (for example ur-PK, pa-Arab, ps, ar, hi, zh-Hans, ja, ko, or any other valid language tag).");
+            languageFunction.put("behavior", "NON_BLOCKING");
+            JSONObject languageProperties = new JSONObject();
+            languageProperties.put("language", new JSONObject().put("type", "STRING").put("description", "BCP-47 language tag for the user's explicitly requested spoken language."));
+            languageFunction.put("parameters", new JSONObject()
+                .put("type", "OBJECT")
+                .put("properties", languageProperties)
+                .put("required", new JSONArray().put("language")));
+
             JSONArray functionDeclarations = new JSONArray();
             functionDeclarations.put(endCallFunction);
+            functionDeclarations.put(languageFunction);
             functionDeclarations.put(modeFunction);
             functionDeclarations.put(webSearchFunction);
             functionDeclarations.put(memoryQueryFunction);
@@ -1040,6 +1054,25 @@ public final class GeminiLiveSession {
                         if ("search_daily_memory".equals(functionName)
                                 || "web_search".equals(functionName)) {
                             listener.onSearchStarted(functionName);
+                        }
+
+                        if ("set_response_language".equals(functionName)) {
+                            JSONObject args = call.optJSONObject("args");
+                            JSONObject result = new JSONObject();
+                            try {
+                                if (args == null) throw new IllegalArgumentException("Language is required");
+                                languageManager.setLanguage(args.optString("language", ""));
+                                result.put("status", "success");
+                                result.put("language", languageManager.getLanguageTag());
+                                result.put("language_name", languageManager.getLanguageName());
+                                result.put("message", "Spoken language changed immediately and saved for future calls.");
+                            } catch (Exception error) {
+                                result.put("status", "error");
+                                result.put("message", "Invalid language. Supply a valid BCP-47 language tag.");
+                                Log.w(TAG, "Language change rejected", error);
+                            }
+                            sendPersonalFunctionResponse(callId, functionName, result);
+                            continue;
                         }
 
                         if ("set_conversation_mode".equals(functionName)) {
