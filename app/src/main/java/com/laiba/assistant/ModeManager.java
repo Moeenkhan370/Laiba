@@ -184,9 +184,21 @@ public final class ModeManager {
      * contains both the requested mode and an explicit change command.
      * This deliberately fails closed when the transcript is unavailable.
      */
+    public synchronized void clearLatestUserUtterance() {
+        latestUserUtterance = "";
+    }
+
     public synchronized boolean consumeExplicitModeSwitchRequest(Mode target) {
+        return consumeExplicitModeSwitchRequest(target, "");
+    }
+
+    public synchronized boolean consumeExplicitModeSwitchRequest(
+            Mode target, String fallbackUtterance) {
         String utterance = latestUserUtterance;
         latestUserUtterance = "";
+        if (utterance.isEmpty() && fallbackUtterance != null) {
+            utterance = fallbackUtterance.trim();
+        }
 
         if (target == null || utterance.isEmpty()) {
             return false;
@@ -224,6 +236,17 @@ public final class ModeManager {
             return true;
         }
 
+        // Common Urdu, Hindi and Roman Urdu commands such as
+        // "اکڑو موڈ میں سوئچ کریں" and "mode mein switch kar do".
+        if (value.matches("(?s).*(?:موڈ|mode).{0,65}(?:سوئچ|تبدیل|بدل|چینج|switch|change|tabdeel|badal|change kar|switch kar).*")
+                || value.matches("(?s).*(?:سوئچ|تبدیل|بدل|چینج|switch|change|tabdeel|badal).{0,65}(?:موڈ|mode).*")
+                || value.matches("(?s).*(?:मोड|मूड).{0,45}(?:स्विच|चेंज|बदल|परिवर्तन).*")
+                || value.matches("(?s).*(?:स्विच|चेंज|बदल|परिवर्तन).{0,45}(?:मोड|मूड).*")
+                || value.matches("(?s).*\\b(?:mode|mood)\\b.{0,65}\\b(?:switch(?:\\s+kar)?(?:\\s+(?:do|dein|karo))?|change|tabdeel(?:\\s+kar)?(?:\\s+(?:do|dein|karo))?|badal(?:\\s+(?:do|dein))?).*")
+                || value.matches("(?s).*\\b(?:switch|change|tabdeel|badal)\\b.{0,65}\\b(?:mode|mood)\\b.*")) {
+            return true;
+        }
+
         // Additional common-language imperative forms.
         return value.matches("(?s).*\\b(?:cambia|cambiar|change|changer|wechsel|wechsle|değiştir|degistir)\\b.{0,65}\\b(?:modo|mode|modus|modu)\\b.*")
             || value.matches("(?s).*(?:غيّر|غير|بدّل|بدل).{0,35}(?:الوضع|النمط|وضع).*")
@@ -238,7 +261,7 @@ public final class ModeManager {
                     || text.contains("سنجیدہ موڈ") || text.contains("سنجیدہ");
             case AKADDU:
                 return text.matches("(?s).*\\b(?:akaddu|akkaddu|akadu)(?: mode)?\\b.*")
-                    || text.contains("اکڑو");
+                    || text.contains("اکڑو") || text.contains("अकड़ू");
             case COMEDY:
                 return text.matches("(?s).*\\b(?:comedy|comed(y)? mode|funny mode)\\b.*")
                     || text.contains("کامیڈی") || text.contains("مزاحیہ");

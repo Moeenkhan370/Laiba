@@ -92,6 +92,15 @@ public final class GeminiLiveSession {
     private Runnable modeSwitchTask;
     private volatile boolean audioPlaybackIdle = true;
 
+    // A Live turn must use one audio transport only. Some server responses
+    // can expose the same generated audio through both binary frames and
+    // JSON inlineData; forwarding both makes Laiba speak the same answer twice.
+    private static final int AUDIO_TRANSPORT_NONE = 0;
+    private static final int AUDIO_TRANSPORT_BINARY = 1;
+    private static final int AUDIO_TRANSPORT_JSON = 2;
+    private final Object audioTransportLock = new Object();
+    private int activeAudioTransport = AUDIO_TRANSPORT_NONE;
+
     private static final class PendingModeSwitch {
         final String callId;
         final String functionName;
@@ -300,7 +309,7 @@ public final class GeminiLiveSession {
                             + bytes.size());
 
                         if (ready && !disconnecting) {
-                            listener.onAudioResponse(bytes.toByteArray());
+                            forwardAudioResponse(bytes.toByteArray(), AUDIO_TRANSPORT_BINARY);
                         } else {
                             Log.w(TAG,
                                 "IGNORED_BINARY_AUDIO_BEFORE_SETUP_COMPLETE");
@@ -485,7 +494,7 @@ public final class GeminiLiveSession {
                 "description",
                 "Use ONLY when the user clearly requests changing Laiba's conversation mode. " +
                 "Supported modes: SERIOUS, AKADDU, COMEDY, GEN_Z_GIRLFRIEND, FRIENDS, NOSTALGIA. " +
-                "Translate the user's mode-switch request into Urdu or English and pass it to ModeManager. " +
+                "The app independently validates the latest actual user transcript; never invent a mode-switch request. " +
                 "A normal mode switch is temporary by default until a permanent mode is established. " +
                 "Set permanent=true when the user explicitly asks to make the mode permanent, " +
                 "keep it always, or retain it after app restart. Once a permanent mode is active, " +
@@ -522,7 +531,7 @@ public final class GeminiLiveSession {
 
             JSONObject requestProperty = new JSONObject();
             requestProperty.put("type", "STRING");
-            requestProperty.put("description", "Mode-switch request in Urdu or English.");
+            requestProperty.put("description", "Optional context only; the app validates the actual latest user transcript independently.");
 
             JSONObject permanentProperty = new JSONObject();
             permanentProperty.put("type", "BOOLEAN");
@@ -541,7 +550,7 @@ public final class GeminiLiveSession {
             modeParameters.put("properties", modeProperties);
             modeParameters.put(
                 "required",
-                new JSONArray().put("mode").put("request").put("permanent")
+                new JSONArray().put("mode").put("permanent")
             );
             modeFunction.put("parameters", modeParameters);
 
@@ -1048,6 +1057,26 @@ public final class GeminiLiveSession {
         }
     }
 
+    private void forwardAudioResponse(byte[] pcmData, int transport) {
+        if (pcmData == null || pcmData.length == 0) return;
+        synchronized (audioTransportLock) {
+            if (activeAudioTransport == AUDIO_TRANSPORT_NONE) {
+                activeAudioTransport = transport;
+            } else if (activeAudioTransport != transport) {
+                Log.w(TAG, "IGNORED_DUPLICATE_AUDIO_TRANSPORT=" + transport
+                    + " active=" + activeAudioTransport);
+                return;
+            }
+        }
+        listener.onAudioResponse(pcmData);
+    }
+
+    private void resetAudioTransportForNextTurn() {
+        synchronized (audioTransportLock) {
+            activeAudioTransport = AUDIO_TRANSPORT_NONE;
+        }
+    }
+
     private void handleServerMessage(String message) {
         try {
             JSONObject response = new JSONObject(message);
@@ -1137,17 +1166,8 @@ public final class GeminiLiveSession {
                                 ModeManager.Mode selectedMode =
                                     ModeManager.Mode.valueOf(requestedMode);
 
-                                String normalizedRequest = args.optString(
-                                    "request", ""
-                                ).trim();
-                                if (normalizedRequest.isEmpty()) {
-                                    throw new IllegalArgumentException(
-                                        "The mode-switch request is required"
-                                    );
-                                }
-                                modeManager.recordUserUtterance(normalizedRequest);
-
-                                if (!modeManager.consumeExplicitModeSwitchRequest(selectedMode)) {
+                                String requestContext = args.optString("request", "").trim();
+                                if (!modeManager.consumeExplicitModeSwitchRequest(selectedMode, requestContext)) {
                                     throw new IllegalArgumentException(
                                         "No explicit mode-switch command was found in the latest user utterance. Keep the current mode active."
                                     );
@@ -1796,6 +1816,16 @@ public final class GeminiLiveSession {
                 response.optJSONObject("serverContent");
 
             if (serverContent == null) {
+                // Gemini 3.8 can deliver transcription as standalone top-level
+                // server messages, independent of serverContent ordering.
+                JSONObject standaloneInput = response.optJSONObject("inputTranscription");
+                if (standaloneInput != null) {
+                    appendTranscription(standaloneInput, inputTranscriptBuffer, true);
+                }
+                JSONObject standaloneOutput = response.optJSONObject("outputTranscription");
+                if (standaloneOutput != null) {
+                    appendTranscription(standaloneOutput, outputTranscriptBuffer, false);
+                }
                 // toolCall / toolCallCancellation / usageMetadata etc.
                 return;
             }
@@ -1825,7 +1855,9 @@ public final class GeminiLiveSession {
             }
 
             // Preserve partial messages when an interruption occurs.
-            if (serverContent.optBoolean("interrupted", false)) {
+            boolean interruptedTurn = serverContent.optBoolean("interrupted", false);
+            if (interruptedTurn) {
+                resetAudioTransportForNextTurn();
                 modelTurnComplete = false;
                 proactiveCheckInFlight = false;
                 proactiveResponseActive = false;
@@ -1839,7 +1871,7 @@ public final class GeminiLiveSession {
             JSONObject modelTurn =
                 serverContent.optJSONObject("modelTurn");
 
-            if (modelTurn != null) {
+            if (modelTurn != null && !interruptedTurn) {
                 JSONArray parts = modelTurn.optJSONArray("parts");
 
                 if (parts != null) {
@@ -1857,7 +1889,7 @@ public final class GeminiLiveSession {
 
                         byte[] pcm = Base64.decode(data, Base64.DEFAULT);
                         if (pcm.length > 0) {
-                            listener.onAudioResponse(pcm);
+                            forwardAudioResponse(pcm, AUDIO_TRANSPORT_JSON);
                         }
                     }
                 }
@@ -1872,6 +1904,7 @@ public final class GeminiLiveSession {
                 }
 
                 Log.i(TAG, "SERVER_TURN_COMPLETE");
+                resetAudioTransportForNextTurn();
                 listener.onTurnComplete();
                 if (audioPlaybackIdle) {
                     awarenessScheduler.onReady();
@@ -1898,6 +1931,10 @@ public final class GeminiLiveSession {
             JSONObject transcription,
             StringBuilder buffer,
             boolean user) {
+
+        if (user && buffer.length() == 0 && modeManager != null) {
+            modeManager.clearLatestUserUtterance();
+        }
 
         String text = transcription.optString("text", "");
 
@@ -1976,6 +2013,7 @@ public final class GeminiLiveSession {
 
     /** User speech defers delivery while Gemini processes it; the clock keeps running. */
     public void onMicrophoneActivity() {
+        if (modeManager != null) modeManager.clearLatestUserUtterance();
         synchronized (awarenessLock) {
             if (modelTurnComplete && audioPlaybackIdle) {
                 modelTurnComplete = false;
