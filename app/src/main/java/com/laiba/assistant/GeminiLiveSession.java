@@ -494,6 +494,7 @@ public final class GeminiLiveSession {
                 "description",
                 "Use ONLY when the user clearly requests changing Laiba's conversation mode. " +
                 "Supported modes: SERIOUS, AKADDU, COMEDY, GEN_Z_GIRLFRIEND, FRIENDS, NOSTALGIA. " +
+                "Send the inquiry to the mode manager in Urdu only, regardless of the user's language. " +
                 "The app independently validates the latest actual user transcript; never invent a mode-switch request. " +
                 "A normal mode switch is temporary by default until a permanent mode is established. " +
                 "Set permanent=true when the user explicitly asks to make the mode permanent, " +
