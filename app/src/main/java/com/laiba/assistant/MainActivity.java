@@ -2268,7 +2268,7 @@ public class MainActivity extends Activity {
             p.setStrokeWidth(2.1f); p.setStrokeCap(Paint.Cap.ROUND);
             p.setStrokeJoin(Paint.Join.ROUND);
             c.drawRoundRect(new RectF(3.5f, 4f, 26.5f, 22f), 6f, 6f, p);
-            Path tail = new Path();
+            android.graphics.Path tail = new android.graphics.Path();
             tail.moveTo(9f, 21.5f); tail.lineTo(7f, 27f); tail.lineTo(15f, 22f);
             c.drawPath(tail, p);
             p.setStyle(Paint.Style.FILL);
@@ -2277,6 +2277,8 @@ public class MainActivity extends Activity {
             c.drawCircle(20f, 13f, 1.35f, p);
             c.restore();
         }
+        @Override public int getIntrinsicWidth() { return dp(30); }
+        @Override public int getIntrinsicHeight() { return dp(30); }
         @Override public void setAlpha(int a) { p.setAlpha(a); invalidateSelf(); }
         @Override public void setColorFilter(android.graphics.ColorFilter f) { p.setColorFilter(f); invalidateSelf(); }
         @Override public int getOpacity() { return android.graphics.PixelFormat.TRANSLUCENT; }
