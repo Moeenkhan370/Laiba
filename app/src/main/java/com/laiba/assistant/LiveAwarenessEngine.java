@@ -32,9 +32,9 @@ public final class LiveAwarenessEngine {
         String conversationContext = buildContext();
         if (personalFolderContext.isEmpty()) return conversationContext;
 
-        String header = "Saved Personal Folder context (persistent across calls; use only when relevant):\\n";
+        String header = "Saved Personal Folder context (persistent across calls; use only when relevant):\n";
         if (recentMessages.isEmpty()) return header + personalFolderContext;
-        return header + personalFolderContext + "\\n\\n" + conversationContext;
+        return header + personalFolderContext + "\n\n" + conversationContext;
     }
 
     public synchronized void record(String speaker, String text) {
