@@ -9,7 +9,6 @@ import com.laiba.assistant.modes.ComedyMode;
 import com.laiba.assistant.modes.GenZGirlfriendMode;
 import com.laiba.assistant.modes.FriendsMode;
 import com.laiba.assistant.modes.NostalgiaMode;
-import com.laiba.assistant.modes.LegalRightsAdvisorMode;
 
 /**
  * Manages Laiba conversation modes.
@@ -27,8 +26,7 @@ public final class ModeManager {
         COMEDY,
         GEN_Z_GIRLFRIEND,
         FRIENDS,
-        NOSTALGIA,
-        LEGAL_RIGHTS_ADVISOR
+        NOSTALGIA
     }
 
     private static final String PREFS_NAME =
@@ -163,9 +161,6 @@ public final class ModeManager {
             case NOSTALGIA:
                 return NostalgiaMode.getPrompt();
 
-            case LEGAL_RIGHTS_ADVISOR:
-                return LegalRightsAdvisorMode.getPrompt();
-
             default:
                 return GenZGirlfriendMode.getPrompt();
         }
@@ -256,11 +251,6 @@ public final class ModeManager {
             case NOSTALGIA:
                 return text.matches("(?s).*\\b(?:nostalgia|nostalgic mode)\\b.*")
                     || text.contains("یادوں والا موڈ") || text.contains("ناسٹیلجیا");
-            case LEGAL_RIGHTS_ADVISOR:
-                return text.matches("(?s).*\\b(?:legal(?: &| and)? rights advisor|legal advisor|rights advisor|legal mode)\\b.*")
-                    || text.contains("قانونی مشیر موڈ")
-                    || text.contains("قانونی موڈ")
-                    || text.contains("حقوق کے مشیر");
             default:
                 return false;
         }

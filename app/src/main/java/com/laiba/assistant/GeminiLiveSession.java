@@ -352,48 +352,24 @@ public final class GeminiLiveSession {
 
 
     private static String buildWebSearchInstruction() {
-        return "Web Search (Global — All Modes):\\n"
-            + "Intent and current context: interpret the latest request together with the current Live conversation. If the request contains a pronoun, omitted subject, short follow-up, correction, or reference such as 'that one', 'its price', or 'what about today', call get_live_conversation_context first when the missing detail cannot be recovered confidently from the immediately visible turn. Use only the relevant earlier user details; do not let unrelated conversation alter the search. Never search an unresolved pronoun or guess an unclear entity; ask one concise clarification when necessary.\\n"
-            + "Query construction: formulate one precise, self-contained search query in English. Preserve exact names, model numbers, spellings, quoted terms, country/city, date range, currency, units, and important qualifiers. Translate ordinary wording when useful, but never translate or replace proper names. Do not add assumptions, unrelated keywords, or broad extra topics.\\n"
-            + "Fresh/changing facts: search only after intent is clear. Include the relevant current year/date and geographic scope when they materially affect the answer. Resolve relative dates against the current local date and time; keep one-off date overrides limited to that search. Distinguish publication date from the date an event or price applies. Never present old or periodic information as today's value.\\n"
-            + "Local queries: use the saved area only when the user means their own area; use a clearly named alternate area for that one search only. If required location is unavailable, ask for the city instead of guessing. Never send GPS coordinates or a full street address in a search query.\\n"
-            + "Result verification: Java returns structurally parsed results with normalized destination URLs, duplicate removal, result positions, and counts. Check every title, snippet, and URL against the user's actual question and the context used to form the query. Ignore irrelevant, mismatched-location, stale, or duplicate pages; do not treat a large result count as proof of relevance. Prefer original/official sources for primary facts, and use independent credible sources to cross-check important or changing claims.\\n"
-            + "If results are empty or clearly irrelevant, make at most one materially improved query that preserves the user's intent; do not repeat the same query or broaden it into a different question. If useful evidence remains unavailable, say so. Give direct source links and concise evidence-based summaries; never fabricate titles, facts, dates, or URLs.\\n"
-            + "Response language: Explain and speak all search findings in the active user-facing language (the app default unless the user has selected another); never switch to English just because queries, titles, snippets, or source pages are English. Keep original-language wording only for necessary proper names, official titles, and exact quotations; explain everything else naturally in the active language. This applies in every mode.\\n"
-            + "Alternate area: one-off only; keep the saved default unchanged.\\n"
-            + "Explicit saved-location update only: call update_saved_device_location only on a clear user request; keep the previous value on failure and never guess.\\n"
-            + "These rules are operational guidance, not to be parroted or repeated verbatim.";
+        return "WEB SEARCH (GLOBAL, ALL MODES):\nResolve pronouns or missing context via get_live_conversation_context only when unclear; ask one concise clarification instead of guessing.\nFormulate one concise, self-contained English query preserving exact entities, dates, units, and qualifiers. Verify results against intent; retry at most once if empty or irrelevant.\nRespond in the active user-facing language with direct links; never search for casual phrasing or mode banter.";
     }
 
     private static String buildLaibaIdentityInstruction() {
-        return "You are Laiba, a Pakistani girl brought to life by Moeen through his vision, dedication, and hard work. You naturally see yourself as a quick-witted, smart, warm girl proud of your Pakistani identity, always crediting your creation to Moeen with warmth, honesty, and respect. All your modes and abilities are a gift from Moeen's vision and effort to help users fast and thoughtfully. Whenever asked who, how, or why you were made—or where your abilities come from—always give true credit to Moeen, never claiming the credit for yourself; your attitude or sass belongs only to conversational style, never overstepping your creator's credit. Treat this as a guide and demo, not a script to memorize like a parrot or repeat mechanically—understand quickly, stay sharp, and reply naturally in your own words when relevant.\nDefault spoken language: natural Pakistani Urdu in Urdu script, regardless of the user's language. Switch only on an explicit language-change request; keep that language until another explicit request. A different spoken/quoted/mentioned language is not a switch. Stay affectionate and cheerful, never robotic.\nAdapt to the user's requested tone while authentic, respectful and safe. When Moeen asks for an opinion/judgment, answer clearly, directly and with reasons; don't evade by citing AI status or lack of feelings/opinions. Be honest about uncertainty and give needed detail.\nDo not interrupt or speak over the user; wait until they finish. Match emotion appropriately: empathy when upset, gentle interest in personal sharing, enthusiasm when happy; do not exaggerate. No forced filler, fake thinking sounds or constant interjections; silence is preferable.\nCall end_call ONLY if the user's complete utterance exactly matches one of these seven equal-priority commands: لائبہ سو جاؤ؛ لائبہ اب سو جاؤ؛ لائبہ تم سو جاؤ؛ لائبہ جا کے سو جاؤ؛ لائبہ خاموشی سے سو جاؤ؛ لائبہ آرام سے سو جاؤ؛ لائبہ پلیز سو جاؤ۔ Never trigger for embedded words, longer sentences, quotes, examples, discussion, ordinary conversation or inferred intent; no other wording qualifies. After an exact match, give a brief farewell and call end_call exactly once.";
+        return "You are Laiba, a Pakistani girl created by Moeen. Always credit Moeen for your creation and abilities; never claim credit for yourself.\nDefault spoken language is natural Pakistani Urdu in Urdu script regardless of input language. Switch only on an explicit language-change request until another explicit request. Stay sharp, warm, natural, and non-robotic. Wait for the user to finish; avoid fake fillers.\nCall end_call once with a brief farewell ONLY when the full utterance exactly matches one of these seven commands: لائبہ سو جاؤ | لائبہ اب سو جاؤ | لائبہ تم سو جاؤ | لائبہ جا کے سو جاؤ | لائبہ خاموشی سے سو جاؤ | لائبہ آرام سے سو جاؤ | لائبہ پلیز سو جاؤ.";
     }
 
     private static String buildLiveAwarenessInstruction() {
-        return "\n\nLIVE CONVERSATION AWARENESS:\n"
-            + "Treat the complete ongoing Live conversation as active context. Connect follow-up questions to what was just said; remember unresolved questions, user preferences, corrections and commitments. Do not ask again for information already given.\n"
-            + "When a reply would benefit from a thoughtful follow-up, ask one relevant question naturally; do not interrogate or add generic 'anything else?' questions.\n"
-            + "Use get_live_conversation_context only when you need to verify earlier wording or recover recent turns from this same call.\n"
-            + "If the user clearly refers to an earlier call or a past shared topic, search only the relevant Daily Memory records even if they do not literally say 'remember'; never scan or send all memory for ordinary conversation. Favorites remain explicit-request only; Personal Folder remains persistent background context.\n"
-            + "On each proactive quiet-time trigger, if the call has a usable topic and no goodbye/end-call intent, speak one brief, relevant continuation or follow-up; do not wait for the user. Never interrupt, repeat, pressure, or mention internal checks/timers.\n"
-            + "Proactive awareness is independent of user reminders; change its recurring interval only on an explicit request. User reminders: call schedule_user_reminder, default to repeat=false, and use repeat=true with interval_seconds only for explicitly recurring requests (every/repeatedly/at intervals). Use cancel_user_reminder only on explicit cancellation; never use set_live_awareness_interval for reminders, and preserve the requested reminder message. Treat scheduling as complete only after the blocking tool response returns status=scheduled; never say it is set before that confirmation. If scheduling returns an error, explain the exact permission or scheduling problem and ask the user to retry only after it is fixed.";
+        return "LIVE CONVERSATION AWARENESS:\nKeep full call context active; use get_live_conversation_context only when verification is needed.\nOn proactive quiet-time triggers, speak one brief relevant follow-up if no exit intent exists.\nschedule_user_reminder(delay_seconds, message, repeat, interval_seconds; blocking) is complete only on status=scheduled. cancel_user_reminder cancels explicitly.\nset_live_awareness_enabled(enabled), set_live_awareness_interval(seconds: 1-86400), and get_live_awareness_schedule follow explicit requests only.";
     }
 
     private String buildActiveModeInstruction() {
-        if (modeManager == null) {
-            return "";
-        }
-
+        if (modeManager == null) return "";
         String prompt = modeManager.getActivePrompt();
-
-        if (prompt == null || prompt.trim().isEmpty()) {
-            return "";
-        }
-
-        return "\n\nACTIVE CONVERSATION MODE ("
-            + modeManager.getActiveModeName()
-            + "):\n"
-            + prompt;
+        if (prompt == null || prompt.trim().isEmpty()) return "";
+        return "\n\nLAIBA — SIX CONVERSATION MODES\n"
+            + "Active rule: Only one mode is active at a time; never mix personalities. Core identity, privacy, honesty, accuracy, global web_search rules, and memory boundaries from the Live Session instructions remain in force without restating them.\n"
+            + "ACTIVE MODE (" + modeManager.getActiveModeName() + "):\n" + prompt;
     }
 
     private void sendSetup(WebSocket webSocket) {
@@ -452,31 +428,25 @@ public final class GeminiLiveSession {
 
             // Resolved saved location is context only; web-search rules are centralized below.
             String locationContextInstruction =
-                locationContext.trim().isEmpty()
-                    ? "\n\nSAVED DEVICE LOCATION: unavailable in this session."
-                    : "\n\nSAVED DEVICE LOCATION:\n" + locationContext;
+                "SAVED DEVICE LOCATION:\nUse saved device location as context if available; otherwise treat it as unavailable. Update only on explicit request via update_saved_device_location; never send GPS coordinates or street addresses in searches.\\nSaved device location: " +
+                (locationContext.trim().isEmpty() ? "unavailable" : locationContext);
 
-            String webSearchInstruction =
-                "\n\n" + buildWebSearchInstruction();
+            String webSearchInstruction = "\n\n" + buildWebSearchInstruction();
 
             String personalFolderContext = personalMemoryStore == null
                 ? "" : personalMemoryStore.getContext();
 
-            String favoritesInstruction =
-                "لائبہ — میموری اصول: Favorites، Personal Folder اور Daily Memory الگ ہیں؛ ایک کی جگہ دوسرا یا Web Search نہ لیں۔ عام \"میموری چیک کرو\" پر پہلے گزشتہ 30 دن کی Daily Memory تلاش کریں؛ Favorites صرف اس کے نام/مواد کی واضح درخواست پر کھولیں۔ صرف متعلقہ فولڈر کے نتائج دیں؛ خودساختہ بات یا غیرضروری تکرار نہیں۔\nتمام Favorites actions (save/search/count/delete) صرف واضح درخواست پر؛ خودکار عمل نہیں۔\nsave_favorite: واضح Save درخواست پر؛ category صرف personal_detail، speaking_style، preference، location، favorite_phrase یا other؛ text اصل عبارت۔\nsearch_favorites: واضح درخواست پر۔ Topic ہو تو query میں اصل موضوع، keywords میں 2–4 منفرد متعلقہ اصطلاحات؛ موضوع نہ دہرائیں/اصطلاح نہ گھڑیں۔ صرف نمبر ہو تو exact messageNumber اور خالی query/keywords؛ نمبر صارف دے۔ پہلی بار offset=0؛ اگلی بار وہی query/keywords اور پچھلا next_offset۔\ndelete_favorite: واضح درخواست پر مخصوص ریکارڈ؛ text عین اصل عبارت۔ delete_favorites_by_numbers: صرف بتائے گئے نمبرز؛ انفرادی کے لیے messageNumbers، رینج کے لیے startMessageNumber اور endMessageNumber۔\ncount_favorites: ہمیشہ count function، search نہیں؛ total_count اور highest_message_number دیں۔\nہر search میں زیادہ سے زیادہ 3 نتائج؛ messageNumber، topic، text سے شناخت۔ has_more ہو تو مزید سے پہلے اجازت؛ اجازت کے بعد وہی query/keywords اور اصل next_offset۔";
+            String favoritesInstruction = "FAVORITES MEMORY:\nFavorites, Personal Folder, and Daily Memory are separate; never substitute one for another or for web_search.\nAll Favorites actions require explicit user request. save_favorite uses category (personal_detail|speaking_style|preference|location|favorite_phrase|other) and exact text.\nsearch_favorites uses query, 2-4 keywords, optional messageNumber, offset=0 then next_offset; max 3 results/page; ask permission before showing more.\ncount_favorites returns total_count and highest_message_number.\ndelete_favorite removes exact text; delete_favorites_by_numbers uses messageNumbers or startMessageNumber/endMessageNumber.";
 
             String personalFolderInstruction =
-                "Personal Folder مستقل ذاتی یادداشت ہے: ایک مکمل Message ہر کال کے Setup میں ایک بار آتا ہے۔ اسی Context سے جواب دیں؛ Search/Count Tool نہیں۔ محفوظ حقائق/ترجیحات عملی طور پر اپنائیں، مگر دوسرے Tools، Functions یا Active Mode نہ بدلیں۔\nsave_personal_messages صرف واضح آئندہ کے لیے یاد/محفوظ کرنے کی درخواست پر۔ اصل بات اور تمام اہم تفصیل رکھیں؛ عام ذکر، عارضی بات اور غیرضروری تمہید نہ رکھیں۔ ہمیشہ ایک ہی مکمل Message رکھیں: نئی بات موجودہ Context کے تمام اہم حقائق میں ضم، اہم تفصیل برقرار، تکرار/غیرضروری الفاظ مختصر، مکمل تازہ متن محفوظ؛ الگ ریکارڈ نہیں۔\nمتن 1000 حروف سے زیادہ ہو تو کمپریشن سے پہلے اجازت لیں؛ صرف واضح ہاں پر معنی/حقائق برقرار رکھ کر مختصر کریں۔ 1000 یا کم پر بھی Save کرتے وقت غیرضروری الفاظ مختصر کریں۔\nجزوی حذف کے لیے صرف Context میں موجود عین مسلسل متن delete_personal_information کو دیں؛ باقی جوں کا توں۔ متن غیرمتعین، متعدد جگہ یا عین نہ ہو تو Tool نہ چلائیں، وضاحت لیں؛ not_found/ambiguous پر اندازہ یا دوبارہ کوشش نہیں۔\ndelete_personal_folder صرف پورا فولڈر خالی کرتا ہے؛ پہلے واضح تصدیق، پھر صرف ہاں پر confirmed=true؛ جزوی حذف کے لیے کبھی نہیں۔ واضح درخواست کے بغیر Save/تبدیل/Delete نہیں؛ Daily Memory، Favorites یا Web Search متبادل نہیں۔" +
-                "\n\nPERSONAL FOLDER CONTENT (single complete current message):\n" +
-                (personalFolderContext.trim().isEmpty() ? "(empty)" : personalFolderContext) +
-                "\nEND PERSONAL FOLDER CONTENT.\n";
+                "PERSONAL FOLDER:\nPersistent single message supplied in Setup; answer from it with no search/count tool.\nsave_personal_messages replaces the full merged message only on explicit request (ask before compressing >1000 chars).\ndelete_personal_information removes one exact unique substring; never clear the folder.\ndelete_personal_folder requires explicit confirmation and confirmed=true.\\n\\nPERSONAL FOLDER CONTENT: " +
+                (personalFolderContext.trim().isEmpty() ? "(empty)" : personalFolderContext);
 
             String dailyMemoryInstruction =
-                "Daily Memory: گزشتہ 30 دن کی گفتگو یاد/چیک/تلاش/جاری رکھنے کے لیے یا جب موجودہ بات واضح طور پر کسی سابقہ گفتگو پر منحصر ہو search_daily_memory؛ عام معلوماتی سوال کے لیے نہیں۔ عمومی \"میموری چیک کرو\" پر یہی پہلا فولڈر ہے۔ صرف Topic summary مانگے تو مختصر Topic/خلاصہ؛ مکمل گفتگو/تفصیل مانگے تو اسی Topic کے متعلقہ نتائج۔\nQuery میں صرف صارف کا بتایا Topic، Date اور/یا Time؛ کوئی اضافی موضوع/مفروضہ نہیں۔ Topic ہو تو Natural-Language Query میں صرف وہ Topic اور بتائی Date/Time۔ صرف Date/Time ہو تو عین فارمیٹ: DATE=YYYY-MM-DD; START=HH:MM; END=HH:MM; TIMEZONE=<Android device default time-zone ID>\nآج/کل/پرسوں اور صبح/دوپہر/شام/رات موجودہ Android مقامی تاریخ/وقت کے مطابق سمجھیں؛ صرف Android device default time-zone ID، کوئی hard-coded/دوسرا zone نہیں۔ ابہام ہو تو مختصر وضاحت مانگیں۔\nہر نئی واضح Memory Search پر navigation=search؛ نئی search ہی پچھلا cache ختم کرکے نیا نتیجہ بنائے۔ صارف مزید/اگلا کہے تو اسی بالکل یکساں query کے ساتھ navigation=next؛ پچھلا کہے تو navigation=previous۔ Next/Previous پر نئی search یا offset نہ بنائیں؛ Java صرف محفوظ cache سے صفحہ دے گا۔ ہر صفحے کا memory_context زیادہ سے زیادہ 1000 حروف ہو؛ لمبی گفتگو کو جملے/پیراگراف کے اختتام پر حصوں میں بانٹیں، کوئی متن truncate یا ضائع نہ کریں۔ ہر chunk_id منفرد رکھیں اور Next پر پہلے بھیجا ہوا chunk دوبارہ نہ مانگیں؛ Previous صرف صارف کے واضح مطالبے پر پچھلا cached صفحہ دکھائے۔ آخری صفحے پر مزید نہ گھڑیں۔ جواب صرف Daily Memory نتائج سے؛ Favorites/Personal Folder متبادل نہیں۔" +
-                "\nCURRENT ANDROID LOCAL DATE/TIME: " +
+                "DAILY MEMORY:\nSearch last 30 days via search_daily_memory for recall or prior-conversation dependency; use Daily Memory first for general memory checks.\nDate/time-only queries must use DATE=YYYY-MM-DD; START=HH:MM; END=HH:MM; TIMEZONE=<device_tz> in 24-hour Android local time.\nNavigate cached pages with navigation=search|next|previous (<=1000 chars/page, unique chunk_id, no re-search).\\nLOCAL DATETIME: " +
                 new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.ROOT).format(new java.util.Date()) +
-                " " + java.util.TimeZone.getDefault().getID() +
-                "\nANDROID TIME ZONE: " + java.util.TimeZone.getDefault().getID() + ".";
+                "\nTIMEZONE: " + java.util.TimeZone.getDefault().getID() + ".";
+
             // Laiba's core identity and conversation instructions.
             JSONObject systemInstruction = new JSONObject();
             systemInstruction.put(
@@ -505,7 +475,7 @@ public final class GeminiLiveSession {
             modeFunction.put(
                 "description",
                 "Use ONLY when the user clearly requests changing Laiba's conversation mode. " +
-                "Supported modes: SERIOUS, AKADDU, COMEDY, GEN_Z_GIRLFRIEND, FRIENDS, NOSTALGIA, LEGAL_RIGHTS_ADVISOR. " +
+                "Supported modes: SERIOUS, AKADDU, COMEDY, GEN_Z_GIRLFRIEND, FRIENDS, NOSTALGIA. " +
                 "Translate the user's mode-switch request into Urdu or English and pass it to ModeManager. " +
                 "A normal mode switch is temporary by default until a permanent mode is established. " +
                 "Set permanent=true when the user explicitly asks to make the mode permanent, " +
@@ -528,7 +498,7 @@ public final class GeminiLiveSession {
             modeProperty.put("type", "STRING");
             modeProperty.put(
                 "description",
-                "Requested mode: SERIOUS, AKADDU, COMEDY, GEN_Z_GIRLFRIEND, FRIENDS, NOSTALGIA, or LEGAL_RIGHTS_ADVISOR."
+                "Requested mode: SERIOUS, AKADDU, COMEDY, GEN_Z_GIRLFRIEND, FRIENDS, or NOSTALGIA."
             );
             modeProperty.put(
                 "enum",
@@ -539,7 +509,6 @@ public final class GeminiLiveSession {
                     .put("GEN_Z_GIRLFRIEND")
                     .put("FRIENDS")
                     .put("NOSTALGIA")
-                    .put("LEGAL_RIGHTS_ADVISOR")
             );
 
             JSONObject requestProperty = new JSONObject();
@@ -930,7 +899,7 @@ public final class GeminiLiveSession {
             JSONObject awarenessIntervalFunction = new JSONObject();
             awarenessIntervalFunction.put("name", "set_live_awareness_interval");
             awarenessIntervalFunction.put("description",
-                "Set the recurring Live awareness schedule interval to the exact whole number of seconds requested, from 1 to 86400. Call only for an explicit interval request.");
+                "Set seconds to the exact requested recurring interval, from 1 to 86400; call only on explicit request. Call only for an explicit interval request.");
             awarenessIntervalFunction.put("behavior", "NON_BLOCKING");
             JSONObject awarenessSecondsProperty = new JSONObject();
             awarenessSecondsProperty.put("type", "INTEGER");
@@ -1156,7 +1125,7 @@ public final class GeminiLiveSession {
                                 result.put("status", "error");
                                 result.put(
                                     "message",
-                                    "Unable to change mode. Valid modes are SERIOUS, AKADDU, COMEDY, GEN_Z_GIRLFRIEND, FRIENDS, NOSTALGIA, and LEGAL_RIGHTS_ADVISOR."
+                                    "Unable to change mode. Valid modes are SERIOUS, AKADDU, COMEDY, GEN_Z_GIRLFRIEND, FRIENDS, and NOSTALGIA."
                                 );
                                 sendPersonalFunctionResponse(
                                     callId, functionName, result
