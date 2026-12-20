@@ -451,14 +451,7 @@ public final class GeminiLiveSession {
 
             String webSearchInstruction = "\n\n" + buildWebSearchInstruction();
 
-            String personalFolderContext = personalMemoryStore == null
-                ? "" : personalMemoryStore.getContext();
-
             String favoritesInstruction = "FAVORITES MEMORY:\nFavorites, Personal Folder, and Daily Memory are separate; never substitute one for another or for web_search.\nAll Favorites actions require explicit user request. save_favorite uses category (personal_detail|speaking_style|preference|location|favorite_phrase|other) and exact text.\nsearch_favorites uses query, 2-4 keywords, optional messageNumber, offset=0 then next_offset; max 3 results/page; ask permission before showing more.\ncount_favorites returns total_count and highest_message_number.\ndelete_favorite removes exact text; delete_favorites_by_numbers uses messageNumbers or startMessageNumber/endMessageNumber.";
-
-            String personalFolderInstruction =
-                "PERSONAL FOLDER:\nPersistent single message supplied in Setup; answer from it with no search/count tool.\nsave_personal_messages replaces the full merged message only on explicit request (ask before compressing >1000 chars).\ndelete_personal_information removes one exact unique substring; never clear the folder.\ndelete_personal_folder requires explicit confirmation and confirmed=true.\n\nPERSONAL FOLDER CONTENT: " +
-                (personalFolderContext.trim().isEmpty() ? "(empty)" : personalFolderContext);
 
             String dailyMemoryInstruction =
                 "DAILY MEMORY:\nSearch last 30 days via search_daily_memory for recall or prior-conversation dependency; use Daily Memory first for general memory checks.\nDate/time-only queries must use DATE=YYYY-MM-DD; START=HH:MM; END=HH:MM; TIMEZONE=<device_tz> in 24-hour Android local time.\nNavigate cached pages with navigation=search|next|previous (<=1000 chars/page, unique chunk_id, no re-search).\nLOCAL DATETIME: " +
@@ -472,7 +465,7 @@ public final class GeminiLiveSession {
                 new JSONArray().put(
                     new JSONObject().put(
                         "text",
-                        buildLaibaIdentityInstruction() + locationContextInstruction + webSearchInstruction + favoritesInstruction + personalFolderInstruction + dailyMemoryInstruction + buildLiveAwarenessInstruction() + buildActiveModeInstruction()
+                        buildLaibaIdentityInstruction() + locationContextInstruction + webSearchInstruction + favoritesInstruction + dailyMemoryInstruction + buildLiveAwarenessInstruction() + buildActiveModeInstruction()
                     )
                 )
             );
@@ -892,7 +885,7 @@ public final class GeminiLiveSession {
             JSONObject liveContextFunction = new JSONObject();
             liveContextFunction.put("name", "get_live_conversation_context");
             liveContextFunction.put("description",
-                "Return a compact transcript of recent user and Laiba utterances from this current Live call. Use only when earlier wording or recent same-call context needs verification; do not call on every turn.");
+                "Return recent user and Laiba utterances from this Live call together with the persistent Personal Folder context. Use only when earlier wording, same-call context, or relevant saved personal information needs verification; do not call on every turn.");
             liveContextFunction.put("behavior", "NON_BLOCKING");
             JSONObject liveContextParameters = new JSONObject();
             liveContextParameters.put("type", "OBJECT");
@@ -1095,6 +1088,9 @@ public final class GeminiLiveSession {
 
             if (response.has("setupComplete")) {
                 ready = true;
+                liveAwarenessEngine.setPersonalFolderContext(
+                    personalMemoryStore == null ? "" : personalMemoryStore.getContext()
+                );
 
                 Runnable timeoutTask = setupTimeoutTask;
                 if (timeoutTask != null) {
@@ -1457,6 +1453,11 @@ public final class GeminiLiveSession {
                                     throw new IllegalArgumentException("A Personal Folder message is required");
                                 }
                                 result = personalMemoryStore.saveMessage(personalMessageText);
+                                if ("saved".equals(result.optString("status"))) {
+                                    liveAwarenessEngine.setPersonalFolderContext(
+                                        personalMemoryStore.getContext()
+                                    );
+                                }
                             } catch (Exception error) {
                                 Log.e(TAG, "Personal Folder save failed", error);
                                 result = new JSONObject();
@@ -1476,6 +1477,11 @@ public final class GeminiLiveSession {
                                 }
                                 String target = args.optString("target", "").trim();
                                 result = personalMemoryStore.deleteMessagePart(target);
+                                if ("deleted".equals(result.optString("status"))) {
+                                    liveAwarenessEngine.setPersonalFolderContext(
+                                        personalMemoryStore.getContext()
+                                    );
+                                }
                             } catch (Exception error) {
                                 Log.e(TAG, "Personal Folder part deletion failed", error);
                                 result = new JSONObject();
@@ -1499,6 +1505,9 @@ public final class GeminiLiveSession {
                                     result.put("message", "The entire Personal Folder was not deleted. Ask the user for explicit confirmation first.");
                                 } else {
                                     result = personalMemoryStore.deleteAllPersonalData();
+                                    liveAwarenessEngine.setPersonalFolderContext(
+                                        personalMemoryStore.getContext()
+                                    );
                                 }
                             } catch (Exception error) {
                                 Log.e(TAG, "Personal Folder deletion failed", error);
@@ -1677,8 +1686,10 @@ public final class GeminiLiveSession {
 
                         if ("get_live_conversation_context".equals(functionName)) {
                             JSONObject result = new JSONObject();
-                            String context = liveAwarenessEngine.buildContext();
-                            result.put("status", liveAwarenessEngine.hasMessages() ? "ok" : "empty");
+                            String context = liveAwarenessEngine.buildContextWithPersonalFolder();
+                            result.put("status",
+                                liveAwarenessEngine.hasMessages() ||
+                                liveAwarenessEngine.hasPersonalFolderContext() ? "ok" : "empty");
                             result.put("context", context);
                             sendPersonalFunctionResponse(callId, functionName, result);
                             continue;

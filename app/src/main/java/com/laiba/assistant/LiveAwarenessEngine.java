@@ -12,6 +12,30 @@ public final class LiveAwarenessEngine {
     private static final int MAX_CONTEXT_CHARS = 4500;
     private final Deque<String> recentMessages = new ArrayDeque<>();
     private int storedChars;
+    private String personalFolderContext = "";
+
+    /** Refreshes persistent Personal Folder data owned by Context Awareness. */
+    public synchronized void setPersonalFolderContext(String context) {
+        personalFolderContext = context == null ? "" : context.trim();
+    }
+
+    public synchronized boolean hasPersonalFolderContext() {
+        return !personalFolderContext.isEmpty();
+    }
+
+    /**
+     * Returns saved Personal Folder data only when Context Awareness is
+     * explicitly queried. Proactive awareness continues using buildContext()
+     * and therefore never preloads this persistent data.
+     */
+    public synchronized String buildContextWithPersonalFolder() {
+        String conversationContext = buildContext();
+        if (personalFolderContext.isEmpty()) return conversationContext;
+
+        String header = "Saved Personal Folder context (persistent across calls; use only when relevant):\\n";
+        if (recentMessages.isEmpty()) return header + personalFolderContext;
+        return header + personalFolderContext + "\\n\\n" + conversationContext;
+    }
 
     public synchronized void record(String speaker, String text) {
         if (speaker == null || text == null || text.trim().isEmpty()) return;
