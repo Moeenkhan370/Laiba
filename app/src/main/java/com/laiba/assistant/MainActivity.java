@@ -111,8 +111,10 @@ public class MainActivity extends Activity {
     private boolean endCallCheckScheduled;
 
     private TextView muteButton;
-    private TextView chatToggleButton;
+    private FrameLayout chatToggleButton;
     private FrameLayout chatBoardOverlay;
+    private String liveDraftSpeaker = "";
+    private String liveDraftText = "";
     private LinearLayout chatMessagesContainer;
     private ScrollView chatScrollView;
     private boolean chatBoardOpen;
@@ -1334,14 +1336,17 @@ public class MainActivity extends Activity {
         controls.addView(leftControlGap,
             new LinearLayout.LayoutParams(dp(13), 1));
 
-        chatToggleButton = new TextView(this);
-        chatToggleButton.setGravity(Gravity.CENTER);
+        chatToggleButton = new FrameLayout(this);
         chatToggleButton.setBackground(createPremiumChatButtonBackground());
         chatToggleButton.setElevation(dp(14));
         chatToggleButton.setContentDescription("Open Laiba chat");
-        ChatButtonIcon chatIcon = new ChatButtonIcon();
-        chatIcon.setBounds(0, 0, dp(30), dp(30));
-        chatToggleButton.setCompoundDrawables(null, chatIcon, null, null);
+        chatToggleButton.setClickable(true);
+        chatToggleButton.setFocusable(true);
+        android.widget.ImageView chatIconView = new android.widget.ImageView(this);
+        chatIconView.setImageDrawable(new ChatButtonIcon());
+        chatIconView.setScaleType(android.widget.ImageView.ScaleType.CENTER_INSIDE);
+        chatToggleButton.addView(chatIconView,
+            new FrameLayout.LayoutParams(dp(30), dp(30), Gravity.CENTER));
         controls.addView(chatToggleButton,
             new LinearLayout.LayoutParams(dp(64), dp(64)));
         chatToggleButton.setOnClickListener(v -> toggleChatBoard());
@@ -2092,10 +2097,18 @@ public class MainActivity extends Activity {
                 }
 
                 @Override
+                public void onUserTranscriptionPartial(String text) {
+                    updateLiveTranscript("USER", text);
+                }
+
+                @Override
+                public void onLaibaTranscriptionPartial(String text) {
+                    updateLiveTranscript("LAIBA", text);
+                }
+
+                @Override
                 public void onUserTranscription(String text) {
-                    if (modeManager != null) {
-                        modeManager.recordUserUtterance(text);
-                    }
+                    if (modeManager != null) modeManager.recordUserUtterance(text);
                     addConversationTranscript("USER", text);
                 }
 
@@ -2350,11 +2363,31 @@ public class MainActivity extends Activity {
             copy = new java.util.ArrayList<>(conversationTranscript);
         }
         for (ConversationTranscriptEntry e : copy) addTranscriptMessageView(e);
+        if (!liveDraftText.isEmpty()) {
+            addTranscriptMessageView(new ConversationTranscriptEntry(liveDraftSpeaker, liveDraftText));
+        }
+    }
+
+    private void updateLiveTranscript(String speaker, String cumulativeText) {
+        if (cumulativeText == null || cumulativeText.isEmpty()) return;
+        runOnUiThread(() -> {
+            liveDraftSpeaker = speaker;
+            liveDraftText = cumulativeText;
+            if (chatBoardOpen && chatMessagesContainer != null) {
+                renderConversationTranscript();
+                scrollChatToLatest();
+            }
+        });
     }
 
     private void appendTranscriptToChat(ConversationTranscriptEntry e) {
+        if (e == null) return;
+        if (e.speaker.equals(liveDraftSpeaker)) {
+            liveDraftSpeaker = "";
+            liveDraftText = "";
+        }
         if (!chatBoardOpen || chatMessagesContainer == null) return;
-        addTranscriptMessageView(e);
+        renderConversationTranscript();
         scrollChatToLatest();
     }
 

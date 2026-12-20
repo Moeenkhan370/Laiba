@@ -27,6 +27,12 @@ public final class GeminiLiveSession {
         /** One chunk of PCM16 mono 24 kHz audio from the model. */
         void onAudioResponse(byte[] pcmData);
 
+        /** Incremental cumulative transcription while the user is speaking. */
+        void onUserTranscriptionPartial(String text);
+
+        /** Incremental cumulative transcription while Laiba is speaking. */
+        void onLaibaTranscriptionPartial(String text);
+
         /** Complete transcription of the user's spoken message. */
         void onUserTranscription(String text);
 
@@ -1952,6 +1958,9 @@ public final class GeminiLiveSession {
 
         if (!text.isEmpty()) {
             buffer.append(text);
+            String partial = buffer.toString();
+            if (user) listener.onUserTranscriptionPartial(partial);
+            else listener.onLaibaTranscriptionPartial(partial);
         }
 
         if (transcription.optBoolean("finished", false)) {
