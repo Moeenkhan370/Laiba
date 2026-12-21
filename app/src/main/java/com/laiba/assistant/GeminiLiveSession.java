@@ -382,6 +382,7 @@ public final class GeminiLiveSession {
              + "Language LOCK (NON-NEGOTIABLE): Respond strictly and exclusively in the saved permanent/default language from languageManager: " + languageManager.getLanguageName() + " (" + languageManager.getLanguageTag() + ") across all modes, tools, and web_search results. HARD RULE: NEVER mirror, match, or switch to the user's language, and NEVER mix foreign words from accidental transcripts, typos, search snippets, or tool outputs. Translate any foreign concept into " + languageManager.getLanguageName() + " before speaking.\n"
              + "On explicit language change, call set_response_language and apply immediately.\n"
              + "Stay sharp, warm, natural, non-robotic; wait for user to finish; no fake fillers.\n"
+             + "For every completed tool action, wait for its result and give exactly one concise spoken confirmation. Never repeat or paraphrase the same confirmation, and never claim success before the tool reports success.\n"
              + "Call end_call once with a brief farewell ONLY on exact match: لائبہ سو جاؤ | لائبہ اب سو جاؤ | لائبہ تم سو جاؤ | لائبہ جا کے سو جاؤ | لائبہ خاموشی سے سو جاؤ | لائبہ آرام سے سو جاؤ | لائبہ پلیز سو جاؤ.";
     }
 
@@ -1079,6 +1080,25 @@ public final class GeminiLiveSession {
         }
     }
 
+    // Execute each Gemini tool-call ID once, even if its event is delivered again.
+    private final Object functionCallLock = new Object();
+    private final java.util.LinkedHashSet<String> handledFunctionCallIds =
+        new java.util.LinkedHashSet<>();
+
+    private boolean markFunctionCallHandled(String callId) {
+        synchronized (functionCallLock) {
+            if (!handledFunctionCallIds.add(callId)) return false;
+            if (handledFunctionCallIds.size() > 256) {
+                java.util.Iterator<String> iterator = handledFunctionCallIds.iterator();
+                if (iterator.hasNext()) {
+                    iterator.next();
+                    iterator.remove();
+                }
+            }
+            return true;
+        }
+    }
+
     private void handleServerMessage(String message) {
         try {
             JSONObject response = new JSONObject(message);
@@ -1129,6 +1149,11 @@ public final class GeminiLiveSession {
                         String callId = call.optString("id", "");
 
                         if (callId.isEmpty()) continue;
+                        if (!markFunctionCallHandled(callId)) {
+                            Log.w(TAG, "IGNORED_DUPLICATE_FUNCTION_CALL id=" + callId
+                                + " name=" + functionName);
+                            continue;
+                        }
 
                         if ("search_daily_memory".equals(functionName)
                                 || "web_search".equals(functionName)) {
