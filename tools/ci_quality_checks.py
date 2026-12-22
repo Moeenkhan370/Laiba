@@ -55,7 +55,7 @@ class LaibaQualityGates(unittest.TestCase):
     # 03 — JVM unit tests actually ran
     def test_03_unit_tests_ran(self):
         self.assertTrue(TEST_REPORTS.is_dir(), "Gradle unit-test report missing")
-        self.assertGreaterEqual(len(junit_cases()), 4, "Expected at least four executed unit tests")
+        self.assertGreaterEqual(len(junit_cases()), 25, "Expected at least 25 executed JVM unit tests")
 
     # 04 — integrated build and Android lint completed
     def test_04_integration_build_and_lint(self):
@@ -199,7 +199,7 @@ class LaibaQualityGates(unittest.TestCase):
     def test_21_test_coverage_readiness(self):
         test_sources = list(TEST_DIR.rglob("*Test.java"))
         self.assertTrue(test_sources, "No test source files")
-        self.assertGreaterEqual(len(junit_cases()), 4)
+        self.assertGreaterEqual(len(junit_cases()), 25)
         # This gate verifies executed test coverage infrastructure, not a percentage threshold.
 
     # 22 — APK package integrity
@@ -221,6 +221,100 @@ class LaibaQualityGates(unittest.TestCase):
         self.assertLessEqual(values["minSdk"], values["targetSdk"])
         self.assertLessEqual(values["targetSdk"], values["compileSdk"])
 
+
+
+    # 24 — executable test-suite breadth, not source-marker counts
+    def test_24_executable_test_suite_breadth(self):
+        sources = list(TEST_DIR.rglob("*Test.java"))
+        self.assertGreaterEqual(len(sources), 4, "Expected scanner, analyzer, record and context-builder tests")
+        self.assertGreaterEqual(len(junit_cases()), 25, "Expected at least 25 executed JVM tests")
+
+    # 25 — real Android emulator smoke test is part of CI
+    def test_25_emulator_smoke_test_is_wired(self):
+        instrumentation = ROOT / "app/src/androidTest/java/com/laiba/assistant/MainActivitySmokeTest.java"
+        workflow = read(WORKFLOW)
+        self.assertTrue(instrumentation.is_file(), "Android launch smoke test missing")
+        self.assertIn("connectedDebugAndroidTest", workflow)
+        self.assertIn("android-emulator-runner", workflow)
+
+    # 26 — source test and instrumentation runner configuration
+    def test_26_test_runner_configuration(self):
+        gradle = read(APP_GRADLE)
+        self.assertIn("AndroidJUnitRunner", gradle)
+        self.assertIn("androidx.test:runner", gradle)
+        self.assertIn("androidx.test.ext:junit", gradle)
+
+    # 27 — workflow executes all required quality stages
+    def test_27_ci_stages_are_fail_closed(self):
+        workflow = read(WORKFLOW)
+        for marker in ("testDebugUnitTest", "lintDebug", "assembleDebug",
+                       "connectedDebugAndroidTest", "codeql-action/analyze@v4",
+                       "if-no-files-found: error"):
+            self.assertIn(marker, workflow, f"Required CI stage missing: {marker}")
+
+    # 28 — source and manifest are valid UTF-8/XML
+    def test_28_all_java_sources_are_readable(self):
+        for path in JAVA.rglob("*.java"):
+            source = read(path)
+            self.assertTrue(source.strip(), f"Empty Java source: {path}")
+        ET.parse(MANIFEST)
+
+    # 29 — manifest exposes only the launcher activity
+    def test_29_exported_components_are_minimized(self):
+        root = ET.parse(MANIFEST).getroot()
+        exported = []
+        for element in root.find("application"):
+            if element.tag in ("activity", "service", "receiver", "provider"):
+                if element.attrib.get(ANDROID + "exported") == "true":
+                    exported.append(element.attrib.get(ANDROID + "name", element.tag))
+        self.assertEqual([".MainActivity"], exported)
+
+    # 30 — private background receivers and services remain non-exported
+    def test_30_background_components_are_private(self):
+        root = ET.parse(MANIFEST).getroot()
+        for element in root.find("application"):
+            if element.tag in ("service", "receiver"):
+                self.assertEqual("false", element.attrib.get(ANDROID + "exported"))
+
+    # 31 — debug workflow never requires release signing secrets
+    def test_31_debug_ci_does_not_require_signing_secrets(self):
+        workflow = read(WORKFLOW)
+        self.assertNotIn("LAIBA_STORE_PASSWORD", workflow)
+        self.assertNotIn("LAIBA_KEY_PASSWORD", workflow)
+        self.assertIn("assembleDebug", workflow)
+
+    # 32 — only one user-facing build artifact is uploaded
+    def test_32_single_debug_artifact_policy(self):
+        workflow = read(WORKFLOW)
+        self.assertEqual(1, workflow.count("uses: actions/upload-artifact@v4"))
+        self.assertIn("name: Laiba-debug-testing-apk", workflow)
+        self.assertNotIn("test-reports", workflow.lower())
+
+    # 33 — dependency declarations remain version-pinned
+    def test_33_all_direct_dependencies_are_pinned(self):
+        source = read(APP_GRADLE)
+        for declaration in re.findall(r"(?:implementation|testImplementation|androidTestImplementation)\s+'[^']+'", source):
+            self.assertRegex(declaration, r":\d+\.\d+")
+            self.assertNotRegex(declaration, r":(?:\+|latest\.)")
+
+    # 34 — dependency vulnerability and secret scanning is part of push CI
+    def test_34_dependency_and_secret_scan_is_wired(self):
+        gradle = read(APP_GRADLE)
+        workflow = read(WORKFLOW)
+        self.assertIn("lockAllConfigurations()", gradle)
+        self.assertIn("--write-locks", workflow)
+        self.assertIn("aquasecurity/trivy-action", workflow)
+        self.assertIn("scanners: vuln,secret,misconfig", workflow)
+        self.assertIn("severity: CRITICAL,HIGH", workflow)
+        self.assertIn("exit-code: '1'", workflow)
+
+    # 35 — CodeQL SARIF findings are evaluated as a blocking CI gate
+    def test_35_codeql_findings_are_blocking(self):
+        workflow = read(WORKFLOW)
+        checker = ROOT / "tools/check_sarif.py"
+        self.assertTrue(checker.is_file(), "CodeQL SARIF threshold checker missing")
+        self.assertIn("output: sarif-results", workflow)
+        self.assertIn("python tools/check_sarif.py sarif-results", workflow)
 
 if __name__ == "__main__":
     suite = unittest.defaultTestLoader.loadTestsFromTestCase(LaibaQualityGates)

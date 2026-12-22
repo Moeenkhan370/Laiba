@@ -19,9 +19,9 @@ concurrency:
 
 jobs:
   quality-and-debug-apk:
-    name: CodeQL Bug Analysis + 23 Quality Gates + Debug APK
+    name: CodeQL + JVM Tests + Android Emulator Smoke Test + 23 Quality Gates + Debug APK
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 60
 
     steps:
       - name: Checkout active branch
@@ -55,10 +55,40 @@ jobs:
           build-mode: manual
           queries: security-and-quality
 
-      - name: Run Android unit tests, lint and debug build
+      - name: Resolve and lock application and test dependencies
+        run: |
+          gradle dependencies --configuration debugRuntimeClasspath --write-locks
+          gradle dependencies --configuration testDebugRuntimeClasspath --write-locks
+          gradle dependencies --configuration debugAndroidTestRuntimeClasspath --write-locks
+
+      - name: Run Android JVM unit tests, lint and debug build
         run: gradle testDebugUnitTest lintDebug assembleDebug --stacktrace
 
-      - name: Run 23 automated quality gates
+      - name: Scan dependencies, secrets and configuration with Trivy
+        uses: aquasecurity/trivy-action@0.28.0
+        env:
+          TRIVY_GITHUB_TOKEN: ${{ github.token }}
+        with:
+          scan-type: fs
+          scan-ref: .
+          scanners: vuln,secret,misconfig
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          skip-dirs: .git,**/build,**/.gradle
+          format: table
+          exit-code: '1'
+
+      - name: Run Android emulator launch smoke test (API 35)
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_2
+          disable-animations: true
+          script: gradle connectedDebugAndroidTest --stacktrace
+
+      - name: Run 23 automated quality gates and expanded CI checks
         run: python tools/ci_quality_checks.py
 
       - name: Analyze code with CodeQL
@@ -66,6 +96,11 @@ jobs:
         uses: github/codeql-action/analyze@v4
         with:
           category: "/language:java-kotlin"
+          output: sarif-results
+
+      - name: Fail on high-severity CodeQL findings
+        if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
+        run: python tools/check_sarif.py sarif-results
 
       - name: Upload Debug APK artifact
         uses: actions/upload-artifact@v4
