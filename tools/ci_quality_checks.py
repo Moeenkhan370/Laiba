@@ -294,8 +294,12 @@ class LaibaQualityGates(unittest.TestCase):
     def test_33_all_direct_dependencies_are_pinned(self):
         source = read(APP_GRADLE)
         for declaration in re.findall(r"(?:implementation|testImplementation|androidTestImplementation)\s+'[^']+'", source):
-            self.assertRegex(declaration, r":\d+\.\d+")
-            self.assertNotRegex(declaration, r":(?:\+|latest\.)")
+            version_match = re.search(r":([^:']+)'$", declaration)
+            self.assertIsNotNone(version_match, f"Dependency version missing: {declaration}")
+            version = version_match.group(1)
+            # Accept pinned SemVer-style and YYYYMMDD versions (e.g. org.json).
+            self.assertRegex(version, r"^(?:\d{8}|\d+\.\d+(?:\.\d+)?(?:[-.][0-9A-Za-z.-]+)?)$")
+            self.assertNotRegex(version, r"^(?:\+|latest\.)")
 
     # 34 — dependency vulnerability and secret scanning is part of push CI
     def test_34_dependency_and_secret_scan_is_wired(self):
