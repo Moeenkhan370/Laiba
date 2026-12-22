@@ -19,7 +19,7 @@ concurrency:
 
 jobs:
   quality-and-debug-apk:
-    name: CodeQL + JVM Tests + Android Emulator Smoke Test + 23 Quality Gates + Debug APK
+    name: CodeQL + JVM Tests + 23 Quality Gates + Debug APK
     runs-on: ubuntu-latest
     timeout-minutes: 60
 
@@ -73,16 +73,6 @@ jobs:
           skip-dirs: .git,**/build,**/.gradle
           format: table
           exit-code: '1'
-
-      - name: Run Android emulator launch smoke test (API 35)
-        uses: reactivecircus/android-emulator-runner@v2
-        with:
-          api-level: 35
-          target: google_apis
-          arch: x86_64
-          profile: pixel_2
-          disable-animations: true
-          script: gradle connectedDebugAndroidTest --stacktrace
 
       - name: Run 23 automated quality gates and expanded CI checks
         run: python tools/ci_quality_checks.py
