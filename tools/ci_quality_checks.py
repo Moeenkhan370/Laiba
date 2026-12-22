@@ -233,7 +233,7 @@ class LaibaQualityGates(unittest.TestCase):
     def test_25_ci_uses_device_independent_tests(self):
         workflow = read(WORKFLOW)
         self.assertIn("testDebugUnitTest", workflow)
-        self.assertNotIn(workflow)
+        self.assertNotIn("connectedDebugAndroidTest", workflow)
         self.assertNotIn("android-emulator-runner", workflow)
         self.assertNotIn("adb ", workflow)
 
@@ -249,8 +249,7 @@ class LaibaQualityGates(unittest.TestCase):
     def test_27_ci_stages_are_fail_closed(self):
         workflow = read(WORKFLOW)
         for marker in ("testDebugUnitTest", "lintDebug", "assembleDebug",
-                       "connectedDebugAndroidTest", "codeql-action/analyze@v4",
-                       "if-no-files-found: error"):
+                       "codeql-action/analyze@v4", "if-no-files-found: error"):
             self.assertIn(marker, workflow, f"Required CI stage missing: {marker}")
 
     # 28 — source and manifest are valid UTF-8/XML
