@@ -11,6 +11,7 @@ on:
 
 permissions:
   contents: read
+  security-events: write
 
 concurrency:
   group: laiba-quality-${{ github.ref }}
@@ -18,9 +19,9 @@ concurrency:
 
 jobs:
   quality-and-debug-apk:
-    name: 23 Quality Gates + Debug APK
+    name: CodeQL Bug Analysis + 23 Quality Gates + Debug APK
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 40
 
     steps:
       - name: Checkout active branch
@@ -47,11 +48,24 @@ jobs:
         with:
           python-version: '3.12'
 
+      - name: Initialize CodeQL bug and security analysis
+        uses: github/codeql-action/init@v4
+        with:
+          languages: java-kotlin
+          build-mode: manual
+          queries: security-and-quality
+
       - name: Run Android unit tests, lint and debug build
         run: gradle testDebugUnitTest lintDebug assembleDebug --stacktrace
 
       - name: Run 23 automated quality gates
         run: python tools/ci_quality_checks.py
+
+      - name: Analyze code with CodeQL
+        if: ${{ github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository }}
+        uses: github/codeql-action/analyze@v4
+        with:
+          category: "/language:java-kotlin"
 
       - name: Upload Debug APK artifact
         uses: actions/upload-artifact@v4
@@ -60,4 +74,3 @@ jobs:
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 14
-
