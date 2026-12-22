@@ -56,10 +56,7 @@ jobs:
           queries: security-and-quality
 
       - name: Resolve and lock application and test dependencies
-        run: |
-          gradle :app:dependencies --configuration debugRuntimeClasspath --write-locks
-          gradle :app:dependencies --configuration testDebugRuntimeClasspath --write-locks
-          gradle :app:dependencies --configuration debugAndroidTestRuntimeClasspath --write-locks
+        run: gradle :app:dependencies --write-locks
 
       - name: Run Android JVM unit tests, lint and debug build
         run: gradle testDebugUnitTest lintDebug assembleDebug --stacktrace
