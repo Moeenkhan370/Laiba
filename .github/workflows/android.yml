@@ -58,17 +58,16 @@ jobs:
       - name: Resolve and lock application and test dependencies
         run: |
           gradle dependencies --configuration debugRuntimeClasspath --write-locks
-          gradle dependencies --configuration testDebugRuntimeClasspath --write-locks
+          gradle dependencies --configuration debugUnitTestRuntimeClasspath --write-locks
           gradle dependencies --configuration debugAndroidTestRuntimeClasspath --write-locks
 
       - name: Run Android JVM unit tests, lint and debug build
         run: gradle testDebugUnitTest lintDebug assembleDebug --stacktrace
 
       - name: Scan dependencies, secrets and configuration with Trivy
-        uses: aquasecurity/trivy-action@0.28.0
-        env:
-          TRIVY_GITHUB_TOKEN: ${{ github.token }}
+        uses: aquasecurity/trivy-action@v0.36.0
         with:
+          token-setup-trivy: ${{ github.token }}
           scan-type: fs
           scan-ref: .
           scanners: vuln,secret,misconfig
