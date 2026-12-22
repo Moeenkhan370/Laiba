@@ -27,7 +27,7 @@ public final class AudioInputManager {
     private volatile boolean running;
     private volatile boolean muted;
     private volatile AudioRecord recorder;
-    private Thread recordingThread;
+    private volatile Thread recordingThread;
 
     public synchronized boolean isRunning() {
         return running;
@@ -51,6 +51,13 @@ public final class AudioInputManager {
         if (listener == null) {
             throw new IllegalArgumentException("Listener is required");
         }
+
+        Thread previousThread = recordingThread;
+        if (previousThread != null && previousThread.isAlive()) {
+            listener.onError("Microphone is still shutting down. Please try again.");
+            return;
+        }
+        recordingThread = null;
 
         running = true;
         muted = false;
@@ -192,7 +199,9 @@ public final class AudioInputManager {
             }
 
         } finally {
-            running = false;
+            if (recordingThread == Thread.currentThread()) {
+                running = false;
+            }
 
             if (echoCanceler != null) {
                 try {
@@ -221,7 +230,12 @@ public final class AudioInputManager {
                 }
             }
 
-            recorder = null;
+            if (recorder == localRecorder) {
+                recorder = null;
+            }
+            if (recordingThread == Thread.currentThread()) {
+                recordingThread = null;
+            }
         }
     }
 
@@ -243,13 +257,15 @@ public final class AudioInputManager {
         // Join so a rapid STOP -> GO cannot overlap a releasing recorder
         // with a freshly started one.
         Thread thread = recordingThread;
-        recordingThread = null;
 
         if (thread != null && thread != Thread.currentThread()) {
             try {
                 thread.join(800);
             } catch (InterruptedException interrupted) {
                 Thread.currentThread().interrupt();
+            }
+            if (!thread.isAlive() && recordingThread == thread) {
+                recordingThread = null;
             }
         }
     }

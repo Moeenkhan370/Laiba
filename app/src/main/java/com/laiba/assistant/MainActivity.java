@@ -1816,7 +1816,7 @@ public class MainActivity extends Activity {
                         String city = address.getAdminArea();
                         String country = address.getCountryName();
 
-                        addressText = String.join(
+                        addressText = android.text.TextUtils.join(
                             ", ",
                             java.util.Arrays.asList(
                                 locality == null ? "" : locality,

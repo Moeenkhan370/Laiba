@@ -47,8 +47,9 @@ public final class AudioOutputManager {
     }
 
     private final Object lock = new Object();
+    private static final int MAX_QUEUED_CHUNKS = 50;
     private final LinkedBlockingQueue<AudioChunk> queue =
-        new LinkedBlockingQueue<>();
+        new LinkedBlockingQueue<>(MAX_QUEUED_CHUNKS);
 
     private volatile long playbackGeneration;
     private volatile long playbackFramesWritten;
@@ -56,8 +57,9 @@ public final class AudioOutputManager {
     private volatile boolean running;
     private volatile boolean speaking;
     private volatile AudioTrack track;
-    private Thread writerThread;
+    private volatile Thread writerThread;
     private Listener listener;
+    private long droppedQueueChunks;
 
     public synchronized boolean isRunning() {
         return running;
@@ -79,10 +81,18 @@ public final class AudioOutputManager {
             throw new IllegalArgumentException("Listener is required");
         }
 
+        Thread previousThread = writerThread;
+        if (previousThread != null && previousThread.isAlive()) {
+            listener.onError("Speaker is still shutting down. Please try again.");
+            return;
+        }
+        writerThread = null;
+
         this.listener = listener;
         running = true;
         speaking = false;
         playbackFramesWritten = 0;
+        droppedQueueChunks = 0;
         queue.clear();
 
         writerThread = new Thread(this::playbackLoop, "Laiba-AudioOutput");
@@ -253,8 +263,9 @@ public final class AudioOutputManager {
     }
 
     /**
-     * Queues one PCM16 chunk without blocking the WebSocket reader.
-     * The FIFO queue preserves every chunk in arrival order.
+     * Queues PCM16 without blocking the WebSocket reader.
+     * The bounded FIFO drops the oldest waiting chunk only under sustained
+     * overload, preventing unbounded memory use and excessive playback delay.
      */
     public void enqueue(byte[] pcmData) {
         if (pcmData == null || pcmData.length == 0) return;
@@ -265,7 +276,16 @@ public final class AudioOutputManager {
             AudioChunk chunk = new AudioChunk(
                 pcmData, playbackGeneration);
 
-            queue.offer(chunk);
+            if (!queue.offer(chunk)) {
+                queue.poll();
+                if (!queue.offer(chunk)) return;
+
+                droppedQueueChunks++;
+                if (droppedQueueChunks == 1 || droppedQueueChunks % 25 == 0) {
+                    Log.w(TAG, "Playback queue overflow; dropped oldest chunk. total="
+                        + droppedQueueChunks);
+                }
+            }
         }
     }
 
@@ -316,13 +336,15 @@ public final class AudioOutputManager {
         }
 
         Thread thread = writerThread;
-        writerThread = null;
 
         if (thread != null && thread != Thread.currentThread()) {
             try {
                 thread.join(800);
             } catch (InterruptedException interrupted) {
                 Thread.currentThread().interrupt();
+            }
+            if (!thread.isAlive() && writerThread == thread) {
+                writerThread = null;
             }
         }
     }

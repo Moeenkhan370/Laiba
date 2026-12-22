@@ -1,6 +1,7 @@
 package com.laiba.assistant;
 
 import android.util.Log;
+import android.util.AtomicFile;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import java.io.File;
@@ -11,11 +12,11 @@ import java.nio.charset.StandardCharsets;
 /** Persistent user-owned schedule entries, separate from OS-backed reminders. */
 public final class ScheduleStore {
     private static final String TAG = "LAIBA_SCHEDULE";
-    private final File scheduleFile;
+    private final AtomicFile scheduleFile;
 
     public ScheduleStore(File appFilesDirectory) {
         if (appFilesDirectory == null) throw new IllegalArgumentException("App files directory is required");
-        scheduleFile = new File(appFilesDirectory, "schedules.json");
+        scheduleFile = new AtomicFile(new File(appFilesDirectory, "schedules.json"));
     }
 
     public synchronized JSONObject save(String dateTime, String title, String details) throws Exception {
@@ -81,41 +82,35 @@ public final class ScheduleStore {
         return response;
     }
 
-    private JSONArray readEntries() {
-        if (!scheduleFile.isFile()) return new JSONArray();
-        try (FileInputStream input = new FileInputStream(scheduleFile);
+    private JSONArray readEntries() throws Exception {
+        try (FileInputStream input = scheduleFile.openRead();
              java.io.ByteArrayOutputStream output = new java.io.ByteArrayOutputStream()) {
             byte[] buffer = new byte[4096];
             int count;
             while ((count = input.read(buffer)) != -1) output.write(buffer, 0, count);
             return new JSONArray(new String(output.toByteArray(), StandardCharsets.UTF_8));
-        } catch (Exception error) {
-            Log.e(TAG, "Could not read schedules.json", error);
+        } catch (java.io.FileNotFoundException missing) {
             return new JSONArray();
+        } catch (Exception error) {
+            Log.e(TAG, "Could not read schedules.json; preserving the existing file", error);
+            throw new IllegalStateException(
+                "schedules.json could not be read. Existing data was preserved; no changes were made.",
+                error
+            );
         }
     }
 
     private boolean writeEntries(JSONArray entries) {
-        File directory = scheduleFile.getParentFile();
-        if (directory != null && !directory.exists() && !directory.mkdirs()) return false;
-        File temporary = new File(directory, "schedules.json.tmp");
         byte[] data = entries.toString().getBytes(StandardCharsets.UTF_8);
-        try (FileOutputStream output = new FileOutputStream(temporary)) {
+        FileOutputStream output = null;
+        try {
+            output = scheduleFile.startWrite();
             output.write(data);
-            output.flush();
-            output.getFD().sync();
+            scheduleFile.finishWrite(output);
+            return true;
         } catch (Exception error) {
-            Log.e(TAG, "Could not write temporary schedules file", error);
-            return false;
-        }
-        if (temporary.renameTo(scheduleFile)) return true;
-        try (FileOutputStream output = new FileOutputStream(scheduleFile)) {
-            output.write(data);
-            output.flush();
-            output.getFD().sync();
-            return temporary.delete() || !temporary.exists();
-        } catch (Exception error) {
-            Log.e(TAG, "Could not commit schedules.json", error);
+            if (output != null) scheduleFile.failWrite(output);
+            Log.e(TAG, "Could not atomically commit schedules.json", error);
             return false;
         }
     }
