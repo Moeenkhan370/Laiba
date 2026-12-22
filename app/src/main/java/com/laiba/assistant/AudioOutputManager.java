@@ -24,6 +24,7 @@ public final class AudioOutputManager {
 
     public interface Listener {
         void onPlaybackStarted();
+        void onPlaybackLevel(float level);
         void onPlaybackDrained();
         void onError(String message);
     }
@@ -46,8 +47,9 @@ public final class AudioOutputManager {
     }
 
     private final Object lock = new Object();
+    private static final int MAX_QUEUED_CHUNKS = 50;
     private final LinkedBlockingQueue<AudioChunk> queue =
-        new LinkedBlockingQueue<>();
+        new LinkedBlockingQueue<>(MAX_QUEUED_CHUNKS);
 
     private volatile long playbackGeneration;
     private volatile long playbackFramesWritten;
@@ -55,8 +57,9 @@ public final class AudioOutputManager {
     private volatile boolean running;
     private volatile boolean speaking;
     private volatile AudioTrack track;
-    private Thread writerThread;
+    private volatile Thread writerThread;
     private Listener listener;
+    private long droppedQueueChunks;
 
     public synchronized boolean isRunning() {
         return running;
@@ -78,10 +81,18 @@ public final class AudioOutputManager {
             throw new IllegalArgumentException("Listener is required");
         }
 
+        Thread previousThread = writerThread;
+        if (previousThread != null && previousThread.isAlive()) {
+            listener.onError("Speaker is still shutting down. Please try again.");
+            return;
+        }
+        writerThread = null;
+
         this.listener = listener;
         running = true;
         speaking = false;
         playbackFramesWritten = 0;
+        droppedQueueChunks = 0;
         queue.clear();
 
         writerThread = new Thread(this::playbackLoop, "Laiba-AudioOutput");
@@ -154,6 +165,14 @@ public final class AudioOutputManager {
                 }
 
                 if (chunk.data.length == 0) continue;
+
+                // Measure each actual queued PCM chunk, rather than using a
+                // fixed speaking pulse. The callback runs on the playback
+                // worker and only updates the renderer's thread-safe level.
+                Listener levelListener = listener;
+                if (levelListener != null) {
+                    levelListener.onPlaybackLevel(getPcmAudioLevel(chunk.data));
+                }
 
                 if (!speaking) {
                     speaking = true;
@@ -244,8 +263,9 @@ public final class AudioOutputManager {
     }
 
     /**
-     * Queues one PCM16 chunk without blocking the WebSocket reader.
-     * The FIFO queue preserves every chunk in arrival order.
+     * Queues PCM16 without blocking the WebSocket reader.
+     * The bounded FIFO drops the oldest waiting chunk only under sustained
+     * overload, preventing unbounded memory use and excessive playback delay.
      */
     public void enqueue(byte[] pcmData) {
         if (pcmData == null || pcmData.length == 0) return;
@@ -256,7 +276,16 @@ public final class AudioOutputManager {
             AudioChunk chunk = new AudioChunk(
                 pcmData, playbackGeneration);
 
-            queue.offer(chunk);
+            if (!queue.offer(chunk)) {
+                queue.poll();
+                if (!queue.offer(chunk)) return;
+
+                droppedQueueChunks++;
+                if (droppedQueueChunks == 1 || droppedQueueChunks % 25 == 0) {
+                    Log.w(TAG, "Playback queue overflow; dropped oldest chunk. total="
+                        + droppedQueueChunks);
+                }
+            }
         }
     }
 
@@ -307,7 +336,6 @@ public final class AudioOutputManager {
         }
 
         Thread thread = writerThread;
-        writerThread = null;
 
         if (thread != null && thread != Thread.currentThread()) {
             try {
@@ -315,7 +343,25 @@ public final class AudioOutputManager {
             } catch (InterruptedException interrupted) {
                 Thread.currentThread().interrupt();
             }
+            if (!thread.isAlive() && writerThread == thread) {
+                writerThread = null;
+            }
         }
+    }
+
+    // Convert little-endian PCM16 speaker audio into a normalized RMS level.
+    private static float getPcmAudioLevel(byte[] pcmData) {
+        if (pcmData == null || pcmData.length < 2) return 0f;
+        long sumSquares = 0L;
+        int samples = pcmData.length / 2;
+        for (int i = 0; i < samples; i++) {
+            int offset = i * 2;
+            short sample = (short) ((pcmData[offset] & 0xff)
+                    | (pcmData[offset + 1] << 8));
+            sumSquares += (long) sample * sample;
+        }
+        double rms = Math.sqrt(sumSquares / (double) samples);
+        return Math.max(0f, Math.min(1f, (float) (rms / 6500.0)));
     }
 
     private static String safeMessage(Throwable error) {

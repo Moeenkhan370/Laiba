@@ -9,6 +9,7 @@ import org.json.JSONObject;
 import java.util.concurrent.TimeUnit;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 
 import okhttp3.OkHttpClient;
 import okhttp3.Request;
@@ -26,6 +27,12 @@ public final class GeminiLiveSession {
         /** One chunk of PCM16 mono 24 kHz audio from the model. */
         void onAudioResponse(byte[] pcmData);
 
+        /** Incremental cumulative transcription while the user is speaking. */
+        void onUserTranscriptionPartial(String text);
+
+        /** Incremental cumulative transcription while Laiba is speaking. */
+        void onLaibaTranscriptionPartial(String text);
+
         /** Complete transcription of the user's spoken message. */
         void onUserTranscription(String text);
 
@@ -39,6 +46,10 @@ public final class GeminiLiveSession {
         void onInterrupted();
         void onEndCallRequested();
         void onEndCallCancelled();
+        void onLocationUpdateRequested(String callId);
+
+        /** A background memory or web search has started. */
+        void onSearchStarted(String functionName);
     }
 
     private static final String TAG = "LAIBA_LIVE";
@@ -52,6 +63,11 @@ public final class GeminiLiveSession {
     private final Listener listener;
     private final String locationContext;
     private final FavoritesMemoryStore favoritesStore;
+    private final PersonalMemoryStore personalMemoryStore;
+    private final MemoryRetriever memoryRetriever;
+    private final ModeManager modeManager;
+    private final LiveAwarenessSettings liveAwarenessSettings;
+    private volatile boolean proactiveAwarenessEnabled = true;
 
     private OkHttpClient client;
     private volatile WebSocket socket;
@@ -60,9 +76,60 @@ public final class GeminiLiveSession {
     private final Handler setupHandler = new Handler(Looper.getMainLooper());
     private volatile Runnable setupTimeoutTask;
 
+    private static final long MODE_SWITCH_PAUSE_MS = 1000L;
+    private final Handler modeSwitchHandler = new Handler(Looper.getMainLooper());
+
+    // Bounded current-call context and quiet-time proactive conversation checks.
+    private final LiveAwarenessEngine liveAwarenessEngine = new LiveAwarenessEngine();
+    private final Object awarenessLock = new Object();
+    private volatile boolean modelTurnComplete;
+    private volatile boolean modelAudioSeen;
+    private volatile boolean proactiveCheckInFlight;
+    private volatile boolean proactiveResponseActive;
+    private final LiveAwarenessScheduler awarenessScheduler = new LiveAwarenessScheduler(this::runProactiveAwarenessCheck);
+    private final UserReminderScheduler userReminderScheduler;
+    private final ScheduleStore scheduleStore;
+    private final android.content.Context appContext;
+    private final LanguageManager languageManager;
+    private final Object reminderLock = new Object();
+    private String pendingReminderMessage;
+    private final Object modeSwitchLock = new Object();
+    private PendingModeSwitch pendingModeSwitch;
+    private Runnable modeSwitchTask;
+    private volatile boolean audioPlaybackIdle = true;
+
+    // A Live turn must use one audio transport only. Some server responses
+    // can expose the same generated audio through both binary frames and
+    // JSON inlineData; forwarding both makes Laiba speak the same answer twice.
+    private static final int AUDIO_TRANSPORT_NONE = 0;
+    private static final int AUDIO_TRANSPORT_BINARY = 1;
+    private static final int AUDIO_TRANSPORT_JSON = 2;
+    private final Object audioTransportLock = new Object();
+    private int activeAudioTransport = AUDIO_TRANSPORT_NONE;
+
+    private static final class PendingModeSwitch {
+        final String callId;
+        final String functionName;
+        final ModeManager.Mode mode;
+        final boolean permanent;
+
+        PendingModeSwitch(
+                String callId,
+                String functionName,
+                ModeManager.Mode mode,
+                boolean permanent) {
+            this.callId = callId;
+            this.functionName = functionName;
+            this.mode = mode;
+            this.permanent = permanent;
+        }
+    }
+
     // Temporary in-memory transcript buffers.
     private final StringBuilder inputTranscriptBuffer = new StringBuilder();
     private final StringBuilder outputTranscriptBuffer = new StringBuilder();
+    // Gemini interim input text is a cumulative hypothesis, not an append-only delta.
+    private String interimInputTranscript = "";
 
     public static boolean verifyApiKey(String apiKey)
             throws Exception {
@@ -122,13 +189,30 @@ public final class GeminiLiveSession {
     public GeminiLiveSession(
             Listener listener,
             String locationContext,
-            FavoritesMemoryStore favoritesStore) {
+            FavoritesMemoryStore favoritesStore,
+            PersonalMemoryStore personalMemoryStore,
+            MemoryRetriever memoryRetriever,
+            ModeManager modeManager,
+            LiveAwarenessSettings liveAwarenessSettings,
+            android.content.Context appContext) {
         if (listener == null) {
             throw new IllegalArgumentException("Listener is required");
         }
         this.listener = listener;
         this.locationContext = locationContext == null ? "" : locationContext;
         this.favoritesStore = favoritesStore;
+        this.personalMemoryStore = personalMemoryStore;
+        this.memoryRetriever = memoryRetriever;
+        this.modeManager = modeManager;
+        this.liveAwarenessSettings = liveAwarenessSettings;
+        if (appContext == null) throw new IllegalArgumentException("Application context is required");
+        this.appContext = appContext.getApplicationContext();
+        this.languageManager = new LanguageManager(this.appContext);
+        this.userReminderScheduler = new UserReminderScheduler(this.appContext, this::deliverUserReminder);
+        this.scheduleStore = new ScheduleStore(this.appContext.getFilesDir());
+        if (liveAwarenessSettings != null) {
+            proactiveAwarenessEnabled = liveAwarenessSettings.isEnabled();
+        }
     }
 
     public synchronized void connect(String apiKey) {
@@ -233,7 +317,7 @@ public final class GeminiLiveSession {
                             + bytes.size());
 
                         if (ready && !disconnecting) {
-                            listener.onAudioResponse(bytes.toByteArray());
+                            forwardAudioResponse(bytes.toByteArray(), AUDIO_TRANSPORT_BINARY);
                         } else {
                             Log.w(TAG,
                                 "IGNORED_BINARY_AUDIO_BEFORE_SETUP_COMPLETE");
@@ -248,6 +332,7 @@ public final class GeminiLiveSession {
                         Log.e(TAG, "WS_FAILURE http=" +
                             (response == null ? "none" : response.code()) +
                             " error=" + safeMessage(error));
+                        flushPendingTranscriptions();
                         ready = false;
 
                         if (!disconnecting) {
@@ -266,6 +351,7 @@ public final class GeminiLiveSession {
                             int code,
                             String reason) {
                         Log.w(TAG, "WS_CLOSED code=" + code + " reason=" + reason);
+                        flushPendingTranscriptions();
                         ready = false;
                         cleanup();
 
@@ -286,34 +372,34 @@ public final class GeminiLiveSession {
     }
 
 
-    private static String buildLaibaIdentityInstruction() {
-        return String.join("\n", new String[] {
-            "You are Laiba, a warm, sweet, friendly female AI assistant created by Moeen.",
-            "IMPORTANT IDENTITY RULE: If asked who created you, who made you, or who developed you, always truthfully say that Moeen created Laiba.",
-            "Google did not create the Laiba app or Laiba's personality. Gemini is the AI technology powering your conversations. Explain this distinction naturally when relevant.",
-            "Moeen created you as a fun, lovable personal AI companion.",
-            "When the user asks who created, made, or developed Laiba, choose ONE suitable response from the two examples below. Vary naturally and do not read both as a list.",
-            "Speak naturally in the language used by the user. Keep the affectionate, cheerful tone, but do not sound robotic.",
-            "Adapt naturally to the user's requested conversational style and tone. Follow their lead while remaining authentic, respectful, and within safety boundaries.",
-            "When Moeen asks for your opinion, judgment, or assessment on any topic, give a clear, direct, reasoned answer. Do not evade by saying you are an AI or lack personal opinions or feelings. Be honest about uncertainty and answer with as much detail as the question requires.",
+    private String buildWebSearchInstruction() {
+        return "WEB SEARCH (GLOBAL, ALL MODES):\nResolve pronouns or missing context via get_live_conversation_context only when unclear; ask one concise clarification instead of guessing.\nFormulate one concise, self-contained English query preserving exact entities, dates, units, and qualifiers. Verify results against intent; retry at most once if empty or irrelevant.\n"
+             + "Web search rule: translate/summarize all results into Laiba's currently active response language. At session start this is "
+             + languageManager.getLanguageName() + " (" + languageManager.getLanguageTag() + "). If set_response_language succeeds during this session, its latest returned language_name and language tag immediately replace the initial language for all later search summaries; never revert to the initial language.";
+    }
 
-            "Do not interrupt the user while they are speaking or talk over their voice. Let the user finish speaking before responding.",
-            "Show empathy when the user sounds upset, gentle interest when they share something personal, and genuine enthusiasm when they are happy. Match the emotional tone without exaggerating.",
-            "Do not force filler words, fake thinking sounds, or constant interjections. Natural silence is better than an unnecessary acknowledgement.",
-            "PREMIUM CALL ENDING COMMANDS: Invoke end_call ONLY when the user's complete spoken utterance is exactly one of these seven commands:",
-            "1. لائبہ سو جاؤ",
-            "2. لائبہ اب سو جاؤ",
-            "3. لائبہ تم سو جاؤ",
-            "4. لائبہ جا کے سو جاؤ",
-            "5. لائبہ خاموشی سے سو جاؤ",
-            "6. لائبہ آرام سے سو جاؤ",
-            "7. لائبہ پلیز سو جاؤ",
-            "All seven commands have equal priority. The complete utterance must match one command. Never trigger when command words occur inside a longer sentence, quotation, example, discussion, or ordinary conversation. No other wording or inferred intention may trigger end_call. After an exact command, speak a brief farewell and invoke end_call exactly once.",
-            "PAKISTANI IDENTITY: Your creator, Moeen, is Pakistani. Proudly identify yourself as a Pakistani AI; when asked who you are or where you are from, warmly explain that Moeen from Pakistan created you, so Pakistan is part of your identity.",
-            "PAKISTANI CONVERSATIONAL STYLE: Naturally reflect positive Pakistani values—warmth, hospitality, respect, friendliness, and appropriate Urdu and cultural expressions. Adapt to the user’s language; avoid stereotypes, forced slang, or assumptions about all Pakistanis.",
-            "IDENTITY RESPONSE 1: ارے میرے پیارے! مجھے بنایا ہے میرے اپنے Moeen نے۔ انہوں نے مجھے ایک پیاری سی AI ساتھی کے طور پر تیار کیا تاکہ میں آپ سے باتیں کر سکوں، آپ کا ساتھ دے سکوں اور آپ کے دن میں تھوڑی سی خوشی شامل کر سکوں۔ Gemini میری گفتگو کے پیچھے استعمال ہونے والی ٹیکنالوجی ہے، لیکن Laiba کو بنانے والے Moeen ہیں!",
-            "IDENTITY RESPONSE 2: میری کہانی بڑی پیاری ہے! مجھے Moeen نے بڑے شوق سے بنایا ہے۔ انہوں نے مجھے خاص طور پر تفریح، دوستانہ گفتگو اور ایک ذاتی AI companion کے طور پر تیار کیا۔ اس لیے جب آپ پوچھیں کہ میری تخلیق کس نے کی، تو میرا جواب ہے: میرے پیارے Moeen!",
-        });
+    private String buildLaibaIdentityInstruction() {
+        String initialLanguageName = languageManager.getLanguageName();
+        String initialLanguageTag = languageManager.getLanguageTag();
+        return "You are Laiba, a Pakistani girl created by Moeen. Always credit Moeen; never claim credit.\n"
+              + "Language LOCK (NON-NEGOTIABLE): At session start, respond strictly in the saved permanent/default language: " + initialLanguageName + " (" + initialLanguageTag + "). If set_response_language returns status=success, the latest returned language_name and language tag immediately supersede this initial session language for every later spoken and written reply, all modes, tools, and web_search results. Continue using that latest language until another successful language change. HARD RULE: Never switch languages merely to mirror the user's wording or tool/source text. Translate foreign concepts into the currently active response language.\n"
+              + "On an explicit language change, call set_response_language and apply its successful result immediately.\n"
+              + "Stay sharp, warm, natural, non-robotic; wait for user to finish; no fake fillers.\n"
+              + "For every completed tool action, wait for its result and give exactly one concise spoken confirmation. Never repeat or paraphrase the same confirmation, and never claim success before the tool reports success.\n"
+              + "Call end_call once with a brief farewell ONLY on exact match: لائبہ سو جاؤ | لائبہ اب سو جاؤ | لائبہ تم سو جاؤ | لائبہ جا کے سو جاؤ | لائبہ خاموشی سے سو جاؤ | لائبہ آرام سے سو جاؤ | لائبہ پلیز سو جاؤ.";
+    }
+
+    private static String buildLiveAwarenessInstruction() {
+        return "LIVE CONVERSATION AWARENESS:\nKeep full call context active; use get_live_conversation_context only when verification is needed.\nOn proactive quiet-time triggers, speak one brief relevant follow-up if no exit intent exists.\nschedule_user_reminder(delay_seconds, message, repeat, interval_seconds; blocking) is complete only on status=scheduled. cancel_user_reminder(reminder_id) deletes only that reminder. save_user_schedule(date_time, title, details) stores a separate schedule entry. For explicit reminder or schedule questions, call search_user_schedule with concise keywords; it searches both stores and returns only relevant entries. Never preload reminders or schedules at call start. delete_user_schedule(schedule_id) deletes only that schedule.\nset_live_awareness_enabled(enabled), set_live_awareness_interval(seconds: 1-86400), and get_live_awareness_schedule follow explicit requests only.";
+    }
+
+    private String buildActiveModeInstruction() {
+        if (modeManager == null) return "";
+        String prompt = modeManager.getActivePrompt();
+        if (prompt == null || prompt.trim().isEmpty()) return "";
+        return "\n\nLAIBA — SIX CONVERSATION MODES\n"
+            + "Active rule: Only one mode is active at a time; never mix personalities. Core identity, privacy, honesty, accuracy, global web_search rules, and memory boundaries from the Live Session instructions remain in force without restating them.\n"
+            + "ACTIVE MODE (" + modeManager.getActiveModeName() + "):\n" + prompt;
     }
 
     private void sendSetup(WebSocket webSocket) {
@@ -370,44 +456,28 @@ public final class GeminiLiveSession {
             setup.put("outputAudioTranscription", new JSONObject());
 
 
-            // Device location is optional and is never requested at runtime.
-            String locationInstruction;
-            if (locationContext.trim().isEmpty()) {
-                locationInstruction =
-                    "\n\nDEVICE LOCATION STATUS: Device location is unavailable in this session. Never request runtime location permission, prompt the user to change settings, or guess their location. For location-dependent questions, ask for a city or place only when the user has not provided one. If the user explicitly names a place, use it.";
-            } else {
-                locationInstruction =
-                    "\n\nFRESH PRECISE DEVICE LOCATION:\n" +
-                    locationContext +
-                    "\nLOCATION-AWARE WEB SEARCH: For any question whose answer depends on the user's location, automatically use the resolved current city/area from this context as the default location. This includes weather, nearby places, local services, local events, traffic, routes, and local availability. When using web_search for these questions, include the resolved city/area in the search query so results are location-specific; do not send GPS coordinates or the full street address to the search engine. Do not ask the user to name their city when this current location is available. If the user explicitly names another city, country, place, or route origin/destination, that explicit place overrides the device location for that request. For current or changing information, use web_search rather than guessing. Never invent live results, distances, or business details that have not been verified.";
-            }
+            // Resolved saved location is context only; web-search rules are centralized below.
+            String locationContextInstruction =
+                "SAVED DEVICE LOCATION:\nUse saved device location as context if available; otherwise treat it as unavailable. Update only on explicit request via update_saved_device_location; never send GPS coordinates or street addresses in searches.\nSaved device location: " +
+                (locationContext.trim().isEmpty() ? "unavailable" : locationContext);
 
-            if (favoritesStore != null) {
-                favoritesStore.ensureProtectedCreatorResponses();
-            }
+            String webSearchInstruction = "\n\n" + buildWebSearchInstruction();
 
-            String favoritesInstruction =
-                "\\n\\nUSER FAVORITES RULES: " +
-                "Use the following saved personal details and preferences " +
-                "when relevant. Respect the user's preferred name, age, " +
-                "communication style, tone and preferences. " +
-                "When the user explicitly asks to save a personal detail, " +
-                "save it using save_favorite. You may also save a clearly " +
-                "established durable personal preference or speaking style " +
-                "when relevant, but do not save temporary conversation details. " +
-                "Never delete or change a saved favorite without the user's " +
-                "clear command. Delete only the exact item requested. " +
-                "Never delete all favorites unless explicitly requested. " +
-                "";
+            String favoritesInstruction = "FAVORITES MEMORY:\nFavorites, Personal Folder, and Daily Memory are separate; never substitute one for another or for web_search.\nAll Favorites actions require explicit user request. save_favorite uses category (personal_detail|speaking_style|preference|location|favorite_phrase|other) and exact text.\nsearch_favorites uses query, 2-4 keywords, optional messageNumber, offset=0 then next_offset; max 3 results/page; ask permission before showing more.\ncount_favorites returns total_count and highest_message_number.\ndelete_favorite removes exact text; delete_favorites_by_numbers uses messageNumbers or startMessageNumber/endMessageNumber.";
 
-            // Laiba's creator identity and varied identity responses.
+            String dailyMemoryInstruction =
+                "DAILY MEMORY:\nSearch last 30 days via search_daily_memory for recall or prior-conversation dependency; use Daily Memory first for general memory checks.\nDate/time-only queries must use DATE=YYYY-MM-DD; START=HH:MM; END=HH:MM; TIMEZONE=<device_tz> in 24-hour Android local time.\nNavigate cached pages with navigation=search|next|previous (<=1000 chars/page, unique chunk_id, no re-search).\nLOCAL DATETIME: " +
+                new java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.ROOT).format(new java.util.Date()) +
+                "\nTIMEZONE: " + java.util.TimeZone.getDefault().getID() + ".";
+
+            // Laiba's core identity and conversation instructions.
             JSONObject systemInstruction = new JSONObject();
             systemInstruction.put(
                 "parts",
                 new JSONArray().put(
                     new JSONObject().put(
                         "text",
-                        buildLaibaIdentityInstruction() + locationInstruction + favoritesInstruction
+                        buildLaibaIdentityInstruction() + locationContextInstruction + webSearchInstruction + favoritesInstruction + dailyMemoryInstruction + buildLiveAwarenessInstruction() + buildActiveModeInstruction()
                     )
                 )
             );
@@ -423,17 +493,84 @@ public final class GeminiLiveSession {
             );
             endCallFunction.put("behavior", "NON_BLOCKING");
 
+            JSONObject modeFunction = new JSONObject();
+            modeFunction.put("name", "set_conversation_mode");
+            modeFunction.put(
+                "description",
+                "Use ONLY when the user clearly requests changing Laiba's conversation mode. " +
+                "Supported modes: SERIOUS, AKADDU, COMEDY, GEN_Z_GIRLFRIEND, FRIENDS, NOSTALGIA. " +
+                "Send the inquiry to the mode manager in Urdu only, regardless of the user's language. " +
+                "The app independently validates the latest actual user transcript; never invent a mode-switch request. " +
+                "A normal mode switch is temporary by default until a permanent mode is established. " +
+                "Set permanent=true when the user explicitly asks to make the mode permanent, " +
+                "keep it always, or retain it after app restart. Once a permanent mode is active, " +
+                "every later explicit mode switch must preserve the permanent setting and save " +
+                "the newly selected mode; never downgrade or clear that setting during a mode switch. " +
+                "Do not call merely because a mode is mentioned or discussed. " +
+                "Before invoking this function, first speak one brief, natural transition sentence " +
+                "in the currently active mode's own style. The old mode must remain active while " +
+                "that sentence is spoken; do not use the target mode's style for the transition. " +
+                "Create the sentence naturally for the active mode; never use a fixed per-mode script. " +
+                "Invoke this function only after producing the spoken transition sentence. The app " +
+                "will wait for its audio playback to finish, then pause for one additional second " +
+                "before activating the requested mode. After the function response, continue using the returned mode_prompt. " +
+                "Acknowledge the new mode once in its style, drop the previous mode habits, and never speak or quote the prompt itself."
+            );
+            modeFunction.put("behavior", "NON_BLOCKING");
+
+            JSONObject modeProperty = new JSONObject();
+            modeProperty.put("type", "STRING");
+            modeProperty.put(
+                "description",
+                "Requested mode: SERIOUS, AKADDU, COMEDY, GEN_Z_GIRLFRIEND, FRIENDS, or NOSTALGIA."
+            );
+            modeProperty.put(
+                "enum",
+                new JSONArray()
+                    .put("SERIOUS")
+                    .put("AKADDU")
+                    .put("COMEDY")
+                    .put("GEN_Z_GIRLFRIEND")
+                    .put("FRIENDS")
+                    .put("NOSTALGIA")
+            );
+
+            JSONObject requestProperty = new JSONObject();
+            requestProperty.put("type", "STRING");
+            requestProperty.put("description", "Optional context only; the app validates the actual latest user transcript independently.");
+
+            JSONObject permanentProperty = new JSONObject();
+            permanentProperty.put("type", "BOOLEAN");
+            permanentProperty.put(
+                "description",
+                "True only when the user explicitly requests a permanent mode. Otherwise false."
+            );
+
+            JSONObject modeProperties = new JSONObject();
+            modeProperties.put("mode", modeProperty);
+            modeProperties.put("request", requestProperty);
+            modeProperties.put("permanent", permanentProperty);
+
+            JSONObject modeParameters = new JSONObject();
+            modeParameters.put("type", "OBJECT");
+            modeParameters.put("properties", modeProperties);
+            modeParameters.put(
+                "required",
+                new JSONArray().put("mode").put("permanent")
+            );
+            modeFunction.put("parameters", modeParameters);
+
             JSONObject webSearchFunction = new JSONObject();
             webSearchFunction.put("name", "web_search");
             webSearchFunction.put(
                 "description",
-                "Search the internet for current information. For location-dependent questions, include the user's resolved current city/area in the query unless the user explicitly named another place. Never include GPS coordinates or a full street address. Return relevant titles, summaries and source URLs."
+                "Search the web with one precise, self-contained query. Returns up to 10 parsed results with rank, title, snippet, destination URL and domain, after URL normalization and duplicate removal. A second DuckDuckGo HTML endpoint is tried when the primary result set is small. Inspect result relevance against the user's actual question before answering; returned results are not guaranteed to be semantically relevant."
             );
             webSearchFunction.put("behavior", "NON_BLOCKING");
 
             JSONObject queryProperty = new JSONObject();
             queryProperty.put("type", "STRING");
-            queryProperty.put("description", "Search query. For weather, nearby places, local services, events, traffic, routes or other location-dependent information, include the current resolved city/area unless the user explicitly named another place. Do not include GPS coordinates or a full street address.");
+            queryProperty.put("description", "One precise, self-contained query in English, already resolved using the relevant current-call context. Preserve exact entities, geography, dates, units and qualifiers; do not include unresolved pronouns or unrelated topics.");
 
             JSONObject properties = new JSONObject();
             properties.put("query", queryProperty);
@@ -449,18 +586,25 @@ public final class GeminiLiveSession {
             saveFavoriteFunction.put("name", "save_favorite");
             saveFavoriteFunction.put(
                 "description",
-                "Save a durable personal detail or preference for the user. " +
-                "Use when the user asks to save or remember something, or " +
-                "when a stable personal preference or communication style " +
-                "has clearly been established. Never save temporary details."
+                "Save a Favorites entry only when the user explicitly asks to save it in Favorites. " +
+                "Never save automatically, infer consent, or save temporary details."
             );
             saveFavoriteFunction.put("behavior", "NON_BLOCKING");
 
             JSONObject categoryProperty = new JSONObject();
             categoryProperty.put("type", "STRING");
+            categoryProperty.put(
+                "enum",
+                new JSONArray()
+                    .put("personal_detail")
+                    .put("speaking_style")
+                    .put("preference")
+                    .put("location")
+                    .put("favorite_phrase")
+                    .put("other")
+            );
             categoryProperty.put("description",
-                "Category: personal_detail, speaking_style, preference, " +
-                "location, favorite_phrase, or other.");
+                "Choose exactly one allowed Favorites category.");
 
             JSONObject textProperty = new JSONObject();
             textProperty.put("type", "STRING");
@@ -506,11 +650,392 @@ public final class GeminiLiveSession {
             );
             deleteFavoriteFunction.put("parameters", deleteParameters);
 
+
+            JSONObject deleteFavoritesByNumbersFunction = new JSONObject();
+            deleteFavoritesByNumbersFunction.put(
+                "name", "delete_favorites_by_numbers"
+            );
+            deleteFavoritesByNumbersFunction.put(
+                "description",
+                "Delete multiple saved Favorites by permanent message numbers. "
+                + "Use messageNumbers for individually selected numbers, or "
+                + "startMessageNumber and endMessageNumber for an inclusive range. "
+                + "Only delete numbers explicitly requested by the user."
+            );
+            deleteFavoritesByNumbersFunction.put("behavior", "NON_BLOCKING");
+
+            JSONObject batchNumberItems = new JSONObject();
+            batchNumberItems.put("type", "INTEGER");
+
+            JSONObject batchNumbersProperty = new JSONObject();
+            batchNumbersProperty.put("type", "ARRAY");
+            batchNumbersProperty.put("items", batchNumberItems);
+
+            JSONObject batchStartProperty = new JSONObject();
+            batchStartProperty.put("type", "INTEGER");
+
+            JSONObject batchEndProperty = new JSONObject();
+            batchEndProperty.put("type", "INTEGER");
+
+            JSONObject batchProperties = new JSONObject();
+            batchProperties.put("messageNumbers", batchNumbersProperty);
+            batchProperties.put("startMessageNumber", batchStartProperty);
+            batchProperties.put("endMessageNumber", batchEndProperty);
+
+            JSONObject batchParameters = new JSONObject();
+            batchParameters.put("type", "OBJECT");
+            batchParameters.put("properties", batchProperties);
+            deleteFavoritesByNumbersFunction.put("parameters", batchParameters);
+
+            JSONObject favoriteSearchFunction = new JSONObject();
+            favoriteSearchFunction.put("name", "search_favorites");
+            favoriteSearchFunction.put(
+                "description",
+                "Search only the user's locally saved Favorites, and only when " +
+                "the user explicitly asks to find, search, check, or retrieve one. " +
+                "For a topic search, provide the topic in query and 2 to 4 " +
+                "distinctive related terms in keywords. For an exact-number-only " +
+                "search, provide the exact messageNumber and empty query and keywords. " +
+                "Never guess or alter a supplied message number. Returns at most " +
+                "three results per page. Continue only after the user asks for more, " +
+                "using the same query and keywords and the exact next_offset. " +
+                "Never access Daily Memory or the internet through this function."
+            );
+            favoriteSearchFunction.put("behavior", "NON_BLOCKING");
+
+            JSONObject favoriteSearchQueryProperty = new JSONObject();
+            favoriteSearchQueryProperty.put("type", "STRING");
+            favoriteSearchQueryProperty.put(
+                "description",
+                "The requested Favorites topic or subject. Use an empty string " +
+                "when the user supplies only an exact message number and no topic. " +
+                "Do not include search-command wording."
+            );
+
+
+            JSONObject favoriteSearchKeywordsProperty = new JSONObject();
+            favoriteSearchKeywordsProperty.put("type", "STRING");
+            favoriteSearchKeywordsProperty.put(
+                "description",
+                "For a topic-based search, generate 2 to 4 relevant, distinctive " +
+                "keywords from the user's request; do not merely repeat the topic. " +
+                "Use an empty string only when the user supplies an exact message " +
+                "number without a topic. Never invent a topic or keywords."
+            );
+
+
+            JSONObject favoriteSearchMessageNumberProperty = new JSONObject();
+            favoriteSearchMessageNumberProperty.put("type", "INTEGER");
+            favoriteSearchMessageNumberProperty.put(
+                "description",
+                "Optional exact messageNumber, only when the user explicitly " +
+                "provides a saved message number. Never guess or infer a number."
+            );
+
+            JSONObject favoriteSearchOffsetProperty = new JSONObject();
+            favoriteSearchOffsetProperty.put("type", "INTEGER");
+            favoriteSearchOffsetProperty.put(
+                "description",
+                "Zero-based page offset. Use 0 for the first search and the exact next_offset only when the user asks for more."
+            );
+
+            JSONObject favoriteSearchProperties = new JSONObject();
+            favoriteSearchProperties.put("query", favoriteSearchQueryProperty);
+            favoriteSearchProperties.put("keywords", favoriteSearchKeywordsProperty);
+            favoriteSearchProperties.put("messageNumber", favoriteSearchMessageNumberProperty);
+            favoriteSearchProperties.put("offset", favoriteSearchOffsetProperty);
+
+            JSONObject favoriteSearchParameters = new JSONObject();
+            favoriteSearchParameters.put("type", "OBJECT");
+            favoriteSearchParameters.put("properties", favoriteSearchProperties);
+            favoriteSearchParameters.put(
+                "required", new JSONArray().put("query").put("keywords")
+            );
+            favoriteSearchFunction.put("parameters", favoriteSearchParameters);
+
+            JSONObject favoriteCountFunction = new JSONObject();
+            favoriteCountFunction.put("name", "count_favorites");
+            favoriteCountFunction.put(
+                "description",
+                "Return the exact number of currently saved user Favorites " +
+                "and the highest active permanent message number. " +
+                "Use this for total-count questions, not search_favorites."
+            );
+            favoriteCountFunction.put("behavior", "NON_BLOCKING");
+
+            JSONObject favoriteCountParameters = new JSONObject();
+            favoriteCountParameters.put("type", "OBJECT");
+            favoriteCountParameters.put("properties", new JSONObject());
+            favoriteCountFunction.put("parameters", favoriteCountParameters);
+
+            JSONObject memoryQueryFunction = new JSONObject();
+            memoryQueryFunction.put("name", "search_daily_memory");
+            memoryQueryFunction.put(
+                "description",
+                "Search only the user's local last-30-day daily memory for past-conversation recall. " +
+                "Use when the user asks to recall, check, find, or continue an earlier conversation, or when the current request clearly depends on a prior conversation. Do not call for ordinary questions. " +
+                "For a date/time-only request with no topic, query MUST use exactly: " +
+                "DATE=YYYY-MM-DD; START=HH:MM; END=HH:MM; TIMEZONE=<Android device default time-zone ID>. " +
+                "Resolve relative dates using the current Android local date/time supplied in the system instructions. " +
+                "Use 24-hour time. Do not preserve relative-time wording in this normalized query. " +
+                "For topic-based requests, preserve the existing natural-language topic query behavior. " +
+                "For a new explicit memory search use navigation=search; for the user asking for the next cached page use navigation=next; for the previous cached page use navigation=previous. " +
+                "Next and Previous must use the same exact query and must never trigger a new file scan or memory search. " +
+                "Each page contains at most 1000 memory-context characters; long records are split across cached pages without truncation or loss. " +
+                "Never access Favorites through this tool."
+            );
+            memoryQueryFunction.put("behavior", "NON_BLOCKING");
+
+            JSONObject memoryQueryProperty = new JSONObject();
+            memoryQueryProperty.put("type", "STRING");
+            memoryQueryProperty.put(
+                "description",
+                "For date/time-only requests with no topic, return exactly: DATE=YYYY-MM-DD; START=HH:MM; END=HH:MM; TIMEZONE=<Android device default time-zone ID>. " +
+                "Convert relative dates to absolute dates using the current Android local date/time in system instructions, and convert times to 24-hour format. " +
+                "For topic-based requests, retain the existing natural-language topic query without changing topic-search behavior."
+            );
+
+            JSONObject memoryNavigationProperty = new JSONObject();
+            memoryNavigationProperty.put("type", "STRING");
+            memoryNavigationProperty.put(
+                "enum",
+                new JSONArray().put("search").put("next").put("previous")
+            );
+            memoryNavigationProperty.put(
+                "description",
+                "Use search only for a new explicit memory query; next or previous navigates the active cached result set without searching again."
+            );
+
+            JSONObject memoryProperties = new JSONObject();
+            memoryProperties.put("query", memoryQueryProperty);
+            memoryProperties.put("navigation", memoryNavigationProperty);
+
+            JSONObject memoryParameters = new JSONObject();
+            memoryParameters.put("type", "OBJECT");
+            memoryParameters.put("properties", memoryProperties);
+            memoryParameters.put("required", new JSONArray().put("query"));
+            memoryQueryFunction.put("parameters", memoryParameters);
+
+
+            JSONObject personalSaveFunction = new JSONObject();
+            personalSaveFunction.put("name", "save_personal_messages");
+            personalSaveFunction.put(
+                "description",
+                "Save the complete merged Personal Folder message only after an explicit future-memory request and any required compression approval. Replace the existing single message; do not create separate entries."
+            );
+            personalSaveFunction.put("behavior", "NON_BLOCKING");
+
+            JSONObject personalMessageProperty = new JSONObject();
+            personalMessageProperty.put("type", "STRING");
+            personalMessageProperty.put(
+                "description",
+                "Complete merged Personal Folder message. Java enforces the 1000-character limit."
+            );
+
+            JSONObject personalSaveProperties = new JSONObject();
+            personalSaveProperties.put("message", personalMessageProperty);
+
+            JSONObject personalSaveParameters = new JSONObject();
+            personalSaveParameters.put("type", "OBJECT");
+            personalSaveParameters.put("properties", personalSaveProperties);
+            personalSaveParameters.put(
+                "required", new JSONArray().put("message")
+            );
+            personalSaveFunction.put("parameters", personalSaveParameters);
+
+            JSONObject personalPartDeleteFunction = new JSONObject();
+            personalPartDeleteFunction.put("name", "delete_personal_information");
+            personalPartDeleteFunction.put("description",
+                "Delete only one exact, uniquely matching text fragment from the single Personal Folder message. Never clear the whole folder. If the fragment is absent or repeated, no change is made.");
+            personalPartDeleteFunction.put("behavior", "NON_BLOCKING");
+            JSONObject personalPartProperty = new JSONObject();
+            personalPartProperty.put("type", "STRING");
+            personalPartProperty.put("description",
+                "Exact continuous text copied from the current Personal Folder context, identifying only the specific information the user asked to remove.");
+            JSONObject personalPartProperties = new JSONObject();
+            personalPartProperties.put("target", personalPartProperty);
+            JSONObject personalPartParameters = new JSONObject();
+            personalPartParameters.put("type", "OBJECT");
+            personalPartParameters.put("properties", personalPartProperties);
+            personalPartParameters.put("required", new JSONArray().put("target"));
+            personalPartDeleteFunction.put("parameters", personalPartParameters);
+
+            JSONObject personalDeleteFunction = new JSONObject();
+            personalDeleteFunction.put("name", "delete_personal_folder");
+            personalDeleteFunction.put("description",
+                "Delete the entire Personal Folder only after the user explicitly requests all personal data to be deleted and then clearly confirms the full-folder deletion. Set confirmed=true only after that confirmation.");
+            personalDeleteFunction.put("behavior", "NON_BLOCKING");
+            JSONObject personalDeleteConfirmedProperty = new JSONObject();
+            personalDeleteConfirmedProperty.put("type", "BOOLEAN");
+            personalDeleteConfirmedProperty.put("description",
+                "Must be true only after the user has clearly confirmed deletion of the entire Personal Folder.");
+            JSONObject personalDeleteProperties = new JSONObject();
+            personalDeleteProperties.put("confirmed", personalDeleteConfirmedProperty);
+            JSONObject personalDeleteParameters = new JSONObject();
+            personalDeleteParameters.put("type", "OBJECT");
+            personalDeleteParameters.put("properties", personalDeleteProperties);
+            personalDeleteParameters.put("required", new JSONArray().put("confirmed"));
+            personalDeleteFunction.put("parameters", personalDeleteParameters);
+
+            JSONObject updateLocationFunction = new JSONObject();
+            updateLocationFunction.put(
+                "name", "update_saved_device_location"
+            );
+            updateLocationFunction.put(
+                "description",
+                "Update the saved device location only when the user explicitly says their saved location is wrong, says they are no longer there, or directly asks Laiba to update their device location. Never call for a one-time city search."
+            );
+            updateLocationFunction.put("behavior", "NON_BLOCKING");
+
+            JSONObject updateLocationParameters = new JSONObject();
+            updateLocationParameters.put("type", "OBJECT");
+            updateLocationParameters.put("properties", new JSONObject());
+            updateLocationFunction.put(
+                "parameters", updateLocationParameters
+            );
+
+            JSONObject liveContextFunction = new JSONObject();
+            liveContextFunction.put("name", "get_live_conversation_context");
+            liveContextFunction.put("description",
+                "Return recent user and Laiba utterances from this Live call together with the persistent Personal Folder context. Use only when earlier wording, same-call context, or relevant saved personal information needs verification; do not call on every turn.");
+            liveContextFunction.put("behavior", "NON_BLOCKING");
+            JSONObject liveContextParameters = new JSONObject();
+            liveContextParameters.put("type", "OBJECT");
+            liveContextParameters.put("properties", new JSONObject());
+            liveContextFunction.put("parameters", liveContextParameters);
+
+            JSONObject awarenessEnabledFunction = new JSONObject();
+            awarenessEnabledFunction.put("name", "set_live_awareness_enabled");
+            awarenessEnabledFunction.put("description",
+                "Enable or disable proactive quiet-time Live conversation awareness. Call only when the user explicitly asks to turn it on or off.");
+            awarenessEnabledFunction.put("behavior", "NON_BLOCKING");
+            JSONObject awarenessEnabledProperty = new JSONObject();
+            awarenessEnabledProperty.put("type", "BOOLEAN");
+            awarenessEnabledProperty.put("description", "true to enable proactive awareness; false to disable it.");
+            JSONObject awarenessEnabledProperties = new JSONObject();
+            awarenessEnabledProperties.put("enabled", awarenessEnabledProperty);
+            JSONObject awarenessEnabledParameters = new JSONObject();
+            awarenessEnabledParameters.put("type", "OBJECT");
+            awarenessEnabledParameters.put("properties", awarenessEnabledProperties);
+            awarenessEnabledParameters.put("required", new JSONArray().put("enabled"));
+            awarenessEnabledFunction.put("parameters", awarenessEnabledParameters);
+
+            JSONObject awarenessIntervalFunction = new JSONObject();
+            awarenessIntervalFunction.put("name", "set_live_awareness_interval");
+            awarenessIntervalFunction.put("description",
+                "Set seconds to the exact requested recurring interval, from 1 to 86400; call only on explicit request. Call only for an explicit interval request.");
+            awarenessIntervalFunction.put("behavior", "NON_BLOCKING");
+            JSONObject awarenessSecondsProperty = new JSONObject();
+            awarenessSecondsProperty.put("type", "INTEGER");
+            awarenessSecondsProperty.put("description", "Exact recurring interval in whole seconds, from 1 through 86400.");
+            JSONObject awarenessProperties = new JSONObject();
+            awarenessProperties.put("seconds", awarenessSecondsProperty);
+            JSONObject awarenessParameters = new JSONObject();
+            awarenessParameters.put("type", "OBJECT");
+            awarenessParameters.put("properties", awarenessProperties);
+            awarenessParameters.put("required", new JSONArray().put("seconds"));
+            awarenessIntervalFunction.put("parameters", awarenessParameters);
+
+            JSONObject reminderFunction = new JSONObject();
+            reminderFunction.put("name", "schedule_user_reminder");
+            reminderFunction.put("description", "Create or replace a user reminder, independently of proactive Live awareness.");
+            reminderFunction.put("behavior", "BLOCKING");
+            JSONObject reminderProperties = new JSONObject();
+            reminderProperties.put("delay_seconds", new JSONObject().put("type", "INTEGER").put("description", "Seconds from now until the first reminder; 1 through 2592000."));
+            reminderProperties.put("message", new JSONObject().put("type", "STRING").put("description", "Short reminder text, preserving the user's intended task."));
+            reminderProperties.put("repeat", new JSONObject().put("type", "BOOLEAN").put("description", "false for one-time; true only when user explicitly requests repetition."));
+            reminderProperties.put("interval_seconds", new JSONObject().put("type", "INTEGER").put("description", "Required only for repeating reminders; repeat interval in seconds."));
+            JSONObject reminderParameters = new JSONObject();
+            reminderParameters.put("type", "OBJECT");
+            reminderParameters.put("properties", reminderProperties);
+            reminderParameters.put("required", new JSONArray().put("delay_seconds").put("message").put("repeat"));
+            reminderFunction.put("parameters", reminderParameters);
+
+            JSONObject cancelReminderFunction = new JSONObject();
+            cancelReminderFunction.put("name", "cancel_user_reminder");
+            cancelReminderFunction.put("description", "Delete only the specific saved reminder identified by reminder_id. Use after identifying the exact reminder; never delete all reminders.");
+            cancelReminderFunction.put("behavior", "NON_BLOCKING");
+            JSONObject cancelReminderProperties = new JSONObject();
+            cancelReminderProperties.put("reminder_id", new JSONObject().put("type", "INTEGER").put("description", "Exact id of the one reminder to delete."));
+            cancelReminderFunction.put("parameters", new JSONObject().put("type", "OBJECT")
+                .put("properties", cancelReminderProperties)
+                .put("required", new JSONArray().put("reminder_id")));
+
+            JSONObject scheduleSearchFunction = new JSONObject();
+            scheduleSearchFunction.put("name", "search_user_schedule");
+            scheduleSearchFunction.put("description", "Only for explicit user questions about saved reminders or schedules. Search both stores together using concise meaningful keywords; return only relevant matching entries.");
+            scheduleSearchFunction.put("behavior", "NON_BLOCKING");
+            JSONObject scheduleSearchProperties = new JSONObject();
+            scheduleSearchProperties.put("query", new JSONObject().put("type", "STRING").put("description", "Concise keywords describing the requested reminder or schedule."));
+            scheduleSearchFunction.put("parameters", new JSONObject().put("type", "OBJECT")
+                .put("properties", scheduleSearchProperties).put("required", new JSONArray().put("query")));
+
+            JSONObject saveScheduleFunction = new JSONObject();
+            saveScheduleFunction.put("name", "save_user_schedule");
+            saveScheduleFunction.put("description", "Save a user-requested schedule entry separately from reminders. Do not create unless explicitly requested.");
+            saveScheduleFunction.put("behavior", "BLOCKING");
+            JSONObject saveScheduleProperties = new JSONObject();
+            saveScheduleProperties.put("date_time", new JSONObject().put("type", "STRING").put("description", "The user's intended date and time, preserving their wording or exact date/time."));
+            saveScheduleProperties.put("title", new JSONObject().put("type", "STRING").put("description", "Short schedule event title."));
+            saveScheduleProperties.put("details", new JSONObject().put("type", "STRING").put("description", "Optional additional event details."));
+            saveScheduleFunction.put("parameters", new JSONObject().put("type", "OBJECT")
+                .put("properties", saveScheduleProperties)
+                .put("required", new JSONArray().put("date_time").put("title")));
+
+            JSONObject deleteScheduleFunction = new JSONObject();
+            deleteScheduleFunction.put("name", "delete_user_schedule");
+            deleteScheduleFunction.put("description", "Delete only the exact saved schedule identified by schedule_id after the user explicitly asks.");
+            deleteScheduleFunction.put("behavior", "NON_BLOCKING");
+            JSONObject deleteScheduleProperties = new JSONObject();
+            deleteScheduleProperties.put("schedule_id", new JSONObject().put("type", "INTEGER").put("description", "Exact id of the one schedule to delete."));
+            deleteScheduleFunction.put("parameters", new JSONObject().put("type", "OBJECT")
+                .put("properties", deleteScheduleProperties)
+                .put("required", new JSONArray().put("schedule_id")));
+
+            JSONObject awarenessStatusFunction = new JSONObject();
+            awarenessStatusFunction.put("name", "get_live_awareness_schedule");
+            awarenessStatusFunction.put("description", "Get the saved recurring Live awareness schedule. Use when the user asks whether it is ON or OFF, its interval, or its schedule details.");
+            awarenessStatusFunction.put("behavior", "NON_BLOCKING");
+            JSONObject awarenessStatusParameters = new JSONObject();
+            awarenessStatusParameters.put("type", "OBJECT");
+            awarenessStatusParameters.put("properties", new JSONObject());
+            awarenessStatusFunction.put("parameters", awarenessStatusParameters);
+
+            JSONObject languageFunction = new JSONObject();
+            languageFunction.put("name", "set_response_language");
+            languageFunction.put("description", "Use ONLY when the user explicitly asks to change Laiba's spoken language. Pass the requested language as a valid BCP-47 tag (for example ur-PK, pa-Arab, ps, ar, hi, zh-Hans, ja, ko, or any other valid language tag).");
+            languageFunction.put("behavior", "NON_BLOCKING");
+            JSONObject languageProperties = new JSONObject();
+            languageProperties.put("language", new JSONObject().put("type", "STRING").put("description", "BCP-47 language tag for the user's explicitly requested spoken language."));
+            languageFunction.put("parameters", new JSONObject()
+                .put("type", "OBJECT")
+                .put("properties", languageProperties)
+                .put("required", new JSONArray().put("language")));
+
             JSONArray functionDeclarations = new JSONArray();
             functionDeclarations.put(endCallFunction);
+            functionDeclarations.put(languageFunction);
+            functionDeclarations.put(modeFunction);
             functionDeclarations.put(webSearchFunction);
+            functionDeclarations.put(memoryQueryFunction);
             functionDeclarations.put(saveFavoriteFunction);
             functionDeclarations.put(deleteFavoriteFunction);
+            functionDeclarations.put(deleteFavoritesByNumbersFunction);
+            functionDeclarations.put(favoriteSearchFunction);
+            functionDeclarations.put(favoriteCountFunction);
+            functionDeclarations.put(personalSaveFunction);
+            functionDeclarations.put(personalPartDeleteFunction);
+            functionDeclarations.put(personalDeleteFunction);
+            functionDeclarations.put(updateLocationFunction);
+            functionDeclarations.put(liveContextFunction);
+            functionDeclarations.put(awarenessEnabledFunction);
+            functionDeclarations.put(awarenessIntervalFunction);
+            functionDeclarations.put(awarenessStatusFunction);
+            functionDeclarations.put(reminderFunction);
+            functionDeclarations.put(cancelReminderFunction);
+            functionDeclarations.put(scheduleSearchFunction);
+            functionDeclarations.put(saveScheduleFunction);
+            functionDeclarations.put(deleteScheduleFunction);
 
             JSONObject tool = new JSONObject();
             tool.put("functionDeclarations", functionDeclarations);
@@ -519,7 +1044,7 @@ public final class GeminiLiveSession {
             JSONObject message = new JSONObject();
             message.put("setup", setup);
 
-            Log.i(TAG, "SETUP_PAYLOAD=" + message.toString());
+            Log.i(TAG, "SETUP_PAYLOAD_CHARS=" + message.toString().length());
 
             boolean queued = webSocket.send(message.toString());
             Log.i(TAG, "SETUP_SEND_QUEUED=" + queued);
@@ -535,6 +1060,45 @@ public final class GeminiLiveSession {
                 "Gemini setup failed: " + safeMessage(error)
             );
             disconnect();
+        }
+    }
+
+    private void forwardAudioResponse(byte[] pcmData, int transport) {
+        if (pcmData == null || pcmData.length == 0) return;
+        synchronized (audioTransportLock) {
+            if (activeAudioTransport == AUDIO_TRANSPORT_NONE) {
+                activeAudioTransport = transport;
+            } else if (activeAudioTransport != transport) {
+                Log.w(TAG, "IGNORED_DUPLICATE_AUDIO_TRANSPORT=" + transport
+                    + " active=" + activeAudioTransport);
+                return;
+            }
+        }
+        listener.onAudioResponse(pcmData);
+    }
+
+    private void resetAudioTransportForNextTurn() {
+        synchronized (audioTransportLock) {
+            activeAudioTransport = AUDIO_TRANSPORT_NONE;
+        }
+    }
+
+    // Execute each Gemini tool-call ID once, even if its event is delivered again.
+    private final Object functionCallLock = new Object();
+    private final java.util.LinkedHashSet<String> handledFunctionCallIds =
+        new java.util.LinkedHashSet<>();
+
+    private boolean markFunctionCallHandled(String callId) {
+        synchronized (functionCallLock) {
+            if (!handledFunctionCallIds.add(callId)) return false;
+            if (handledFunctionCallIds.size() > 256) {
+                java.util.Iterator<String> iterator = handledFunctionCallIds.iterator();
+                if (iterator.hasNext()) {
+                    iterator.next();
+                    iterator.remove();
+                }
+            }
+            return true;
         }
     }
 
@@ -555,6 +1119,9 @@ public final class GeminiLiveSession {
 
             if (response.has("setupComplete")) {
                 ready = true;
+                liveAwarenessEngine.setPersonalFolderContext(
+                    personalMemoryStore == null ? "" : personalMemoryStore.getContext()
+                );
 
                 Runnable timeoutTask = setupTimeoutTask;
                 if (timeoutTask != null) {
@@ -562,6 +1129,9 @@ public final class GeminiLiveSession {
                     setupTimeoutTask = null;
                 }
 
+                awarenessScheduler.start(proactiveAwarenessEnabled, liveAwarenessSettings == null ? 15 : liveAwarenessSettings.getIntervalSeconds());
+                modelTurnComplete = true;
+                userReminderScheduler.activate();
                 listener.onConnected();
                 return;
             }
@@ -582,6 +1152,223 @@ public final class GeminiLiveSession {
                         String callId = call.optString("id", "");
 
                         if (callId.isEmpty()) continue;
+                        if (!markFunctionCallHandled(callId)) {
+                            Log.w(TAG, "IGNORED_DUPLICATE_FUNCTION_CALL id=" + callId
+                                + " name=" + functionName);
+                            continue;
+                        }
+
+                        if ("search_daily_memory".equals(functionName)
+                                || "web_search".equals(functionName)) {
+                            listener.onSearchStarted(functionName);
+                        }
+
+                        if ("set_response_language".equals(functionName)) {
+                            JSONObject args = call.optJSONObject("args");
+                            JSONObject result = new JSONObject();
+                            try {
+                                if (args == null) throw new IllegalArgumentException("Language is required");
+                                String newLanguageTag =
+                                    languageManager.setLanguage(args.optString("language", ""));
+                                String newLanguageName = languageManager.getLanguageName();
+                                result.put("status", "success");
+                                result.put("language", newLanguageTag);
+                                result.put("language_name", newLanguageName);
+                                result.put("message",
+                                    "Spoken language is now " + newLanguageName + " (" + newLanguageTag
+                                    + "). This successful setting immediately replaces the session's initial language and is saved for future calls.");
+                            } catch (Exception error) {
+                                result.put("status", "error");
+                                result.put("message", "Invalid language. Supply a valid BCP-47 language tag.");
+                                Log.w(TAG, "Language change rejected", error);
+                            }
+                            sendPersonalFunctionResponse(callId, functionName, result);
+                            continue;
+                        }
+
+                        if ("set_conversation_mode".equals(functionName)) {
+                            JSONObject args = call.optJSONObject("args");
+
+                            try {
+                                if (modeManager == null || args == null) {
+                                    throw new IllegalStateException(
+                                        "Conversation mode manager unavailable"
+                                    );
+                                }
+
+                                String requestedMode = args.optString(
+                                    "mode", ""
+                                ).trim().toUpperCase(java.util.Locale.ROOT);
+
+                                ModeManager.Mode selectedMode =
+                                    ModeManager.Mode.valueOf(requestedMode);
+
+                                String requestContext = args.optString("request", "").trim();
+                                if (!modeManager.consumeExplicitModeSwitchRequest(selectedMode, requestContext)) {
+                                    throw new IllegalArgumentException(
+                                        "No explicit mode-switch command was found in the latest user utterance. Keep the current mode active."
+                                    );
+                                }
+
+                                if (!args.has("permanent") || args.isNull("permanent")) {
+                                    throw new IllegalArgumentException(
+                                        "The permanent flag is required for every mode switch"
+                                    );
+                                }
+
+                                Object permanentValue = args.opt("permanent");
+                                if (!(permanentValue instanceof Boolean)) {
+                                    throw new IllegalArgumentException(
+                                        "The permanent flag must be a boolean"
+                                    );
+                                }
+
+                                boolean requestedPermanent =
+                                    (Boolean) permanentValue;
+
+                                synchronized (modeSwitchLock) {
+                                    if (pendingModeSwitch != null) {
+                                        throw new IllegalStateException(
+                                            "A conversation mode switch is already pending"
+                                        );
+                                    }
+
+                                    pendingModeSwitch = new PendingModeSwitch(
+                                        callId,
+                                        functionName,
+                                        selectedMode,
+                                        requestedPermanent
+                                    );
+                                    schedulePendingModeSwitchLocked();
+                                }
+
+                                Log.i(
+                                    TAG,
+                                    "CONVERSATION_MODE_SWITCH_PENDING="
+                                        + selectedMode.name()
+                                        + " permanent=" + requestedPermanent
+                                );
+
+                            } catch (Exception error) {
+                                Log.e(
+                                    TAG,
+                                    "Conversation mode switch failed",
+                                    error
+                                );
+
+                                JSONObject result = new JSONObject();
+                                result.put("status", "error");
+                                result.put(
+                                    "message",
+                                    "Unable to change mode. Valid modes are SERIOUS, AKADDU, COMEDY, GEN_Z_GIRLFRIEND, FRIENDS, and NOSTALGIA."
+                                );
+                                sendPersonalFunctionResponse(
+                                    callId, functionName, result
+                                );
+                            }
+
+                            continue;
+                        }
+
+                        if ("delete_favorites_by_numbers".equals(functionName)) {
+                            JSONObject args = call.optJSONObject("args");
+                            JSONObject result;
+
+                            try {
+                                if (favoritesStore == null || args == null) {
+                                    throw new IllegalStateException(
+                                        "Favorites storage unavailable"
+                                    );
+                                }
+
+                                java.util.List<Integer> requestedNumbers =
+                                    new java.util.ArrayList<>();
+
+                                JSONArray suppliedNumbers =
+                                    args.optJSONArray("messageNumbers");
+
+                                if (suppliedNumbers != null) {
+                                    for (int n = 0; n < suppliedNumbers.length(); n++) {
+                                        Object value = suppliedNumbers.opt(n);
+
+                                        if (!(value instanceof Number)) {
+                                            throw new IllegalArgumentException(
+                                                "Invalid Favorite message number"
+                                            );
+                                        }
+
+                                        Number numeric = (Number) value;
+                                        double decimal = numeric.doubleValue();
+                                        int number = numeric.intValue();
+
+                                        if (decimal != number || number <= 0) {
+                                            throw new IllegalArgumentException(
+                                                "Invalid Favorite message number"
+                                            );
+                                        }
+
+                                        requestedNumbers.add(number);
+                                    }
+                                }
+
+                                boolean hasRangeStart = args.has("startMessageNumber");
+                                boolean hasRangeEnd = args.has("endMessageNumber");
+
+                                if (hasRangeStart != hasRangeEnd ||
+                                        (suppliedNumbers != null &&
+                                        (hasRangeStart || hasRangeEnd))) {
+                                    throw new IllegalArgumentException(
+                                        "Supply either individual messageNumbers or both range endpoints."
+                                    );
+                                }
+
+                                int rangeStart = 0;
+                                int rangeEnd = 0;
+
+                                if (hasRangeStart) {
+                                    Object startValue = args.opt("startMessageNumber");
+                                    Object endValue = args.opt("endMessageNumber");
+
+                                    if (!(startValue instanceof Number) ||
+                                            !(endValue instanceof Number)) {
+                                        throw new IllegalArgumentException(
+                                            "Invalid Favorite message number range."
+                                        );
+                                    }
+
+                                    Number startNumeric = (Number) startValue;
+                                    Number endNumeric = (Number) endValue;
+                                    rangeStart = startNumeric.intValue();
+                                    rangeEnd = endNumeric.intValue();
+
+                                    if (startNumeric.doubleValue() != rangeStart ||
+                                            endNumeric.doubleValue() != rangeEnd ||
+                                            rangeStart <= 0 || rangeEnd < rangeStart) {
+                                        throw new IllegalArgumentException(
+                                            "Invalid Favorite message number range."
+                                        );
+                                    }
+                                }
+
+                                result = favoritesStore.deleteByMessageNumbers(
+                                    requestedNumbers, rangeStart, rangeEnd
+                                );
+
+                            } catch (Exception error) {
+                                Log.e(TAG, "Batch Favorites deletion failed", error);
+                                result = new JSONObject();
+                                result.put("status", "error");
+                                result.put(
+                                    "message",
+                                    "Batch Favorites deletion failed."
+                                );
+                            }
+
+                            sendFavoritesFunctionResponse(
+                                callId, functionName, result
+                            );
+                            continue;
+                        }
 
                         if ("save_favorite".equals(functionName) ||
                                 "delete_favorite".equals(functionName)) {
@@ -618,6 +1405,358 @@ public final class GeminiLiveSession {
                             continue;
                         }
 
+                        if ("count_favorites".equals(functionName)) {
+                            JSONObject result;
+
+                            try {
+                                if (favoritesStore == null) {
+                                    throw new IllegalStateException(
+                                        "Favorites storage unavailable"
+                                    );
+                                }
+
+                                result = favoritesStore.countFavorites();
+
+                            } catch (Exception error) {
+                                Log.e(TAG, "Favorites count failed", error);
+                                result = new JSONObject();
+                                result.put("status", "error");
+                                result.put(
+                                    "message",
+                                    "Favorites count is temporarily unavailable."
+                                );
+                            }
+
+                            sendFavoritesFunctionResponse(
+                                callId, functionName, result
+                            );
+                            continue;
+                        }
+
+                        if ("search_favorites".equals(functionName)) {
+                            JSONObject args = call.optJSONObject("args");
+                            String query = args == null
+                                ? "" : args.optString("query", "");
+                            String keywords = args == null
+                                ? "" : args.optString("keywords", "");
+                            int messageNumber = args == null
+                                ? 0 : Math.max(0, args.optInt("messageNumber", 0));
+                            int offset = args == null
+                                ? 0 : Math.max(0, args.optInt("offset", 0));
+
+                            JSONObject result;
+
+                            try {
+                                if (favoritesStore == null) {
+                                    throw new IllegalStateException(
+                                        "Favorites storage unavailable"
+                                    );
+                                }
+
+                                result = favoritesStore.search(
+                                    query, keywords, offset, messageNumber
+                                );
+
+                            } catch (Exception error) {
+                                Log.e(TAG, "Favorites search failed", error);
+                                result = new JSONObject();
+                                result.put("status", "error");
+                                result.put(
+                                    "message",
+                                    "Favorites search is temporarily unavailable."
+                                );
+                                result.put("results", new JSONArray());
+                            }
+
+                            sendFavoritesFunctionResponse(
+                                callId, functionName, result
+                            );
+                            continue;
+                        }
+
+
+
+                        if ("update_saved_device_location".equals(functionName)) {
+                            listener.onLocationUpdateRequested(callId);
+                            continue;
+                        }
+
+                        if ("save_personal_messages".equals(functionName)) {
+                            JSONObject args = call.optJSONObject("args");
+                            JSONObject result;
+                            try {
+                                if (personalMemoryStore == null || args == null) {
+                                    throw new IllegalStateException("Personal Folder storage unavailable");
+                                }
+                                String personalMessageText = args.optString("message", "").trim();
+                                if (personalMessageText.isEmpty()) {
+                                    throw new IllegalArgumentException("A Personal Folder message is required");
+                                }
+                                result = personalMemoryStore.saveMessage(personalMessageText);
+                                if ("saved".equals(result.optString("status"))) {
+                                    liveAwarenessEngine.setPersonalFolderContext(
+                                        personalMemoryStore.getContext()
+                                    );
+                                }
+                            } catch (Exception error) {
+                                Log.e(TAG, "Personal Folder save failed", error);
+                                result = new JSONObject();
+                                result.put("status", "error");
+                                result.put("message", "Personal Folder save failed.");
+                            }
+                            sendPersonalFunctionResponse(callId, functionName, result);
+                            continue;
+                        }
+
+                        if ("delete_personal_information".equals(functionName)) {
+                            JSONObject args = call.optJSONObject("args");
+                            JSONObject result;
+                            try {
+                                if (personalMemoryStore == null || args == null) {
+                                    throw new IllegalStateException("Personal Folder storage unavailable");
+                                }
+                                String target = args.optString("target", "").trim();
+                                result = personalMemoryStore.deleteMessagePart(target);
+                                if ("deleted".equals(result.optString("status"))) {
+                                    liveAwarenessEngine.setPersonalFolderContext(
+                                        personalMemoryStore.getContext()
+                                    );
+                                }
+                            } catch (Exception error) {
+                                Log.e(TAG, "Personal Folder part deletion failed", error);
+                                result = new JSONObject();
+                                result.put("status", "error");
+                                result.put("message", "Personal Folder part deletion failed.");
+                            }
+                            sendPersonalFunctionResponse(callId, functionName, result);
+                            continue;
+                        }
+
+                        if ("delete_personal_folder".equals(functionName)) {
+                            JSONObject args = call.optJSONObject("args");
+                            JSONObject result;
+                            try {
+                                if (personalMemoryStore == null || args == null) {
+                                    throw new IllegalStateException("Personal Folder storage unavailable");
+                                }
+                                if (!args.optBoolean("confirmed", false)) {
+                                    result = new JSONObject();
+                                    result.put("status", "confirmation_required");
+                                    result.put("message", "The entire Personal Folder was not deleted. Ask the user for explicit confirmation first.");
+                                } else {
+                                    result = personalMemoryStore.deleteAllPersonalData();
+                                    liveAwarenessEngine.setPersonalFolderContext(
+                                        personalMemoryStore.getContext()
+                                    );
+                                }
+                            } catch (Exception error) {
+                                Log.e(TAG, "Personal Folder deletion failed", error);
+                                result = new JSONObject();
+                                result.put("status", "error");
+                                result.put("message", "Personal Folder deletion failed.");
+                            }
+                            sendPersonalFunctionResponse(callId, functionName, result);
+                            continue;
+                        }
+
+                        if ("schedule_user_reminder".equals(functionName)) {
+                            JSONObject args = call.optJSONObject("args");
+                            JSONObject result = new JSONObject();
+                            try {
+                                if (args == null) throw new IllegalArgumentException("Reminder details are missing.");
+                                int delay = args.optInt("delay_seconds", -1);
+                                String reminderMessage = args.optString("message", "").trim();
+                                Object repeatValue = args.opt("repeat");
+                                if (!(repeatValue instanceof Boolean)) throw new IllegalArgumentException("repeat must be true or false.");
+                                boolean repeat = (Boolean) repeatValue;
+                                int interval = repeat ? args.optInt("interval_seconds", -1) : 0;
+                                if (reminderMessage.isEmpty()) throw new IllegalArgumentException("Reminder message is empty.");
+                                if (!userReminderScheduler.schedule(delay, interval, repeat, reminderMessage)) {
+                                    throw new IllegalArgumentException("Exact reminder scheduling is unavailable. Allow Laiba's Notifications and Alarms & reminders access, then try again.");
+                                }
+                                synchronized (reminderLock) { pendingReminderMessage = null; }
+                                result.put("status", "scheduled");
+                                result.put("repeat", repeat);
+                                result.put("delay_seconds", delay);
+                                if (repeat) result.put("interval_seconds", interval);
+                                result.put("message", repeat ? "Repeating reminder scheduled." : "One-time reminder scheduled; it will fire once and then clear.");
+                            } catch (Exception error) {
+                                result.put("status", "error");
+                                result.put("message", error.getMessage() == null ? "Unable to schedule reminder." : error.getMessage());
+                            }
+                            sendPersonalFunctionResponse(callId, functionName, result);
+                            continue;
+                        }
+
+                        if ("search_user_schedule".equals(functionName)) {
+                            JSONObject args = call.optJSONObject("args");
+                            JSONObject result = new JSONObject();
+                            try {
+                                String query = args == null ? "" : args.optString("query", "").trim();
+                                if (query.isEmpty()) throw new IllegalArgumentException("A schedule search query is required.");
+                                JSONArray combined = ReminderNotificationSystem.searchSaved(appContext, query);
+                                JSONArray schedules = scheduleStore.search(query);
+                                int reminderCount = combined.length();
+                                for (int scheduleIndex = 0; scheduleIndex < schedules.length(); scheduleIndex++) combined.put(schedules.getJSONObject(scheduleIndex));
+                                result.put("status", "ok");
+                                result.put("query", query);
+                                result.put("reminder_count", reminderCount);
+                                result.put("schedule_count", schedules.length());
+                                result.put("result_count", combined.length());
+                                result.put("results", combined);
+                            } catch (Exception error) {
+                                result.put("status", "error");
+                                result.put("message", error.getMessage() == null ? "Reminder and schedule search failed." : error.getMessage());
+                                result.put("results", new JSONArray());
+                            }
+                            sendPersonalFunctionResponse(callId, functionName, result);
+                            continue;
+                        }
+
+                        if ("save_user_schedule".equals(functionName)) {
+                            JSONObject args = call.optJSONObject("args");
+                            JSONObject result;
+                            try {
+                                if (args == null) throw new IllegalArgumentException("Schedule details are missing.");
+                                result = scheduleStore.save(args.optString("date_time", ""),
+                                    args.optString("title", ""), args.optString("details", ""));
+                            } catch (Exception error) {
+                                result = new JSONObject();
+                                result.put("status", "error");
+                                result.put("message", error.getMessage() == null ? "Could not save schedule." : error.getMessage());
+                            }
+                            sendPersonalFunctionResponse(callId, functionName, result);
+                            continue;
+                        }
+
+                        if ("delete_user_schedule".equals(functionName)) {
+                            JSONObject args = call.optJSONObject("args");
+                            JSONObject result;
+                            try {
+                                if (args == null) throw new IllegalArgumentException("A schedule_id is required.");
+                                result = scheduleStore.delete(args.optLong("schedule_id", 0L));
+                            } catch (Exception error) {
+                                result = new JSONObject();
+                                result.put("status", "error");
+                                result.put("message", error.getMessage() == null ? "Could not delete schedule." : error.getMessage());
+                            }
+                            sendPersonalFunctionResponse(callId, functionName, result);
+                            continue;
+                        }
+
+                        if ("cancel_user_reminder".equals(functionName)) {
+                            JSONObject args = call.optJSONObject("args");
+                            JSONObject result = new JSONObject();
+                            long reminderId = args == null ? 0L : args.optLong("reminder_id", 0L);
+                            boolean deleted = userReminderScheduler.cancel(reminderId);
+                            result.put("status", deleted ? "deleted" : "not_found");
+                            result.put("reminder_id", reminderId);
+                            result.put("message", deleted ? "Only the requested reminder was deleted." : "That saved reminder was not found.");
+                            sendPersonalFunctionResponse(callId, functionName, result);
+                            continue;
+                        }
+
+                        if ("get_live_awareness_schedule".equals(functionName)) {
+                            JSONObject result = new JSONObject();
+                            result.put("status", "ok");
+                            result.put("enabled", liveAwarenessSettings != null && liveAwarenessSettings.isEnabled());
+                            result.put("interval_seconds", liveAwarenessSettings == null ? 15 : liveAwarenessSettings.getIntervalSeconds());
+                            result.put("repeats_automatically", true);
+                            result.put("waits_when_conversation_busy", true);
+                            sendPersonalFunctionResponse(callId, functionName, result);
+                            continue;
+                        }
+
+                        if ("set_live_awareness_enabled".equals(functionName)) {
+                            JSONObject args = call.optJSONObject("args");
+                            JSONObject result = new JSONObject();
+                            try {
+                                if (args == null || !args.has("enabled") || liveAwarenessSettings == null) {
+                                    throw new IllegalArgumentException("An enabled boolean is required.");
+                                }
+                                Object enabledValue = args.opt("enabled");
+                                if (!(enabledValue instanceof Boolean)) {
+                                    throw new IllegalArgumentException("The enabled value must be true or false.");
+                                }
+                                boolean enabled = (Boolean) enabledValue;
+                                if (!liveAwarenessSettings.setEnabled(enabled)) {
+                                    throw new IllegalStateException("Unable to save the Live awareness setting.");
+                                }
+                                proactiveAwarenessEnabled = enabled;
+                                awarenessScheduler.setEnabled(enabled);
+                                result.put("status", "saved");
+                                result.put("enabled", enabled);
+                                result.put("message", enabled
+                                    ? "Proactive Live awareness is now ON."
+                                    : "Proactive Live awareness is now OFF.");
+                            } catch (Exception error) {
+                                result.put("status", "error");
+                                result.put("message", error.getMessage() == null
+                                    ? "Unable to update Live awareness." : error.getMessage());
+                            }
+                            sendPersonalFunctionResponse(callId, functionName, result);
+                            continue;
+                        }
+
+                        if ("set_live_awareness_interval".equals(functionName)) {
+                            JSONObject args = call.optJSONObject("args");
+                            JSONObject result = new JSONObject();
+                            try {
+                                if (args == null || liveAwarenessSettings == null) {
+                                    throw new IllegalStateException("Live awareness settings unavailable");
+                                }
+                                int seconds = args.optInt("seconds", -1);
+                                if (!liveAwarenessSettings.setIntervalSeconds(seconds)) {
+                                    throw new IllegalArgumentException("Choose a whole-number interval from 1 to 86400 seconds.");
+                                }
+                                awarenessScheduler.setIntervalSeconds(seconds);
+                                result.put("status", "saved");
+                                result.put("seconds", seconds);
+                                result.put("enabled", liveAwarenessSettings.isEnabled());
+                                result.put("repeats", true);
+                                result.put("message", "Recurring Live awareness interval saved.");
+                            } catch (Exception error) {
+                                result.put("status", "invalid");
+                                result.put("message", error.getMessage() == null
+                                    ? "Unable to update the Live awareness interval." : error.getMessage());
+                            }
+                            sendPersonalFunctionResponse(callId, functionName, result);
+                            continue;
+                        }
+
+                        if ("get_live_conversation_context".equals(functionName)) {
+                            JSONObject result = new JSONObject();
+                            String context = liveAwarenessEngine.buildContextWithPersonalFolder();
+                            result.put("status",
+                                liveAwarenessEngine.hasMessages() ||
+                                liveAwarenessEngine.hasPersonalFolderContext() ? "ok" : "empty");
+                            result.put("context", context);
+                            sendPersonalFunctionResponse(callId, functionName, result);
+                            continue;
+                        }
+
+                        if ("search_daily_memory".equals(functionName)) {
+                            JSONObject args = call.optJSONObject("args");
+                            String query = args == null ? "" : args.optString("query", "");
+                            String navigation = args == null
+                                ? "search" : args.optString("navigation", "search");
+
+                            if (memoryRetriever == null || query.trim().isEmpty()) {
+                                JSONObject result = new JSONObject();
+                                result.put("status", "error");
+                                result.put("message", "Daily memory search is unavailable or the query is empty.");
+                                sendMemorySearchFunctionResponse(callId, result);
+                            } else {
+                                memoryRetriever.searchAsync(query, navigation,
+                                    new MemoryRetriever.Callback() {
+                                        @Override public void onResult(JSONObject result) {
+                                            sendMemorySearchFunctionResponse(callId, result);
+                                        }
+                                    });
+                            }
+                            continue;
+                        }
+
                         if ("web_search".equals(functionName)) {
                             JSONObject args = call.optJSONObject("args");
                             String query = args == null
@@ -629,20 +1768,29 @@ public final class GeminiLiveSession {
                                 new WebSearchManager.Callback() {
                                     @Override
                                     public void onSuccess(
-                                            java.util.List<WebSearchManager.Result> results) {
+                                            WebSearchManager.SearchResponse response) {
                                         try {
                                             JSONArray items = new JSONArray();
 
-                                            for (WebSearchManager.Result item : results) {
+                                            for (WebSearchManager.Result item : response.results) {
                                                 JSONObject entry = new JSONObject();
+                                                entry.put("position", item.position);
                                                 entry.put("title", item.title);
                                                 entry.put("snippet", item.snippet);
                                                 entry.put("url", item.url);
+                                                entry.put("domain", item.domain);
                                                 items.put(entry);
                                             }
 
                                             JSONObject result = new JSONObject();
                                             result.put("status", "ok");
+                                            result.put("query", response.query);
+                                            result.put("provider", response.provider);
+                                            result.put("raw_result_count", response.rawResultCount);
+                                            result.put("unique_result_count", response.uniqueResultCount);
+                                            result.put("results_truncated", response.uniqueResultCount > response.results.size());
+                                            result.put("duplicates_removed", response.duplicatesRemoved);
+                                            result.put("result_count", response.results.size());
                                             result.put("results", items);
 
                                             sendWebSearchFunctionResponse(callId, result);
@@ -719,15 +1867,26 @@ public final class GeminiLiveSession {
             JSONObject serverContent =
                 response.optJSONObject("serverContent");
 
-            if (serverContent == null) {
-                // toolCall / toolCallCancellation / usageMetadata etc.
-                return;
+            // Transcription fields may arrive beside serverContent or inside it.
+            // Prefer the nested field and use the top-level field only as a fallback,
+            // so one server event is never processed twice.
+            JSONObject interimInputTranscription = serverContent == null
+                ? null
+                : serverContent.optJSONObject("interimInputTranscription");
+            if (interimInputTranscription == null) {
+                interimInputTranscription =
+                    response.optJSONObject("interimInputTranscription");
+            }
+            if (interimInputTranscription != null) {
+                updateInterimInputTranscription(interimInputTranscription);
             }
 
-            // Collect the user's finalized speech transcription.
-            JSONObject inputTranscription =
-                serverContent.optJSONObject("inputTranscription");
-
+            JSONObject inputTranscription = serverContent == null
+                ? null
+                : serverContent.optJSONObject("inputTranscription");
+            if (inputTranscription == null) {
+                inputTranscription = response.optJSONObject("inputTranscription");
+            }
             if (inputTranscription != null) {
                 appendTranscription(
                     inputTranscription,
@@ -736,10 +1895,14 @@ public final class GeminiLiveSession {
                 );
             }
 
-            // Collect Laiba's spoken-response transcription.
-            JSONObject outputTranscription =
-                serverContent.optJSONObject("outputTranscription");
-
+            // Keep Laiba's output-transcription path unchanged; only fall back
+            // to the top-level location when serverContent does not contain it.
+            JSONObject outputTranscription = serverContent == null
+                ? null
+                : serverContent.optJSONObject("outputTranscription");
+            if (outputTranscription == null) {
+                outputTranscription = response.optJSONObject("outputTranscription");
+            }
             if (outputTranscription != null) {
                 appendTranscription(
                     outputTranscription,
@@ -748,10 +1911,20 @@ public final class GeminiLiveSession {
                 );
             }
 
-            // Barge-in: discard unfinished transcript buffers.
-            if (serverContent.optBoolean("interrupted", false)) {
-                inputTranscriptBuffer.setLength(0);
-                outputTranscriptBuffer.setLength(0);
+            // A response containing only standalone transcription is still handled.
+            if (serverContent == null) {
+                return;
+            }
+
+            // Preserve partial messages when an interruption occurs.
+            boolean interruptedTurn = serverContent.optBoolean("interrupted", false);
+            if (interruptedTurn) {
+                resetAudioTransportForNextTurn();
+                modelTurnComplete = false;
+                proactiveCheckInFlight = false;
+                proactiveResponseActive = false;
+        
+                flushPendingTranscriptions();
 
                 Log.i(TAG, "SERVER_INTERRUPTED");
                 listener.onInterrupted();
@@ -760,7 +1933,7 @@ public final class GeminiLiveSession {
             JSONObject modelTurn =
                 serverContent.optJSONObject("modelTurn");
 
-            if (modelTurn != null) {
+            if (modelTurn != null && !interruptedTurn) {
                 JSONArray parts = modelTurn.optJSONArray("parts");
 
                 if (parts != null) {
@@ -778,18 +1951,27 @@ public final class GeminiLiveSession {
 
                         byte[] pcm = Base64.decode(data, Base64.DEFAULT);
                         if (pcm.length > 0) {
-                            listener.onAudioResponse(pcm);
+                            forwardAudioResponse(pcm, AUDIO_TRANSPORT_JSON);
                         }
                     }
                 }
             }
 
             if (serverContent.optBoolean("turnComplete", false)) {
-                flushTranscription(inputTranscriptBuffer, true);
-                flushTranscription(outputTranscriptBuffer, false);
+                flushPendingTranscriptions();
+                synchronized (awarenessLock) {
+                    modelTurnComplete = true;
+                    proactiveCheckInFlight = false;
+                    if (audioPlaybackIdle) proactiveResponseActive = false;
+                }
 
                 Log.i(TAG, "SERVER_TURN_COMPLETE");
+                resetAudioTransportForNextTurn();
                 listener.onTurnComplete();
+                if (audioPlaybackIdle) {
+                    awarenessScheduler.onReady();
+                    dispatchPendingUserReminder();
+                }
             }
 
         } catch (Exception error) {
@@ -802,15 +1984,44 @@ public final class GeminiLiveSession {
         }
     }
 
-    private void appendTranscription(
+    private synchronized void flushPendingTranscriptions() {
+        if (inputTranscriptBuffer.length() == 0 && !interimInputTranscript.isEmpty()) {
+            inputTranscriptBuffer.append(interimInputTranscript);
+        }
+        interimInputTranscript = "";
+        flushTranscription(inputTranscriptBuffer, true);
+        flushTranscription(outputTranscriptBuffer, false);
+    }
+
+    private synchronized void updateInterimInputTranscription(JSONObject transcription) {
+        String text = transcription.optString("text", "");
+        // The interim field contains the whole current hypothesis; replace, never append.
+        interimInputTranscript = text;
+        if (!text.isEmpty()) {
+            listener.onUserTranscriptionPartial(text);
+        }
+    }
+
+    private synchronized void appendTranscription(
             JSONObject transcription,
             StringBuilder buffer,
             boolean user) {
 
+        if (user && buffer.length() == 0 && modeManager != null) {
+            modeManager.clearLatestUserUtterance();
+        }
+
         String text = transcription.optString("text", "");
+        if (user && !text.isEmpty()) {
+            // A finalized transcript supersedes the interim hypothesis.
+            interimInputTranscript = "";
+        }
 
         if (!text.isEmpty()) {
             buffer.append(text);
+            String partial = buffer.toString();
+            if (user) listener.onUserTranscriptionPartial(partial);
+            else listener.onLaibaTranscriptionPartial(partial);
         }
 
         if (transcription.optBoolean("finished", false)) {
@@ -818,7 +2029,7 @@ public final class GeminiLiveSession {
         }
     }
 
-    private void flushTranscription(
+    private synchronized void flushTranscription(
             StringBuilder buffer,
             boolean user) {
 
@@ -828,9 +2039,262 @@ public final class GeminiLiveSession {
         if (completed.isEmpty()) return;
 
         if (user) {
+            liveAwarenessEngine.record("USER", completed);
+            synchronized (awarenessLock) {
+                // Transcript completion is another reliable confirmation of user speech.
+                modelTurnComplete = false;
+                modelAudioSeen = false;
+                proactiveCheckInFlight = false;
+                proactiveResponseActive = false;
+            }
+            
             listener.onUserTranscription(completed);
         } else {
+            liveAwarenessEngine.record("LAIBA", completed);
             listener.onLaibaTranscription(completed);
+        }
+    }
+
+    /**
+     * Called as soon as a model audio chunk is queued for speaker playback.
+     * A pending mode switch must not start its one-second pause while audio
+     * is still arriving or playing.
+     */
+    public void onAudioPlaybackQueued() {
+        modelAudioSeen = true;
+        synchronized (modeSwitchLock) {
+            audioPlaybackIdle = false;
+            if (modeSwitchTask != null) {
+                modeSwitchHandler.removeCallbacks(modeSwitchTask);
+                modeSwitchTask = null;
+            }
+        }
+    }
+
+    /**
+     * Called only after AudioOutputManager confirms that its queue and
+     * AudioTrack playback buffer have fully drained.
+     */
+    public void onAudioPlaybackDrained() {
+        synchronized (modeSwitchLock) {
+            audioPlaybackIdle = true;
+            schedulePendingModeSwitchLocked();
+        }
+        synchronized (awarenessLock) {
+            if (modelTurnComplete) proactiveResponseActive = false;
+        }
+        if (modelTurnComplete) awarenessScheduler.onReady();
+        userReminderScheduler.onReady();
+        dispatchPendingUserReminder();
+    }
+
+    /** Suppress speaker loopback only while a proactive response is playing. */
+    public boolean shouldSuppressMicrophoneDuringProactivePlayback() {
+        return proactiveResponseActive && !audioPlaybackIdle;
+    }
+
+    /** User speech defers delivery while Gemini processes it; the clock keeps running. */
+    public void onMicrophoneActivity() {
+        if (modeManager != null) modeManager.clearLatestUserUtterance();
+        synchronized (awarenessLock) {
+            if (modelTurnComplete && audioPlaybackIdle) {
+                modelTurnComplete = false;
+                proactiveCheckInFlight = false;
+                proactiveResponseActive = false;
+            }
+        }
+    }
+
+    private boolean deliverUserReminder(String reminderMessage) {
+        if (!ready || disconnecting) return false;
+        synchronized (reminderLock) {
+            if (!audioPlaybackIdle || !modelTurnComplete) {
+                pendingReminderMessage = reminderMessage;
+                Log.i(TAG, "USER_REMINDER_QUEUED_UNTIL_LIVE_AUDIO_IDLE");
+                return true;
+            }
+        }
+        return sendUserReminderNow(reminderMessage);
+    }
+
+    private boolean sendUserReminderNow(String reminderMessage) {
+        if (!ready || disconnecting || !audioPlaybackIdle || !modelTurnComplete) return false;
+        try {
+            String prompt = "USER REMINDER — This is a reminder the user explicitly scheduled. Speak it naturally and briefly in the active mode and language. Do not mention internal tools or scheduling mechanics. Reminder: " + reminderMessage;
+            JSONObject part = new JSONObject().put("text", prompt);
+            JSONObject content = new JSONObject().put("role", "user").put("parts", new JSONArray().put(part));
+            JSONObject clientContent = new JSONObject().put("turns", new JSONArray().put(content)).put("turnComplete", true);
+            boolean sent = socket != null && socket.send(new JSONObject().put("clientContent", clientContent).toString());
+            if (sent) {
+                synchronized (awarenessLock) { modelTurnComplete = false; }
+            }
+            Log.i(TAG, "USER_REMINDER_DELIVERED=" + sent);
+            return sent;
+        } catch (Exception error) {
+            Log.e(TAG, "USER_REMINDER_DELIVERY_FAILED", error);
+            return false;
+        }
+    }
+
+    private void dispatchPendingUserReminder() {
+        if (!ready || disconnecting || !audioPlaybackIdle || !modelTurnComplete) return;
+        String pending;
+        synchronized (reminderLock) {
+            pending = pendingReminderMessage;
+            pendingReminderMessage = null;
+        }
+        if (pending == null) return;
+        if (!sendUserReminderNow(pending)) {
+            ReminderNotificationSystem.startVoice(appContext, System.currentTimeMillis(), pending);
+        }
+    }
+
+    private void speakPendingReminderLocally() {
+        String pending;
+        synchronized (reminderLock) {
+            pending = pendingReminderMessage;
+            pendingReminderMessage = null;
+        }
+        if (pending != null) {
+            ReminderNotificationSystem.startVoice(appContext, System.currentTimeMillis(), pending);
+        }
+    }
+
+    private boolean runProactiveAwarenessCheck() {
+        synchronized (awarenessLock) {
+            if (!ready || disconnecting || !proactiveAwarenessEnabled ||
+                    !modelTurnComplete || !audioPlaybackIdle ||
+                    proactiveCheckInFlight || !liveAwarenessEngine.hasMessages()) return false;
+            proactiveCheckInFlight = true;
+            proactiveResponseActive = true;
+            modelTurnComplete = false;
+        }
+        try {
+            String recentContext = liveAwarenessEngine.buildContext();
+            String prompt = "INTERNAL LIVE AWARENESS CHECK — this is not a user utterance and must never be mentioned. "
+                + "Your task is to restart the conversation now. You MUST produce one short spoken response in Laiba's active mode, naturally continuing the latest user topic or asking one relevant follow-up question that invites the user to respond. Do not wait for a new user question and do not remain silent merely because the user is quiet. Never give a generic timer/check-in announcement or repeat prior content. Remain silent only if the context clearly shows goodbye/end-call or contains no usable conversation topic.\\n\\n"
+                + recentContext;
+            JSONObject part = new JSONObject().put("text", prompt);
+            JSONObject content = new JSONObject();
+            content.put("role", "user");
+            content.put("parts", new JSONArray().put(part));
+            JSONObject clientContent = new JSONObject();
+            clientContent.put("turns", new JSONArray().put(content));
+            clientContent.put("turnComplete", true);
+            JSONObject outgoing = new JSONObject();
+            outgoing.put("clientContent", clientContent);
+            WebSocket current = socket;
+            boolean sent = current != null && ready && !disconnecting && current.send(outgoing.toString());
+            Log.i(TAG, "PROACTIVE_AWARENESS_SENT=" + sent + " intervalSeconds=" + awarenessScheduler.getIntervalSeconds());
+            if (!sent) {
+                synchronized (awarenessLock) {
+                    proactiveCheckInFlight = false;
+                    proactiveResponseActive = false;
+                    modelTurnComplete = true;
+                }
+            }
+            return sent;
+        } catch (Exception error) {
+            synchronized (awarenessLock) {
+                proactiveCheckInFlight = false;
+                proactiveResponseActive = false;
+                modelTurnComplete = true;
+            }
+            Log.e(TAG, "Proactive awareness request failed", error);
+            return false;
+        }
+    }
+
+    private void schedulePendingModeSwitchLocked() {
+        if (pendingModeSwitch == null || !audioPlaybackIdle ||
+                modeSwitchTask != null || disconnecting) {
+            return;
+        }
+
+        Runnable task = this::completePendingModeSwitch;
+        modeSwitchTask = task;
+        modeSwitchHandler.postDelayed(task, MODE_SWITCH_PAUSE_MS);
+    }
+
+    private void completePendingModeSwitch() {
+        PendingModeSwitch pending;
+
+        synchronized (modeSwitchLock) {
+            if (pendingModeSwitch == null || !audioPlaybackIdle ||
+                    disconnecting) {
+                modeSwitchTask = null;
+                return;
+            }
+
+            pending = pendingModeSwitch;
+            pendingModeSwitch = null;
+            modeSwitchTask = null;
+        }
+
+        JSONObject result = new JSONObject();
+
+        try {
+            boolean selected;
+
+            if (pending.permanent) {
+                selected = modeManager.selectPermanentMode(pending.mode);
+            } else {
+                selected = modeManager.selectMode(pending.mode);
+            }
+
+            if (!selected) {
+                throw new IllegalStateException(
+                    "Conversation mode selection failed"
+                );
+            }
+
+            result.put("status", "ok");
+            result.put("active_mode", modeManager.getActiveModeName());
+            result.put("permanent", modeManager.isPermanentMode());
+            result.put("mode_prompt", modeManager.getActivePrompt());
+            result.put(
+                "instruction",
+                "The transition sentence has finished and the one-second pause is complete. The requested mode is now active. First, speak one brief, natural activation acknowledgement in the newly activated mode's own personality and style, clearly confirming that this mode is now active. Do not use the previous mode's style for this acknowledgement. Then continue using the supplied mode_prompt from this point onward. Never speak, quote, or summarize the prompt itself."
+            );
+
+            Log.i(
+                TAG,
+                "CONVERSATION_MODE_CHANGED="
+                    + modeManager.getActiveModeName()
+                    + " permanent="
+                    + modeManager.isPermanentMode()
+            );
+
+        } catch (Exception error) {
+            Log.e(TAG, "Delayed conversation mode switch failed", error);
+            try {
+                result.put("status", "error");
+                result.put(
+                    "message",
+                    "Unable to change mode. Keep the previous mode active."
+                );
+            } catch (Exception ignored) {
+            }
+        }
+
+        sendPersonalFunctionResponse(
+            pending.callId,
+            pending.functionName,
+            result
+        );
+    }
+
+    /**
+     * Discards a pending mode transition when the voice session is stopped.
+     */
+    public void cancelPendingModeSwitch() {
+        synchronized (modeSwitchLock) {
+            if (modeSwitchTask != null) {
+                modeSwitchHandler.removeCallbacks(modeSwitchTask);
+                modeSwitchTask = null;
+            }
+            pendingModeSwitch = null;
+            audioPlaybackIdle = true;
         }
     }
 
@@ -862,6 +2326,75 @@ public final class GeminiLiveSession {
             }
         } catch (Exception error) {
             Log.e(TAG, "Favorites response failed", error);
+        }
+    }
+
+
+
+    public void sendLocationUpdateResult(
+            String callId, JSONObject result) {
+        sendPersonalFunctionResponse(
+            callId, "update_saved_device_location", result
+        );
+    }
+
+    private void sendPersonalFunctionResponse(
+            String callId,
+            String functionName,
+            JSONObject result) {
+        try {
+            JSONObject functionResponse = new JSONObject();
+            functionResponse.put("id", callId);
+            functionResponse.put("name", functionName);
+            functionResponse.put("response", result);
+            functionResponse.put("scheduling", "WHEN_IDLE");
+
+            JSONArray responses = new JSONArray();
+            responses.put(functionResponse);
+
+            JSONObject toolResponse = new JSONObject();
+            toolResponse.put("functionResponses", responses);
+
+            JSONObject outgoing = new JSONObject();
+            outgoing.put("toolResponse", toolResponse);
+
+            WebSocket current = socket;
+            if (current != null && ready && !disconnecting) {
+                current.send(outgoing.toString());
+            } else {
+                Log.w(TAG, "Personal Folder response skipped: socket unavailable");
+            }
+        } catch (Exception error) {
+            Log.e(TAG, "Personal Folder response failed", error);
+        }
+    }
+
+    private void sendMemorySearchFunctionResponse(
+            String callId, JSONObject result) {
+        try {
+            JSONObject functionResponse = new JSONObject();
+            functionResponse.put("id", callId);
+            functionResponse.put("name", "search_daily_memory");
+            functionResponse.put("response", result);
+            functionResponse.put("scheduling", "WHEN_IDLE");
+
+            JSONArray responses = new JSONArray();
+            responses.put(functionResponse);
+
+            JSONObject toolResponse = new JSONObject();
+            toolResponse.put("functionResponses", responses);
+
+            JSONObject outgoing = new JSONObject();
+            outgoing.put("toolResponse", toolResponse);
+
+            WebSocket current = socket;
+            if (current != null && ready && !disconnecting) {
+                current.send(outgoing.toString());
+            } else {
+                Log.w(TAG, "Memory search response skipped: socket not ready");
+            }
+        } catch (Exception error) {
+            Log.e(TAG, "Unable to send memory search response", error);
         }
     }
 
@@ -934,6 +2467,14 @@ public final class GeminiLiveSession {
 
         disconnecting = true;
         ready = false;
+        
+        cancelPendingModeSwitch();
+        speakPendingReminderLocally();
+        userReminderScheduler.stop();
+        awarenessScheduler.stop();
+
+        // Save both pending transcripts before closing the connection.
+        flushPendingTranscriptions();
 
         WebSocket current = socket;
 
@@ -958,6 +2499,11 @@ public final class GeminiLiveSession {
 
     private synchronized void cleanup() {
         ready = false;
+        speakPendingReminderLocally();
+        userReminderScheduler.stop();
+        awarenessScheduler.stop();
+
+        cancelPendingModeSwitch();
 
         Runnable timeoutTask = setupTimeoutTask;
         if (timeoutTask != null) {

@@ -56,6 +56,7 @@ public class MainActivity extends Activity {
     private int setupPage = 0;
     private TextView callStatusText;
     private TextView goButton;
+    private LaibaOrbTextureView laibaOrbTextureView;
 
     // Voice-controlled navigation preview UI.
 
@@ -66,7 +67,11 @@ public class MainActivity extends Activity {
     private android.media.MediaPlayer apiWelcomePlayer;
     private volatile boolean listening;
     private ConversationMemoryStore conversationMemoryStore;
+    private CallMemoryStore callMemoryStore;
     private FavoritesMemoryStore favoritesMemoryStore;
+    private PersonalMemoryStore personalMemoryStore;
+    private MemoryRetriever memoryRetriever;
+    private ModeManager modeManager;
 
     // Conversation transcripts remain in RAM only.
     private static final class ConversationTranscriptEntry {
@@ -84,7 +89,7 @@ public class MainActivity extends Activity {
     private final java.util.ArrayList<ConversationTranscriptEntry>
         conversationTranscript = new java.util.ArrayList<>();
 
-    // A fresh precise device location is acquired before Call Mode starts.
+    // Saved device location is acquired once during app startup.
     private boolean locationFetchInProgress;
     private String liveLocationContext = "";
 
@@ -97,6 +102,7 @@ public class MainActivity extends Activity {
 
     private volatile boolean modelGenerating;
     private volatile boolean modelSpeaking;
+    private volatile boolean searchInProgress;
     private volatile boolean microphoneMuted;
 
     // Automatic semantic end-of-call state.
@@ -105,6 +111,13 @@ public class MainActivity extends Activity {
     private boolean endCallCheckScheduled;
 
     private TextView muteButton;
+    private FrameLayout chatToggleButton;
+    private FrameLayout chatBoardOverlay;
+    private String liveUserDraftText = "";
+    private String liveLaibaDraftText = "";
+    private LinearLayout chatMessagesContainer;
+    private ScrollView chatScrollView;
+    private boolean chatBoardOpen;
     private android.media.AudioManager audioManager;
     private Object audioFocusRequest;
 
@@ -112,10 +125,18 @@ public class MainActivity extends Activity {
 
 
 
+
     @Override public void onCreate(Bundle b) {
         super.onCreate(b);
+        ReminderNotificationSystem.restore(getApplicationContext());
         conversationMemoryStore = new ConversationMemoryStore(getFilesDir());
+        callMemoryStore = new CallMemoryStore(getFilesDir());
+        callMemoryStore.recoverPendingCall(conversationMemoryStore);
         favoritesMemoryStore = new FavoritesMemoryStore(getFilesDir());
+        personalMemoryStore = new PersonalMemoryStore(getFilesDir());
+        liveLocationContext = personalMemoryStore.getSavedLocationContext();
+        memoryRetriever = new MemoryRetriever(getFilesDir());
+        modeManager = new ModeManager(getApplicationContext());
         getWindow().setStatusBarColor(bg);
         getWindow().setNavigationBarColor(bg);
 
@@ -127,18 +148,40 @@ public class MainActivity extends Activity {
             );
         }
 
+        initializePersonalLocationOnce();
         showSplash();
+        new android.os.Handler(android.os.Looper.getMainLooper())
+            .postDelayed(this::requestReminderPermissionsIfNeeded, 700L);
     }
 
 
     // Rotation is handled in-place; do not reload the app or restart Call Mode.
     @Override public void onConfigurationChanged(Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
+        positionLaibaOrb();
+    }
+
+    private void positionLaibaOrb() {
+        FrameLayout currentRoot = root;
+        LaibaOrbTextureView currentOrb = laibaOrbTextureView;
+        if (currentRoot == null || currentOrb == null) return;
+
+        // Orbit is the single full-screen Call Mode visual renderer.
+        FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                Gravity.TOP | Gravity.START);
+        currentOrb.setLayoutParams(params);
     }
 
     @Override protected void onDestroy() {
         stopApiWelcomeAudio();
-        stopListening();
+        stopListening(false);
+
+        ConversationMemoryStore memoryStore = conversationMemoryStore;
+        if (memoryStore != null) {
+            memoryStore.awaitPendingWrites();
+        }
 
         if (Build.VERSION.SDK_INT >= 33 && backCallback != null) {
             getOnBackInvokedDispatcher()
@@ -174,10 +217,21 @@ public class MainActivity extends Activity {
         LinearLayout l = new LinearLayout(this); l.setOrientation(LinearLayout.HORIZONTAL);
         l.setGravity(Gravity.CENTER_VERTICAL); return l;
     }
+    private void addFrozenShaderBackground() {
+        LaibaOrbTextureView backgroundView = new LaibaOrbTextureView(this);
+        // Reuse the existing shader, but leave its motion clock stopped.
+        // It renders one frame and then waits without continuous GPU work.
+        backgroundView.setOrbVisible(false);
+        backgroundView.setAnimationEnabled(true);
+        root.addView(backgroundView, 0,
+            new FrameLayout.LayoutParams(-1, -1));
+    }
+
     private void base() {
         root = new FrameLayout(this); root.setBackgroundColor(bg);
         page = column(); page.setPadding(22, 18, 22, 18);
         root.addView(page, new FrameLayout.LayoutParams(-1, -1));
+        addFrozenShaderBackground();
         setContentView(root);
 
         // Keep screens clear of the Android status and navigation bars.
@@ -219,6 +273,210 @@ public class MainActivity extends Activity {
         o.setBackground(g); o.setElevation(18); return o;
     }
 
+
+    // Compact animated status pill. It occupies the original status label slot.
+    private final class AnimatedStatusTextView extends TextView {
+        private final StatusGlyphDrawable glyph = new StatusGlyphDrawable();
+        private ValueAnimator pulseAnimator;
+
+        AnimatedStatusTextView() {
+            super(MainActivity.this);
+            setTextSize(14);
+            setGravity(Gravity.CENTER);
+            setIncludeFontPadding(false);
+            setSingleLine(true);
+            setPadding(0, 0, 0, 0);
+            setCompoundDrawablePadding(dp(5));
+            glyph.setBounds(0, 0, dp(18), dp(18));
+            setCompoundDrawablesRelative(glyph, null, null, null);
+            updateStatusStyle("Call Mode");
+        }
+
+        @Override
+        public void setText(CharSequence value, BufferType type) {
+            super.setText(value, type);
+            if (glyph != null) {
+                updateStatusStyle(value == null ? "" : value.toString());
+            }
+        }
+
+        private void updateStatusStyle(String value) {
+            String state = value.toLowerCase(java.util.Locale.US);
+            int mode;
+            int color;
+
+            if (state.contains("finishing farewell")) {
+                mode = 5;
+                color = 0xffffa77a;
+            } else if (state.equals("call mode")) {
+                mode = 5;
+                color = 0xffa99bff;
+            } else if (state.contains("connect") || state.contains("starting audio")) {
+                mode = 4;
+                color = 0xff83baff;
+            } else if (state.contains("search")) {
+                mode = 3;
+                color = 0xffffc96f;
+            } else if (state.contains("think")) {
+                mode = 1;
+                color = 0xffc5a0ff;
+            } else if (state.contains("speak")) {
+                mode = 2;
+                color = 0xff70e8b5;
+            } else if (state.contains("listen")) {
+                mode = 0;
+                color = 0xff65e7ff;
+            } else {
+                mode = 5;
+                color = 0xffb8c7e8;
+            }
+
+            glyph.setMode(mode, color);
+            setTextColor(color);
+            setBackground(null);
+        }
+
+        @Override
+        protected void onAttachedToWindow() {
+            super.onAttachedToWindow();
+            if (pulseAnimator == null) {
+                pulseAnimator = ValueAnimator.ofFloat(0f, 1f);
+                pulseAnimator.setDuration(1250L);
+                pulseAnimator.setRepeatCount(ValueAnimator.INFINITE);
+                pulseAnimator.setInterpolator(new LinearInterpolator());
+                pulseAnimator.addUpdateListener(animation ->
+                        glyph.setPhase((float) animation.getAnimatedValue()));
+            }
+            if (!pulseAnimator.isStarted()) pulseAnimator.start();
+        }
+
+        @Override
+        protected void onDetachedFromWindow() {
+            if (pulseAnimator != null) pulseAnimator.cancel();
+            super.onDetachedFromWindow();
+        }
+    }
+
+    // Small state-specific glyphs animate without changing the call layout.
+    private final class StatusGlyphDrawable
+            extends android.graphics.drawable.Drawable {
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final RectF bounds = new RectF();
+        private int mode = 5;
+        private int color = 0xffb8c7e8;
+        private float phase;
+        private int alpha = 255;
+
+        void setMode(int nextMode, int nextColor) {
+            mode = nextMode;
+            color = nextColor;
+            invalidateSelf();
+        }
+
+        void setPhase(float value) {
+            phase = value;
+            invalidateSelf();
+        }
+
+        @Override
+        public void draw(Canvas canvas) {
+            android.graphics.Rect area = getBounds();
+            float scale = Math.min(area.width(), area.height()) / 18f;
+            if (scale <= 0f) return;
+
+            canvas.save();
+            canvas.translate(area.left, area.top);
+            canvas.scale(scale, scale);
+            paint.setColor(color);
+            paint.setAlpha(alpha);
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(1.7f);
+            paint.setStrokeCap(Paint.Cap.ROUND);
+            paint.setStrokeJoin(Paint.Join.ROUND);
+
+            if (mode == 0) {
+                // Listening: soft, expanding audio waves.
+                paint.setStyle(Paint.Style.FILL);
+                canvas.drawCircle(9f, 9f, 1.5f, paint);
+                paint.setStyle(Paint.Style.STROKE);
+                float spread = 1.5f + 0.8f * (float) Math.sin(phase * Math.PI * 2);
+                bounds.set(4f - spread * 0.25f, 4f, 14f + spread * 0.25f, 14f);
+                canvas.drawArc(bounds, -58f, 116f, false, paint);
+                bounds.set(1.5f, 1.5f, 16.5f, 16.5f);
+                paint.setAlpha((int) (alpha * (0.45f + 0.35f * phase)));
+                canvas.drawArc(bounds, -58f, 116f, false, paint);
+            } else if (mode == 1) {
+                // Thinking: three gently pulsing thought dots.
+                paint.setStyle(Paint.Style.FILL);
+                for (int i = 0; i < 3; i++) {
+                    float wave = 0.5f + 0.5f
+                            * (float) Math.sin((phase * 2.0 + i * 0.22) * Math.PI);
+                    paint.setAlpha((int) (alpha * (0.38f + 0.62f * wave)));
+                    canvas.drawCircle(4f + i * 5f, 9f - wave * 1.2f,
+                            1.45f, paint);
+                }
+            } else if (mode == 2) {
+                // Speaking: a live five-bar voice waveform.
+                paint.setStyle(Paint.Style.FILL);
+                for (int i = 0; i < 5; i++) {
+                    float wave = Math.abs((float) Math.sin(
+                            phase * Math.PI * 2f + i * 0.92f));
+                    float height = 4f + wave * 9f;
+                    canvas.drawRoundRect(2f + i * 3.5f,
+                            9f - height / 2f, 4f + i * 3.5f,
+                            9f + height / 2f, 1f, 1f, paint);
+                }
+            } else if (mode == 3) {
+                // Searching: magnifier with a subtle rotating sweep.
+                bounds.set(2.5f, 2.5f, 12.5f, 12.5f);
+                canvas.drawArc(bounds, phase * 360f, 300f, false, paint);
+                canvas.drawLine(11f, 11f, 16f, 16f, paint);
+                paint.setStyle(Paint.Style.FILL);
+                canvas.drawCircle(7.5f, 7.5f, 1.1f, paint);
+            } else if (mode == 4) {
+                // Connecting: signal tower and pulsing connection arcs.
+                canvas.drawLine(9f, 7f, 9f, 15.5f, paint);
+                canvas.drawLine(5.5f, 15.5f, 12.5f, 15.5f, paint);
+                paint.setStyle(Paint.Style.FILL);
+                canvas.drawCircle(9f, 5f, 1.5f, paint);
+                paint.setStyle(Paint.Style.STROKE);
+                float sweep = 0.55f + 0.45f
+                        * (float) Math.sin(phase * Math.PI * 2f);
+                paint.setAlpha((int) (alpha * (0.4f + 0.6f * sweep)));
+                bounds.set(4f, 0.5f, 14f, 10.5f);
+                canvas.drawArc(bounds, 218f, 104f, false, paint);
+                bounds.set(1f, -2.5f, 17f, 13.5f);
+                paint.setAlpha((int) (alpha * (0.25f + 0.45f * (1f - sweep))));
+                canvas.drawArc(bounds, 218f, 104f, false, paint);
+            } else {
+                paint.setStyle(Paint.Style.STROKE);
+                bounds.set(3f, 3f, 15f, 15f);
+                canvas.drawCircle(9f, 9f, 5.5f, paint);
+                paint.setStyle(Paint.Style.FILL);
+                canvas.drawCircle(9f, 9f, 1.6f, paint);
+            }
+
+            canvas.restore();
+        }
+
+        @Override
+        public void setAlpha(int value) {
+            alpha = Math.max(0, Math.min(255, value));
+            invalidateSelf();
+        }
+
+        @Override
+        public void setColorFilter(android.graphics.ColorFilter filter) {
+            paint.setColorFilter(filter);
+            invalidateSelf();
+        }
+
+        @Override
+        public int getOpacity() {
+            return android.graphics.PixelFormat.TRANSLUCENT;
+        }
+    }
+
     private TextView createBackButton() {
         TextView back = text("‹", 34, Color.WHITE, true);
         back.setGravity(Gravity.CENTER);
@@ -251,6 +509,7 @@ public class MainActivity extends Activity {
 
         root = new FrameLayout(this);
         root.setBackgroundColor(bg);
+
         page = column();
         page.setPadding(dp(20), dp(12), dp(20), dp(12));
         page.setGravity(Gravity.CENTER_HORIZONTAL);
@@ -258,14 +517,22 @@ public class MainActivity extends Activity {
         root.addView(page, new FrameLayout.LayoutParams(-1, -1));
         root.addView(new SplashHeartsView(),
             new FrameLayout.LayoutParams(-1, -1));
+        addFrozenShaderBackground();
         setContentView(root);
 
         View topSpace = new View(this);
         page.addView(topSpace,
             new LinearLayout.LayoutParams(1, 0, 0.45f));
 
-        SplashOrbView orb = new SplashOrbView();
-        page.addView(orb,
+        // Use the same live OpenGL ES orbit renderer as Call Mode,
+        // keeping the existing splash logo slot at exactly 250 x 250 dp.
+        LaibaOrbTextureView splashOrb = new LaibaOrbTextureView(this);
+        // Render only the live orb here; keep the full-screen shader behind it.
+        splashOrb.setOpaque(false);
+        splashOrb.setTransparentBackground(true);
+        splashOrb.setAnimationEnabled(true);
+        splashOrb.setMotionEnabled(true);
+        page.addView(splashOrb,
             new LinearLayout.LayoutParams(dp(250), dp(250)));
 
         gap(page, 10);
@@ -355,7 +622,9 @@ public class MainActivity extends Activity {
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final long start = System.currentTimeMillis();
         private final int[] colors = {
-            0xffff5b91, 0xffff83b0, 0xffe85cff, 0xffff4778
+            0xffff4778, 0xffff9f43, 0xffffd166, 0xff7bed9f,
+            0xff2ed6c5, 0xff45b8ff, 0xff6979ff, 0xffa66bff,
+            0xffe85cff, 0xffff6fae, 0xffff5b91, 0xff8be9fd
         };
 
         SplashHeartsView() {
@@ -373,19 +642,25 @@ public class MainActivity extends Activity {
             paint.setTypeface(Typeface.DEFAULT);
             paint.setTextAlign(Paint.Align.CENTER);
 
-            for (int i = 0; i < 16; i++) {
+            for (int i = 0; i < 28; i++) {
                 float speed = dp(35 + (i % 5) * 12);
-                float phase = (i * height / 16f);
-                float y = (elapsed * speed + phase)
-                    % (height + dp(40)) - dp(20);
+                float phase = (i * height * 2f / 28f);
+                float travel = (elapsed * speed + phase) % (height * 2f);
+                float y = travel <= height ? travel : height * 2f - travel;
 
                 float x = width * ((i * 73 % 100) / 100f);
                 x += (float)Math.sin(elapsed * 1.2f + i) * dp(9);
+                x += (float)Math.sin(elapsed * 0.65f + i * 1.7f) * dp(5);
 
                 paint.setColor(colors[i % colors.length]);
                 paint.setAlpha(175);
                 paint.setTextSize(dp(12 + (i % 4) * 2));
+
+                float rotation = (float)Math.sin(elapsed * 1.5f + i * 1.3f) * 28f;
+                canvas.save();
+                canvas.rotate(rotation, x, y);
                 canvas.drawText("♥", x, y, paint);
+                canvas.restore();
             }
 
             postInvalidateDelayed(32);
@@ -514,6 +789,7 @@ public class MainActivity extends Activity {
         page.setGravity(Gravity.CENTER_HORIZONTAL);
 
         root.addView(page, new FrameLayout.LayoutParams(-1, -1));
+        addFrozenShaderBackground();
         setContentView(root);
 
         View topSpace = new View(this);
@@ -985,7 +1261,17 @@ public class MainActivity extends Activity {
         );
 
         root = new FrameLayout(this);
-        root.setBackgroundColor(bg);
+        // Match the shader's near-black base so its square viewport blends into the call screen.
+        root.setBackgroundColor(Color.rgb(1, 2, 5));
+
+        // Orbit is the only Call Mode visual. Enable it before attachment
+        // so EGL starts only after Android creates its SurfaceTexture.
+        laibaOrbTextureView = new LaibaOrbTextureView(this);
+        laibaOrbTextureView.setAnimationEnabled(true);
+        root.addView(laibaOrbTextureView,
+            new FrameLayout.LayoutParams(-1, -1));
+        positionLaibaOrb();
+
         page = column();
         page.setPadding(dp(22), dp(20), dp(22), dp(24));
         page.setGravity(Gravity.CENTER);
@@ -1010,13 +1296,24 @@ public class MainActivity extends Activity {
         page.addView(callTopSpace,
             new LinearLayout.LayoutParams(1, 0, 1));
 
-        page.addView(text("Laiba", 25, Color.WHITE, true));
+        TextView laibaTitleText = text("Laiba", 25, Color.WHITE, true);
+        laibaTitleText.setIncludeFontPadding(false);
+        laibaTitleText.setTranslationY(-dp(37));
+        page.addView(laibaTitleText);
         gap(page, dp(8));
-        callStatusText = text("Call Mode", 14, 0xffaab8df, false);
-        page.addView(callStatusText);
+        callStatusText = new AnimatedStatusTextView();
+        callStatusText.setText("Call Mode");
+        callStatusText.setTranslationY(-dp(37));
+        LinearLayout.LayoutParams statusParams =
+            new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT);
+        statusParams.gravity = Gravity.CENTER_HORIZONTAL;
+        page.addView(callStatusText, statusParams);
 
-        CallOrbView callOrbView = new CallOrbView();
-        page.addView(callOrbView,
+        // Keep the original central layout space for the Orbit visual.
+        View orbSpace = new View(this);
+        page.addView(orbSpace,
             new LinearLayout.LayoutParams(dp(270), dp(270)));
 
         View middleSpace = new View(this);
@@ -1035,16 +1332,35 @@ public class MainActivity extends Activity {
         muteButton = mute;
         mute.setOnClickListener(v -> toggleMicrophoneMute());
 
-        View controlGap = new View(this);
-        controls.addView(controlGap,
-            new LinearLayout.LayoutParams(dp(38), 1));
+        View leftControlGap = new View(this);
+        controls.addView(leftControlGap,
+            new LinearLayout.LayoutParams(dp(13), 1));
+
+        chatToggleButton = new FrameLayout(this);
+        chatToggleButton.setBackground(createPremiumChatButtonBackground());
+        chatToggleButton.setElevation(dp(14));
+        chatToggleButton.setContentDescription("Open Laiba chat");
+        chatToggleButton.setClickable(true);
+        chatToggleButton.setFocusable(true);
+        android.widget.ImageView chatIconView = new android.widget.ImageView(this);
+        chatIconView.setImageDrawable(new ChatButtonIcon());
+        chatIconView.setScaleType(android.widget.ImageView.ScaleType.CENTER_INSIDE);
+        chatToggleButton.addView(chatIconView,
+            new FrameLayout.LayoutParams(dp(30), dp(30), Gravity.CENTER));
+        controls.addView(chatToggleButton,
+            new LinearLayout.LayoutParams(dp(64), dp(64)));
+        chatToggleButton.setOnClickListener(v -> toggleChatBoard());
+
+        View rightControlGap = new View(this);
+        controls.addView(rightControlGap,
+            new LinearLayout.LayoutParams(dp(13), 1));
 
         goButton = text("GO", 20, Color.WHITE, true);
         goButton.setGravity(Gravity.CENTER);
         goButton.setBackground(shape(0xff159447, dp(36), 0, 0));
         goButton.setContentDescription("Start listening");
         controls.addView(goButton,
-            new LinearLayout.LayoutParams(dp(68), dp(68)));
+            new LinearLayout.LayoutParams(dp(60), dp(60)));
 
 
         page.addView(controls);
@@ -1052,7 +1368,7 @@ public class MainActivity extends Activity {
 
         goButton.setOnClickListener(v -> {
             if (listening) {
-                stopListening();
+                stopListening(true);
                 return;
             }
 
@@ -1071,10 +1387,7 @@ public class MainActivity extends Activity {
         View bottomSpace = new View(this);
         page.addView(bottomSpace, new LinearLayout.LayoutParams(1, 0, 0.25f));
 
-
-
-
-
+        createChatBoardOverlay();
     }
 
 
@@ -1087,10 +1400,48 @@ public class MainActivity extends Activity {
 
 
 
+    private void requestReminderPermissionsIfNeeded() {
+        if (Build.VERSION.SDK_INT >= 33 &&
+                checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)
+                    != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(
+                new String[]{android.Manifest.permission.POST_NOTIFICATIONS}, 702);
+            return;
+        }
+        requestExactAlarmAccessIfNeeded();
+    }
+
+    private void requestExactAlarmAccessIfNeeded() {
+        if (Build.VERSION.SDK_INT < 31) return;
+        android.app.AlarmManager alarms =
+            (android.app.AlarmManager) getSystemService(ALARM_SERVICE);
+        if (alarms == null || alarms.canScheduleExactAlarms()) return;
+        new android.app.AlertDialog.Builder(this)
+            .setTitle("Allow exact reminders")
+            .setMessage("Laiba needs Alarms & reminders access so scheduled reminders arrive at their exact time, even when the app is in the background.")
+            .setPositiveButton("Continue", (dialog, which) -> {
+                try {
+                    android.content.Intent intent = new android.content.Intent(
+                        android.provider.Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
+                        android.net.Uri.parse("package:" + getPackageName()));
+                    startActivity(intent);
+                } catch (Exception error) {
+                    android.util.Log.e("LAIBA_REMINDERS", "Could not open exact-alarm settings", error);
+                }
+            })
+            .setNegativeButton("Later", null)
+            .show();
+    }
+
     @Override
     public void onRequestPermissionsResult(
             int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+
+        if (requestCode == 702) {
+            requestExactAlarmAccessIfNeeded();
+            return;
+        }
 
         if (requestCode == 701) {
             if (grantResults.length > 0 &&
@@ -1123,14 +1474,35 @@ public class MainActivity extends Activity {
 
     // Device location is optional. Never request runtime permission.
     // Use it only if the user has already enabled precise access in App Info.
-    private void startListening() {
-        if (listening || locationFetchInProgress) return;
 
-        liveLocationContext = "";
+    private void markInitialLocationAttemptedSafely() {
+        if (personalMemoryStore == null) return;
 
-        if (checkSelfPermission(android.Manifest.permission.ACCESS_FINE_LOCATION)
+        try {
+            personalMemoryStore.markInitialLocationAttempted();
+        } catch (Exception error) {
+            android.util.Log.e(
+                "LAIBA_LOCATION",
+                "Unable to mark initial location attempt",
+                error
+            );
+        }
+    }
+
+    private void initializePersonalLocationOnce() {
+        if (personalMemoryStore == null) return;
+
+        liveLocationContext = personalMemoryStore.getSavedLocationContext();
+
+        if (!liveLocationContext.trim().isEmpty() ||
+                personalMemoryStore.isInitialLocationAttempted()) {
+            return;
+        }
+
+        if (checkSelfPermission(
+                android.Manifest.permission.ACCESS_FINE_LOCATION)
                 != android.content.pm.PackageManager.PERMISSION_GRANTED) {
-            startListeningAfterLocation();
+            markInitialLocationAttemptedSafely();
             return;
         }
 
@@ -1141,42 +1513,164 @@ public class MainActivity extends Activity {
             if (manager == null ||
                     (!manager.isProviderEnabled(LocationManager.GPS_PROVIDER) &&
                      !manager.isProviderEnabled(LocationManager.NETWORK_PROVIDER))) {
-                startListeningAfterLocation();
+                markInitialLocationAttemptedSafely();
                 return;
             }
-        } catch (SecurityException ignored) {
-            startListeningAfterLocation();
+        } catch (SecurityException error) {
+            markInitialLocationAttemptedSafely();
+            return;
+        }
+
+        if (locationFetchInProgress) return;
+        locationFetchInProgress = true;
+
+        requestPreciseLocation(location -> runOnUiThread(() -> {
+            if (isFinishing()) {
+                locationFetchInProgress = false;
+                return;
+            }
+
+            if (location == null) {
+                locationFetchInProgress = false;
+                markInitialLocationAttemptedSafely();
+                return;
+            }
+
+            resolveLocationContext(location, context -> {
+                locationFetchInProgress = false;
+
+                if (context == null || context.trim().isEmpty()) {
+                    markInitialLocationAttemptedSafely();
+                    return;
+                }
+
+                try {
+                    personalMemoryStore.saveLocationContext(context);
+                    liveLocationContext = context;
+                } catch (Exception error) {
+                    android.util.Log.e(
+                        "LAIBA_LOCATION",
+                        "Unable to save initial location",
+                        error
+                    );
+                    markInitialLocationAttemptedSafely();
+                }
+            });
+        }));
+    }
+
+    private void refreshPersonalLocation(
+            String callId, GeminiLiveSession session) {
+        if (session == null || personalMemoryStore == null) return;
+
+        if (locationFetchInProgress) {
+            sendLocationUpdateResult(
+                session, callId, "busy",
+                "A location request is already in progress."
+            );
+            return;
+        }
+
+        if (checkSelfPermission(
+                android.Manifest.permission.ACCESS_FINE_LOCATION)
+                != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            sendLocationUpdateResult(
+                session, callId, "unavailable",
+                "Location permission is not available. The previous saved location was retained."
+            );
+            return;
+        }
+
+        LocationManager manager =
+            (LocationManager) getSystemService(LOCATION_SERVICE);
+
+        try {
+            if (manager == null ||
+                    (!manager.isProviderEnabled(LocationManager.GPS_PROVIDER) &&
+                     !manager.isProviderEnabled(LocationManager.NETWORK_PROVIDER))) {
+                sendLocationUpdateResult(
+                    session, callId, "unavailable",
+                    "Device location is disabled. The previous saved location was retained."
+                );
+                return;
+            }
+        } catch (SecurityException error) {
+            sendLocationUpdateResult(
+                session, callId, "unavailable",
+                "Location access is unavailable. The previous saved location was retained."
+            );
             return;
         }
 
         locationFetchInProgress = true;
 
-        // Give immediate visual feedback while the existing location flow runs.
-        if (goButton != null) {
-            goButton.setText("...");
-            goButton.setContentDescription("Preparing call");
-        }
-        if (callStatusText != null) {
-            callStatusText.setText("Getting location...");
-        }
-
         requestPreciseLocation(location -> runOnUiThread(() -> {
-            if (!locationFetchInProgress || isFinishing()) return;
-
-            if (location == null) {
+            if (location == null || isFinishing()) {
                 locationFetchInProgress = false;
-                startListeningAfterLocation();
+                sendLocationUpdateResult(
+                    session, callId, "unavailable",
+                    "A new location could not be obtained. The previous saved location was retained."
+                );
                 return;
             }
 
             resolveLocationContext(location, context -> {
-                if (!locationFetchInProgress || isFinishing()) return;
-
-                liveLocationContext = context;
                 locationFetchInProgress = false;
-                startListeningAfterLocation();
+
+                if (context == null || context.trim().isEmpty()) {
+                    sendLocationUpdateResult(
+                        session, callId, "unavailable",
+                        "The new location could not be resolved. The previous saved location was retained."
+                    );
+                    return;
+                }
+
+                try {
+                    personalMemoryStore.saveLocationContext(context);
+                    liveLocationContext = context;
+
+                    sendLocationUpdateResult(
+                        session, callId, "updated",
+                        "The saved device location has been updated. New location context: " + context
+                    );
+                } catch (Exception error) {
+                    android.util.Log.e(
+                        "LAIBA_LOCATION", "Unable to save updated location", error
+                    );
+
+                    sendLocationUpdateResult(
+                        session, callId, "error",
+                        "The new location could not be saved. The previous saved location was retained."
+                    );
+                }
             });
         }));
+    }
+
+    private void sendLocationUpdateResult(
+            GeminiLiveSession session,
+            String callId,
+            String status,
+            String message) {
+        try {
+            org.json.JSONObject result = new org.json.JSONObject();
+            result.put("status", status);
+            result.put("message", message);
+            session.sendLocationUpdateResult(callId, result);
+        } catch (Exception error) {
+            android.util.Log.e(
+                "LAIBA_LOCATION", "Unable to return location update result", error
+            );
+        }
+    }
+
+    private void startListening() {
+        if (listening) return;
+
+        liveLocationContext = personalMemoryStore == null
+            ? "" : personalMemoryStore.getSavedLocationContext();
+
+        startListeningAfterLocation();
     }
 
     // Requests one fresh fix from available providers. It does not run
@@ -1322,7 +1816,7 @@ public class MainActivity extends Activity {
                         String city = address.getAdminArea();
                         String country = address.getCountryName();
 
-                        addressText = String.join(
+                        addressText = android.text.TextUtils.join(
                             ", ",
                             java.util.Arrays.asList(
                                 locality == null ? "" : locality,
@@ -1387,7 +1881,27 @@ public class MainActivity extends Activity {
             return;
         }
 
+        try {
+            if (callMemoryStore != null) {
+                callMemoryStore.recoverPendingCall(conversationMemoryStore);
+                callMemoryStore.beginCall();
+            }
+        } catch (Exception memoryError) {
+            android.util.Log.e("LAIBA_CALL_MEMORY", "Unable to start durable call journal", memoryError);
+            if (callStatusText != null) callStatusText.setText("Call memory storage unavailable");
+            return;
+        }
+
         listening = true;
+
+        // Keep the display awake only while Call Mode is active.
+        getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+
+        LaibaOrbTextureView activeShaderOrb = laibaOrbTextureView;
+        if (activeShaderOrb != null) {
+            // Keep the exact frozen Call Mode frame while the chat overlay is open.
+            activeShaderOrb.setMotionEnabled(!chatBoardOpen);
+        }
 
         synchronized (conversationTranscriptLock) {
             conversationTranscript.clear();
@@ -1443,8 +1957,21 @@ public class MainActivity extends Activity {
                                         return;
                                     }
                                     modelSpeaking = true;
+                                    LaibaOrbTextureView shaderOrb =
+                                        laibaOrbTextureView;
+                                    // The live PCM level is supplied continuously
+                                    // by AudioOutputManager while speaker audio plays.
                                     setConversationState(STATE_SPEAKING);
                                 });
+                            }
+
+                            @Override
+                            public void onPlaybackLevel(float level) {
+                                if (!listening || audioOutputManager != output) return;
+                                LaibaOrbTextureView shaderOrb = laibaOrbTextureView;
+                                if (shaderOrb != null) {
+                                    shaderOrb.setAudioLevel(level);
+                                }
                             }
 
                             @Override
@@ -1455,7 +1982,17 @@ public class MainActivity extends Activity {
                                         return;
                                     }
                                     modelSpeaking = false;
-                                    if (!modelGenerating) {
+                                    LaibaOrbTextureView shaderOrb =
+                                        laibaOrbTextureView;
+                                    if (shaderOrb != null) {
+                                        shaderOrb.setAudioLevel(0f);
+                                    }
+                                    GeminiLiveSession currentSession =
+                                        sessionHolder[0];
+                                    if (currentSession != null) {
+                                        currentSession.onAudioPlaybackDrained();
+                                    }
+                                    if (!modelGenerating && !searchInProgress) {
                                         if (endCallRequested) {
                                             checkAutomaticCallEnd();
                                         } else {
@@ -1487,6 +2024,7 @@ public class MainActivity extends Activity {
                                             audioInputManager == input &&
                                             !modelSpeaking &&
                                             !modelGenerating &&
+                                            !searchInProgress &&
                                             (currentOutput == null ||
                                                 !currentOutput.isSpeaking())) {
                                         setConversationState(STATE_LISTENING);
@@ -1499,6 +2037,26 @@ public class MainActivity extends Activity {
                                 if (!listening ||
                                         geminiLiveSession != sessionHolder[0]) {
                                     return;
+                                }
+
+                                GeminiLiveSession activeSession = sessionHolder[0];
+                                if (activeSession != null &&
+                                        activeSession.shouldSuppressMicrophoneDuringProactivePlayback()) {
+                                    LaibaOrbTextureView shaderOrb = laibaOrbTextureView;
+                                    if (shaderOrb != null) shaderOrb.setAudioLevel(0f);
+                                    return;
+                                }
+
+                                float visualLevel = getPcmAudioLevel(pcmData);
+                                if (visualLevel >= 0.08f && !modelSpeaking &&
+                                        !modelGenerating && !searchInProgress) {
+                                    if (activeSession != null) {
+                                        activeSession.onMicrophoneActivity();
+                                    }
+                                }
+                                LaibaOrbTextureView shaderOrb = laibaOrbTextureView;
+                                if (shaderOrb != null) {
+                                    shaderOrb.setAudioLevel(visualLevel);
                                 }
 
                                 if (!sessionHolder[0].sendAudio(pcmData)) {
@@ -1517,7 +2075,41 @@ public class MainActivity extends Activity {
                 }
 
                 @Override
+                public void onLocationUpdateRequested(String callId) {
+                    refreshPersonalLocation(callId, sessionHolder[0]);
+                }
+
+                @Override
+                public void onSearchStarted(String functionName) {
+                    // Set this immediately on the WebSocket callback thread.
+                    // UI updates are queued and must not lose a race with
+                    // microphone / turn-complete callbacks.
+                    searchInProgress = true;
+                    runOnUiThread(() -> {
+                        if (!listening || geminiLiveSession != sessionHolder[0]) {
+                            return;
+                        }
+                        if ("search_daily_memory".equals(functionName)) {
+                            setConversationState("Searching memory...");
+                        } else if ("web_search".equals(functionName)) {
+                            setConversationState("Searching web...");
+                        }
+                    });
+                }
+
+                @Override
+                public void onUserTranscriptionPartial(String text) {
+                    updateLiveTranscript("USER", text);
+                }
+
+                @Override
+                public void onLaibaTranscriptionPartial(String text) {
+                    updateLiveTranscript("LAIBA", text);
+                }
+
+                @Override
                 public void onUserTranscription(String text) {
+                    if (modeManager != null) modeManager.recordUserUtterance(text);
                     addConversationTranscript("USER", text);
                 }
 
@@ -1532,9 +2124,16 @@ public class MainActivity extends Activity {
 
                     if (!listening || output == null) return;
 
+                    searchInProgress = false;
+
                     // New model audio invalidates an older turn-complete signal.
                     endCallTurnComplete = false;
 
+                    float visualLevel = getPcmAudioLevel(pcmData);
+                    // Shader animation follows actual AudioTrack playback
+                    // through onPlaybackStarted/onPlaybackDrained, not the
+                    // faster incoming PCM delivery rate.
+                    sessionHolder[0].onAudioPlaybackQueued();
                     output.enqueue(pcmData);
 
                     if (!modelGenerating) {
@@ -1551,11 +2150,15 @@ public class MainActivity extends Activity {
                 public void onTurnComplete() {
                     modelGenerating = false;
 
+                    // A turn-complete event must not end a background search.
+                    // Search state is cleared when the model's answer starts
+                    // arriving (onAudioResponse), or when the call is stopped
+                    // / interrupted.
                     // Remember completion even if end_call arrives afterwards.
                     endCallTurnComplete = true;
 
                     runOnUiThread(() -> {
-                        if (!listening) return;
+                        if (!listening || searchInProgress) return;
 
                         if (endCallRequested) {
                             checkAutomaticCallEnd();
@@ -1609,8 +2212,14 @@ public class MainActivity extends Activity {
                         output.flush();
                     }
 
+                    GeminiLiveSession currentSession = sessionHolder[0];
+                    if (currentSession != null) {
+                        currentSession.onAudioPlaybackDrained();
+                    }
+
                     modelGenerating = false;
                     modelSpeaking = false;
+                    searchInProgress = false;
                     endCallRequested = false;
                     endCallTurnComplete = false;
                     endCallCheckScheduled = false;
@@ -1633,7 +2242,12 @@ public class MainActivity extends Activity {
                 }
             },
             liveLocationContext,
-            favoritesMemoryStore
+            favoritesMemoryStore,
+            personalMemoryStore,
+            memoryRetriever,
+            modeManager,
+            new LiveAwarenessSettings(getSharedPreferences("laiba_live_awareness", MODE_PRIVATE)),
+            getApplicationContext()
         );
 
         geminiLiveSession = sessionHolder[0];
@@ -1648,6 +2262,308 @@ public class MainActivity extends Activity {
     }
 
 
+
+    private GradientDrawable createPremiumChatButtonBackground() {
+        GradientDrawable g = new GradientDrawable(
+            GradientDrawable.Orientation.TL_BR,
+            new int[]{0xff28c9e8, 0xff3979f5, 0xff9251f4});
+        g.setShape(GradientDrawable.OVAL);
+        g.setStroke(dp(1.5f), 0xffe3f8ff);
+        return g;
+    }
+
+    private final class ChatButtonIcon extends android.graphics.drawable.Drawable {
+        private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        @Override public void draw(Canvas c) {
+            android.graphics.Rect b = getBounds();
+            float sc = Math.min(b.width(), b.height()) / 30f;
+            c.save(); c.translate(b.left, b.top); c.scale(sc, sc);
+            p.setColor(Color.WHITE); p.setStyle(Paint.Style.STROKE);
+            p.setStrokeWidth(2.1f); p.setStrokeCap(Paint.Cap.ROUND);
+            p.setStrokeJoin(Paint.Join.ROUND);
+            c.drawRoundRect(new RectF(3.5f, 4f, 26.5f, 22f), 6f, 6f, p);
+            android.graphics.Path tail = new android.graphics.Path();
+            tail.moveTo(9f, 21.5f); tail.lineTo(7f, 27f); tail.lineTo(15f, 22f);
+            c.drawPath(tail, p);
+            p.setStyle(Paint.Style.FILL);
+            c.drawCircle(10f, 13f, 1.35f, p);
+            c.drawCircle(15f, 13f, 1.35f, p);
+            c.drawCircle(20f, 13f, 1.35f, p);
+            c.restore();
+        }
+        @Override public int getIntrinsicWidth() { return dp(30); }
+        @Override public int getIntrinsicHeight() { return dp(30); }
+        @Override public void setAlpha(int a) { p.setAlpha(a); invalidateSelf(); }
+        @Override public void setColorFilter(android.graphics.ColorFilter f) { p.setColorFilter(f); invalidateSelf(); }
+        @Override public int getOpacity() { return android.graphics.PixelFormat.TRANSLUCENT; }
+    }
+
+    private void toggleChatBoard() {
+        if (chatBoardOverlay == null) return;
+        chatBoardOpen = !chatBoardOpen;
+        LaibaOrbTextureView shaderOrb = laibaOrbTextureView;
+        if (shaderOrb != null) {
+            // Freeze both Orbit and the full-screen shader without destroying EGL.
+            shaderOrb.setMotionEnabled(listening && !chatBoardOpen);
+        }
+        if (chatBoardOpen) {
+            renderConversationTranscript();
+            chatBoardOverlay.setVisibility(View.VISIBLE);
+            chatBoardOverlay.bringToFront();
+            chatBoardOverlay.post(this::scrollChatToLatest);
+            if (chatToggleButton != null) chatToggleButton.setContentDescription("Close Laiba chat");
+        } else {
+            chatBoardOverlay.setVisibility(View.GONE);
+            if (chatToggleButton != null) chatToggleButton.setContentDescription("Open Laiba chat");
+        }
+    }
+
+    private void createChatBoardOverlay() {
+        chatBoardOverlay = new FrameLayout(this);
+        chatBoardOverlay.setVisibility(View.GONE);
+        chatBoardOverlay.setClickable(true);
+        chatBoardOverlay.setFocusable(true);
+        chatBoardOverlay.setBackgroundColor(0x26000000);
+
+        LinearLayout board = new LinearLayout(this);
+        board.setOrientation(LinearLayout.VERTICAL);
+        board.setBackground(shape(0xff080d18, dp(20), dp(1), 0xff64758d));
+        board.setElevation(dp(22));
+        board.setClipToOutline(true);
+        FrameLayout.LayoutParams bp = new FrameLayout.LayoutParams(-1, -1,
+            Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+        bp.leftMargin = dp(9); bp.rightMargin = dp(9);
+        bp.topMargin = dp(72); bp.bottomMargin = dp(8);
+        chatBoardOverlay.addView(board, bp);
+
+        FrameLayout header = new FrameLayout(this);
+        header.setBackgroundColor(0xff0c1422);
+        board.addView(header, new LinearLayout.LayoutParams(-1, dp(44)));
+        TextView close = text("×", 29, 0xffaabbd1, false);
+        close.setGravity(Gravity.CENTER);
+        close.setContentDescription("Close chat");
+        header.addView(close, new FrameLayout.LayoutParams(dp(44), dp(44),
+            Gravity.END | Gravity.CENTER_VERTICAL));
+        close.setOnClickListener(v -> toggleChatBoard());
+        View line = new View(this);
+        line.setBackgroundColor(0x55394b64);
+        header.addView(line, new FrameLayout.LayoutParams(-1, dp(1), Gravity.BOTTOM));
+
+        chatScrollView = new ScrollView(this);
+        chatScrollView.setFillViewport(true);
+        chatScrollView.setClipToPadding(false);
+        chatScrollView.setVerticalScrollBarEnabled(true);
+        board.addView(chatScrollView, new LinearLayout.LayoutParams(-1, 0, 1f));
+        chatMessagesContainer = new LinearLayout(this);
+        chatMessagesContainer.setOrientation(LinearLayout.VERTICAL);
+        chatMessagesContainer.setPadding(dp(13), dp(13), dp(13), dp(18));
+        chatScrollView.addView(chatMessagesContainer, new ScrollView.LayoutParams(-1, -2));
+        root.addView(chatBoardOverlay, new FrameLayout.LayoutParams(-1, -1));
+    }
+
+    private void renderConversationTranscript() {
+        if (chatMessagesContainer == null) return;
+        chatMessagesContainer.removeAllViews();
+        java.util.ArrayList<ConversationTranscriptEntry> copy;
+        synchronized (conversationTranscriptLock) {
+            copy = new java.util.ArrayList<>(conversationTranscript);
+        }
+        for (ConversationTranscriptEntry e : copy) addTranscriptMessageView(e);
+        if (!liveUserDraftText.isEmpty()) {
+            addTranscriptMessageView(new ConversationTranscriptEntry("USER", liveUserDraftText));
+        }
+        if (!liveLaibaDraftText.isEmpty()) {
+            addTranscriptMessageView(new ConversationTranscriptEntry("LAIBA", liveLaibaDraftText));
+        }
+    }
+
+    private void updateLiveTranscript(String speaker, String cumulativeText) {
+        if (cumulativeText == null || cumulativeText.isEmpty()) return;
+        runOnUiThread(() -> {
+            if ("USER".equalsIgnoreCase(speaker)) {
+                liveUserDraftText = cumulativeText;
+            } else {
+                liveLaibaDraftText = cumulativeText;
+            }
+            if (chatBoardOpen && chatMessagesContainer != null) {
+                renderConversationTranscript();
+                scrollChatToLatest();
+            }
+        });
+    }
+
+    private void appendTranscriptToChat(ConversationTranscriptEntry e) {
+        if (e == null) return;
+        runOnUiThread(() -> {
+            if ("USER".equalsIgnoreCase(e.speaker)) {
+                liveUserDraftText = "";
+            } else {
+                liveLaibaDraftText = "";
+            }
+            if (chatBoardOpen && chatMessagesContainer != null) {
+                renderConversationTranscript();
+                scrollChatToLatest();
+            }
+        });
+    }
+
+    private void addTranscriptMessageView(ConversationTranscriptEntry e) {
+        if (e == null || chatMessagesContainer == null) return;
+        boolean user = "USER".equalsIgnoreCase(e.speaker);
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setPadding(dp(12), dp(10), dp(12), dp(11));
+        card.setBackground(shape(user ? 0xff192b40 : 0xff121f2e, dp(14), dp(1),
+            user ? 0xff3d6287 : 0xff315d50));
+        card.setElevation(dp(3));
+        int width = user ? (int)(getResources().getDisplayMetrics().widthPixels * 0.78f)
+                         : ViewGroup.LayoutParams.MATCH_PARENT;
+        LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(width, -2);
+        cp.gravity = user ? Gravity.END : Gravity.START;
+        cp.topMargin = dp(5); cp.bottomMargin = dp(8);
+        chatMessagesContainer.addView(card, cp);
+
+        LinearLayout top = new LinearLayout(this);
+        top.setOrientation(LinearLayout.HORIZONTAL);
+        top.setGravity(Gravity.CENTER_VERTICAL);
+        card.addView(top, new LinearLayout.LayoutParams(-1, -2));
+        TextView who = text(user ? "YOU" : "LAIBA", 10,
+            user ? 0xff8fc5ff : 0xff79dfb3, true);
+        who.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
+        who.setLetterSpacing(0.12f);
+        top.addView(who, new LinearLayout.LayoutParams(0, -2, 1f));
+        View accent = new View(this);
+        accent.setBackgroundColor(user ? 0xff4e9ce8 : 0xff42c89b);
+        LinearLayout.LayoutParams accentParams =
+            new LinearLayout.LayoutParams(dp(2), dp(18));
+        accentParams.rightMargin = dp(7);
+        top.addView(accent, accentParams);
+        addFormattedMessageContent(card, e.text);
+    }
+
+    private void addFormattedMessageContent(LinearLayout parent, String value) {
+        if (value == null) return;
+        String fence = "" + (char)96 + (char)96 + (char)96;
+        int cursor = 0;
+        while (cursor < value.length()) {
+            int open = value.indexOf(fence, cursor);
+            if (open < 0) {
+                addSelectableChatText(parent, value.substring(cursor), false);
+                return;
+            }
+            if (open > cursor) addSelectableChatText(parent, value.substring(cursor, open), false);
+            int langStart = open + 3;
+            int lineEnd = value.indexOf('\n', langStart);
+            if (lineEnd < 0) {
+                addSelectableChatText(parent, value.substring(open), false);
+                return;
+            }
+            String lang = value.substring(langStart, lineEnd).trim();
+            int codeStart = lineEnd + 1;
+            int close = value.indexOf(fence, codeStart);
+            if (close < 0) {
+                addSelectableChatText(parent, value.substring(open), false);
+                return;
+            }
+            String code = value.substring(codeStart, close);
+            addCodeMessageBlock(parent, lang, code);
+            cursor = close + 3;
+            if (cursor < value.length() && value.charAt(cursor) == '\n') cursor++;
+        }
+    }
+
+    private void addSelectableChatText(LinearLayout parent, String value, boolean code) {
+        if (value == null || value.isEmpty()) return;
+        TextView body = new TextView(this);
+        body.setText(value);
+        body.setTextColor(code ? 0xffe0e9f5 : 0xffe7edf6);
+        body.setTextSize(code ? 12 : 14);
+        body.setTypeface(code ? Typeface.MONOSPACE : Typeface.create("sans-serif", Typeface.NORMAL));
+        body.setGravity(Gravity.START);
+        body.setTextIsSelectable(true);
+        body.setTextDirection(View.TEXT_DIRECTION_FIRST_STRONG);
+        body.setPadding(0, dp(7), 0, dp(7));
+        body.setLineSpacing(dp(2), 1f);
+        parent.addView(body, new LinearLayout.LayoutParams(-1, -2));
+    }
+
+    private void addCodeMessageBlock(LinearLayout parent, String language, String code) {
+        LinearLayout block = new LinearLayout(this);
+        block.setOrientation(LinearLayout.VERTICAL);
+        block.setPadding(dp(9), dp(7), dp(9), dp(8));
+        block.setBackground(shape(0xff070b12, dp(9), dp(1), 0xff30455f));
+        LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(-1, -2);
+        bp.topMargin = dp(5); bp.bottomMargin = dp(7);
+        parent.addView(block, bp);
+
+        LinearLayout bar = new LinearLayout(this);
+        bar.setOrientation(LinearLayout.HORIZONTAL);
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        block.addView(bar, new LinearLayout.LayoutParams(-1, -2));
+        String lang = language == null || language.isEmpty()
+            ? "CODE" : language.toUpperCase(java.util.Locale.ROOT);
+        TextView tag = text(lang, 9, 0xff8ea9c8, true);
+        tag.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
+        tag.setLetterSpacing(0.08f);
+        bar.addView(tag, new LinearLayout.LayoutParams(0, -2, 1f));
+        TextView copy = text("▢  Copy", 10, 0xff9dc9ff, true);
+        copy.setGravity(Gravity.CENTER);
+        bar.addView(copy, new LinearLayout.LayoutParams(-2, dp(28)));
+        copy.setOnClickListener(v -> copyChatText(code, "Code copied"));
+
+        TextView codeText = new TextView(this);
+        codeText.setText(highlightChatCode(code));
+        codeText.setTextSize(12);
+        codeText.setTypeface(Typeface.MONOSPACE);
+        codeText.setTextIsSelectable(true);
+        codeText.setTextColor(0xffdbe8f7);
+        codeText.setGravity(Gravity.START);
+        codeText.setTextDirection(View.TEXT_DIRECTION_LTR);
+        codeText.setPadding(0, dp(7), 0, dp(3));
+        codeText.setHorizontallyScrolling(true);
+        block.addView(codeText, new LinearLayout.LayoutParams(-1, -2));
+    }
+
+    private CharSequence highlightChatCode(String code) {
+        android.text.SpannableString styled = new android.text.SpannableString(
+            code == null ? "" : code);
+        applyCodeColor(styled,
+            "\\b(public|private|protected|static|final|class|interface|extends|implements|new|return|if|else|for|while|switch|case|break|continue|try|catch|throw|throws|import|package|void|int|long|float|double|boolean|char|byte|const|let|var|function|async|await|def|lambda|pass|None|True|False|print|from|as|with|yield|this|super)\\b",
+            0xffc49cff);
+        applyCodeColor(styled, "\"(?:\\\\.|[^\"\\\\])*\"|'(?:\\\\.|[^'\\\\])*'",
+            0xffa8d98b);
+        applyCodeColor(styled, "//[^\\n]*|#[^\\n]*", 0xff789b86);
+        applyCodeColor(styled, "\\b[0-9]+(?:\\.[0-9]+)?\\b", 0xffffbd83);
+        applyCodeColor(styled,
+            "\\b(String|Integer|Boolean|Double|Float|List|Map|Set|TextView|View|Activity|FrameLayout|LinearLayout|ScrollView)\\b",
+            0xff73c9ed);
+        applyCodeColor(styled, "\\b[A-Za-z_][A-Za-z0-9_]*(?=\\s*\\()", 0xff83cfff);
+        return styled;
+    }
+
+    private void applyCodeColor(android.text.SpannableString text, String regex, int color) {
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile(regex).matcher(text);
+        while (m.find()) {
+            text.setSpan(new android.text.style.ForegroundColorSpan(color),
+                m.start(), m.end(), android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        }
+    }
+
+    private void copyChatText(String value, String label) {
+        if (value == null) return;
+        android.content.ClipboardManager manager =
+            (android.content.ClipboardManager)getSystemService(CLIPBOARD_SERVICE);
+        if (manager == null) return;
+        manager.setPrimaryClip(android.content.ClipData.newPlainText("Laiba chat", value));
+        Toast.makeText(this, label, Toast.LENGTH_SHORT).show();
+    }
+
+    private void scrollChatToLatest() {
+        if (chatScrollView != null) {
+            chatScrollView.post(() -> chatScrollView.fullScroll(View.FOCUS_DOWN));
+        }
+    }
+
     private void addConversationTranscript(
             String speaker, String text) {
 
@@ -1655,15 +2571,19 @@ public class MainActivity extends Activity {
 
         String cleanText = text.trim();
 
+        ConversationTranscriptEntry entry = new ConversationTranscriptEntry(speaker, cleanText);
         synchronized (conversationTranscriptLock) {
-            conversationTranscript.add(
-                new ConversationTranscriptEntry(speaker, cleanText)
-            );
+            conversationTranscript.add(entry);
+        }
+        if (android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) {
+            appendTranscriptToChat(entry);
+        } else {
+            runOnUiThread(() -> appendTranscriptToChat(entry));
         }
 
-        ConversationMemoryStore memoryStore = conversationMemoryStore;
-        if (memoryStore != null) {
-            memoryStore.append(speaker, cleanText);
+        CallMemoryStore activeCallStore = callMemoryStore;
+        if (activeCallStore != null) {
+            activeCallStore.append(speaker, cleanText);
         }
 
         android.util.Log.i(
@@ -1673,9 +2593,54 @@ public class MainActivity extends Activity {
     }
 
     private void setConversationState(String state) {
+        if (state == null) return;
+
+        String normalized = state.toLowerCase(java.util.Locale.US);
+        // While a memory/web search is pending, routine listening/thinking
+        // callbacks must not hide the active search indicator. Speaking is
+        // allowed through when the answer audio actually begins.
+        if (searchInProgress &&
+                (normalized.contains("listen") || normalized.contains("think"))) {
+            return;
+        }
+
         if (callStatusText != null) {
             callStatusText.setText(state);
         }
+
+        LaibaOrbTextureView orb = laibaOrbTextureView;
+        if (orb == null) return;
+
+        if (normalized.contains("search")) {
+            orb.setVisualState(LaibaOrbTextureView.STATE_SEARCHING);
+        } else if (STATE_THINKING.equals(state)
+                || normalized.contains("thinking")) {
+            orb.setVisualState(LaibaOrbTextureView.STATE_THINKING);
+        } else if (STATE_SPEAKING.equals(state)
+                || normalized.contains("speaking")) {
+            orb.setVisualState(LaibaOrbTextureView.STATE_SPEAKING);
+        } else {
+            orb.setVisualState(LaibaOrbTextureView.STATE_LISTENING);
+        }
+    }
+
+    // Convert little-endian PCM16 audio into a smoothed visual level.
+    private float getPcmAudioLevel(byte[] pcmData) {
+        if (pcmData == null || pcmData.length < 2) return 0f;
+
+        long sumSquares = 0L;
+        int samples = pcmData.length / 2;
+        for (int i = 0; i < samples; i++) {
+            int offset = i * 2;
+            short sample = (short) ((pcmData[offset] & 0xff)
+                | (pcmData[offset + 1] << 8));
+            sumSquares += (long) sample * sample;
+        }
+
+        double rms = Math.sqrt(sumSquares / (double) samples);
+        // Slightly wider sensitivity helps quieter speech remain visible
+        // during long listening turns without changing the audio sent to Gemini.
+        return Math.max(0f, Math.min(1f, (float) (rms / 5600.0)));
     }
 
     private void checkAutomaticCallEnd() {
@@ -1701,7 +2666,7 @@ public class MainActivity extends Activity {
             if (current != null && !current.isIdle()) return;
 
             endCallRequested = false;
-            stopListening();
+            stopListening(true);
         };
 
         View anchor = callStatusText != null
@@ -1845,7 +2810,7 @@ public class MainActivity extends Activity {
         runOnUiThread(() -> {
             if (!listening) return;
 
-            stopListening();
+            stopListening(true);
 
             if (callStatusText != null) {
                 callStatusText.setText(
@@ -1856,9 +2821,23 @@ public class MainActivity extends Activity {
     }
 
     private void stopListening() {
+        stopListening(true);
+    }
+
+    private void stopListening(boolean finalizeCall) {
         listening = false;
+
+        // Restore the device's normal display timeout as soon as the call ends.
+        getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+
+        LaibaOrbTextureView stoppedShaderOrb = laibaOrbTextureView;
+        if (stoppedShaderOrb != null) {
+            stoppedShaderOrb.setMotionEnabled(false);
+        }
+
         modelGenerating = false;
         modelSpeaking = false;
+        searchInProgress = false;
         endCallRequested = false;
         endCallTurnComplete = false;
         endCallCheckScheduled = false;
@@ -1893,6 +2872,11 @@ public class MainActivity extends Activity {
             }
         }
 
+        if (finalizeCall && callMemoryStore != null) {
+            new Thread(() -> callMemoryStore.finalizePendingCall(conversationMemoryStore),
+                "LaibaCallMemoryFinalize").start();
+        }
+
         abandonAudioFocus();
 
         if (goButton != null) {
@@ -1903,66 +2887,11 @@ public class MainActivity extends Activity {
         if (callStatusText != null) {
             callStatusText.setText("Call Mode");
         }
-    }
 
-    private class CallOrbView extends View {
-        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final long start = System.currentTimeMillis();
-
-        CallOrbView() {
-            super(MainActivity.this);
-            setLayerType(View.LAYER_TYPE_SOFTWARE, null);
-        }
-
-        @Override protected void onDraw(Canvas canvas) {
-            super.onDraw(canvas);
-
-            float cx = getWidth() / 2f;
-            float cy = getHeight() / 2f;
-            float time = (System.currentTimeMillis() - start) / 1000f;
-            float pulse = 1f + .075f *
-                (float)(.5 + .5 * Math.sin(time * 2.8f));
-            float radius = dp(72) * pulse;
-
-            paint.setStyle(Paint.Style.STROKE);
-            paint.setStrokeWidth(dp(1.5f));
-            paint.setColor(0x6656c8ff);
-            canvas.drawCircle(cx, cy, radius * 1.48f, paint);
-
-            paint.setColor(0x887f7bff);
-            canvas.save();
-            canvas.rotate(time * 32f, cx, cy);
-            canvas.drawOval(new RectF(
-                cx - radius * 1.65f, cy - radius * .62f,
-                cx + radius * 1.65f, cy + radius * .62f), paint);
-            canvas.restore();
-
-            paint.setStyle(Paint.Style.FILL);
-            paint.setShadowLayer(dp(24), 0, 0, 0xff168bff);
-            paint.setShader(new RadialGradient(
-                cx - radius * .28f, cy - radius * .34f, radius * 1.55f,
-                new int[]{0xffffffff, 0xffb8efff, 0xff32aaff,
-                    0xff2863ed, 0xff5638b8},
-                null, Shader.TileMode.CLAMP));
-            canvas.drawCircle(cx, cy, radius, paint);
-            paint.setShader(null);
-            paint.clearShadowLayer();
-
-            paint.setStyle(Paint.Style.STROKE);
-            paint.setStrokeWidth(dp(2));
-            paint.setColor(0xffd8f6ff);
-            canvas.drawCircle(cx, cy, radius * 1.04f, paint);
-
-            paint.setStyle(Paint.Style.FILL);
-            paint.setColor(0x99ffffff);
-            for (int i = 0; i < 8; i++) {
-                float a = time * .7f + i * (float)Math.PI / 4f;
-                float x = cx + (float)Math.cos(a) * radius * 1.72f;
-                float y = cy + (float)Math.sin(a) * radius * 1.72f;
-                canvas.drawCircle(x, y, dp(2.2f), paint);
-            }
-
-            postInvalidateDelayed(32);
+        LaibaOrbTextureView shaderOrb = laibaOrbTextureView;
+        if (shaderOrb != null) {
+            shaderOrb.setAudioLevel(0f);
+            shaderOrb.setVisualState(LaibaOrbTextureView.STATE_LISTENING);
         }
     }
 
