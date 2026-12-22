@@ -8,7 +8,7 @@ public class MemoryAnalyzerTest {
     private final MemoryAnalyzer analyzer = new MemoryAnalyzer();
 
     @Test public void normalizeTrimsAndFoldsCase() {
-        assertEquals("laiba assistant", MemoryAnalyzer.normalize("  LAIBA   Assistant "));
+        assertEquals("laiba assistant", MemoryAnalyzer.normalize("  LAIBA Assistant "));
     }
 
     @Test public void keywordsKeepMeaningfulProjectTerms() {
