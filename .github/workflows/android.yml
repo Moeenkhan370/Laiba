@@ -58,7 +58,7 @@ jobs:
       - name: Resolve and lock application and test dependencies
         run: |
           gradle dependencies --configuration debugRuntimeClasspath --write-locks
-          gradle dependencies --configuration debugUnitTestRuntimeClasspath --write-locks
+          gradle dependencies --configuration testDebugRuntimeClasspath --write-locks
           gradle dependencies --configuration debugAndroidTestRuntimeClasspath --write-locks
 
       - name: Run Android JVM unit tests, lint and debug build
