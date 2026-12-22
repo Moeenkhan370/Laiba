@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""23 repository quality gates; device-only behavior is explicitly outside CI."""
+"""35 repository quality gates; device-only behavior is explicitly outside CI."""
 from __future__ import annotations
 
 import re
@@ -283,12 +283,15 @@ class LaibaQualityGates(unittest.TestCase):
         self.assertNotIn("LAIBA_KEY_PASSWORD", workflow)
         self.assertIn("assembleDebug", workflow)
 
-    # 32 — only one user-facing build artifact is uploaded
-    def test_32_single_debug_artifact_policy(self):
+    # 32 — debug APK and JVM test reports are published
+    def test_32_debug_and_jvm_test_artifacts_are_published(self):
         workflow = read(WORKFLOW)
-        self.assertEqual(1, workflow.count("uses: actions/upload-artifact@v4"))
+        self.assertEqual(2, workflow.count("uses: actions/upload-artifact@v4"))
         self.assertIn("name: Laiba-debug-testing-apk", workflow)
-        self.assertNotIn("test-reports", workflow.lower())
+        self.assertIn("name: Laiba-JVM-Test-Reports", workflow)
+        self.assertIn("app/build/test-results/testDebugUnitTest/*.xml", workflow)
+        self.assertIn("python tools/publish_junit_summary.py", workflow)
+        self.assertTrue((ROOT / "tools/publish_junit_summary.py").is_file())
 
     # 33 — dependency declarations remain version-pinned
     def test_33_all_direct_dependencies_are_pinned(self):

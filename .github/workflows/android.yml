@@ -19,7 +19,7 @@ concurrency:
 
 jobs:
   quality-and-debug-apk:
-    name: CodeQL + JVM Tests + 23 Quality Gates + Debug APK
+    name: CodeQL + JVM Tests + 35 Quality Gates + Debug APK
     runs-on: ubuntu-latest
     timeout-minutes: 60
 
@@ -61,6 +61,19 @@ jobs:
       - name: Run Android JVM unit tests, lint and debug build
         run: gradle testDebugUnitTest lintDebug assembleDebug --stacktrace
 
+      - name: Publish JVM unit-test results in Actions summary
+        if: always()
+        run: python tools/publish_junit_summary.py
+
+      - name: Upload JVM unit-test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Laiba-JVM-Test-Reports
+          path: app/build/test-results/testDebugUnitTest/*.xml
+          if-no-files-found: warn
+          retention-days: 14
+
       - name: Scan dependencies, secrets and configuration with Trivy
         uses: aquasecurity/trivy-action@v0.36.0
         with:
@@ -74,7 +87,7 @@ jobs:
           format: table
           exit-code: '1'
 
-      - name: Run 23 automated quality gates and expanded CI checks
+      - name: Run all 35 automated quality gates and expanded CI checks
         run: python tools/ci_quality_checks.py
 
       - name: Analyze code with CodeQL
