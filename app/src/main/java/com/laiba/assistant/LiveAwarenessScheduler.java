@@ -2,7 +2,7 @@ package com.laiba.assistant;
 import android.os.Handler;
 import android.os.Looper;
 
-/** Recurring Live-awareness clock, independent of microphone activity. */
+/** Optional recurring proactive trigger clock; independent of Live Awareness context tracking and microphone activity. */
 public final class LiveAwarenessScheduler {
     public interface Trigger { boolean onTrigger(); }
     private static final long RETRY_DELAY_MS = 1000L;
@@ -38,6 +38,7 @@ public final class LiveAwarenessScheduler {
         }
     }
     public int getIntervalSeconds() { synchronized (lock) { return intervalSeconds; } }
+    public boolean isEnabled() { synchronized (lock) { return enabled; } }
     public void onReady() { dispatchPending(); }
     public void stop() {
         synchronized (lock) { enabled = false; pending = false; cancelTasksLocked(); }

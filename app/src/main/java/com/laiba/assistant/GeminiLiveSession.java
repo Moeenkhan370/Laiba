@@ -67,7 +67,7 @@ public final class GeminiLiveSession {
     private final MemoryRetriever memoryRetriever;
     private final ModeManager modeManager;
     private final LiveAwarenessSettings liveAwarenessSettings;
-    private volatile boolean proactiveAwarenessEnabled = true;
+    private volatile boolean proactiveTriggerEnabled = false;
 
     private OkHttpClient client;
     private volatile WebSocket socket;
@@ -211,7 +211,7 @@ public final class GeminiLiveSession {
         this.userReminderScheduler = new UserReminderScheduler(this.appContext, this::deliverUserReminder);
         this.scheduleStore = new ScheduleStore(this.appContext.getFilesDir());
         if (liveAwarenessSettings != null) {
-            proactiveAwarenessEnabled = liveAwarenessSettings.isEnabled();
+            proactiveTriggerEnabled = liveAwarenessSettings.isEnabled();
         }
     }
 
@@ -390,7 +390,7 @@ public final class GeminiLiveSession {
     }
 
     private static String buildLiveAwarenessInstruction() {
-        return "LIVE CONVERSATION AWARENESS:\nKeep full call context active; use get_live_conversation_context only when verification is needed.\nOn proactive quiet-time triggers, speak one brief relevant follow-up if no exit intent exists.\nschedule_user_reminder(delay_seconds, message, repeat, interval_seconds; blocking) is complete only on status=scheduled. cancel_user_reminder(reminder_id) deletes only that reminder. save_user_schedule(date_time, title, details) stores a separate schedule entry. For explicit reminder or schedule questions, call search_user_schedule with concise keywords; it searches both stores and returns only relevant entries. Never preload reminders or schedules at call start. delete_user_schedule(schedule_id) deletes only that schedule.\nset_live_awareness_enabled(enabled), set_live_awareness_interval(seconds: 1-86400), and get_live_awareness_schedule follow explicit requests only.";
+        return "LIVE CONVERSATION AWARENESS:\nKeep full call context and transcript tracking active; use get_live_conversation_context only when verification is needed. The recurring proactive trigger is a separate optional feature. Turning the trigger OFF must never disable Live Awareness or context tracking. On proactive trigger events, speak one brief relevant follow-up if no exit intent exists.\nschedule_user_reminder(delay_seconds, message, repeat, interval_seconds; blocking) is complete only on status=scheduled. cancel_user_reminder(reminder_id) deletes only that reminder. save_user_schedule(date_time, title, details) stores a separate schedule entry. For explicit reminder or schedule questions, call search_user_schedule with concise keywords; it searches both stores and returns only relevant entries. Never preload reminders or schedules at call start. delete_user_schedule(schedule_id) deletes only that schedule.\nset_proactive_trigger_enabled(trigger_enabled), set_proactive_trigger_interval(seconds: 1-86400), and get_proactive_trigger_status follow explicit requests only.";
     }
 
     private String buildActiveModeInstruction() {
@@ -905,23 +905,23 @@ public final class GeminiLiveSession {
             liveContextFunction.put("parameters", liveContextParameters);
 
             JSONObject awarenessEnabledFunction = new JSONObject();
-            awarenessEnabledFunction.put("name", "set_live_awareness_enabled");
+            awarenessEnabledFunction.put("name", "set_proactive_trigger_enabled");
             awarenessEnabledFunction.put("description",
-                "Enable or disable proactive quiet-time Live conversation awareness. Call only when the user explicitly asks to turn it on or off.");
+                "Enable or disable only the recurring proactive trigger. Live Awareness and transcript/context tracking remain ON. Call only when the user explicitly asks to turn the trigger on or off.");
             awarenessEnabledFunction.put("behavior", "NON_BLOCKING");
             JSONObject awarenessEnabledProperty = new JSONObject();
             awarenessEnabledProperty.put("type", "BOOLEAN");
-            awarenessEnabledProperty.put("description", "true to enable proactive awareness; false to disable it.");
+            awarenessEnabledProperty.put("description", "true to enable the proactive trigger; false to disable only the trigger. Live Awareness remains active either way.");
             JSONObject awarenessEnabledProperties = new JSONObject();
-            awarenessEnabledProperties.put("enabled", awarenessEnabledProperty);
+            awarenessEnabledProperties.put("trigger_enabled", awarenessEnabledProperty);
             JSONObject awarenessEnabledParameters = new JSONObject();
             awarenessEnabledParameters.put("type", "OBJECT");
             awarenessEnabledParameters.put("properties", awarenessEnabledProperties);
-            awarenessEnabledParameters.put("required", new JSONArray().put("enabled"));
+            awarenessEnabledParameters.put("required", new JSONArray().put("trigger_enabled"));
             awarenessEnabledFunction.put("parameters", awarenessEnabledParameters);
 
             JSONObject awarenessIntervalFunction = new JSONObject();
-            awarenessIntervalFunction.put("name", "set_live_awareness_interval");
+            awarenessIntervalFunction.put("name", "set_proactive_trigger_interval");
             awarenessIntervalFunction.put("description",
                 "Set seconds to the exact requested recurring interval, from 1 to 86400; call only on explicit request. Call only for an explicit interval request.");
             awarenessIntervalFunction.put("behavior", "NON_BLOCKING");
@@ -993,8 +993,8 @@ public final class GeminiLiveSession {
                 .put("required", new JSONArray().put("schedule_id")));
 
             JSONObject awarenessStatusFunction = new JSONObject();
-            awarenessStatusFunction.put("name", "get_live_awareness_schedule");
-            awarenessStatusFunction.put("description", "Get the saved recurring Live awareness schedule. Use when the user asks whether it is ON or OFF, its interval, or its schedule details.");
+            awarenessStatusFunction.put("name", "get_proactive_trigger_status");
+            awarenessStatusFunction.put("description", "Get the proactive trigger ON/OFF state and interval. Also report that Live Awareness context tracking remains active.");
             awarenessStatusFunction.put("behavior", "NON_BLOCKING");
             JSONObject awarenessStatusParameters = new JSONObject();
             awarenessStatusParameters.put("type", "OBJECT");
@@ -1129,7 +1129,7 @@ public final class GeminiLiveSession {
                     setupTimeoutTask = null;
                 }
 
-                awarenessScheduler.start(proactiveAwarenessEnabled, liveAwarenessSettings == null ? 15 : liveAwarenessSettings.getIntervalSeconds());
+                awarenessScheduler.start(proactiveTriggerEnabled, liveAwarenessSettings == null ? 15 : liveAwarenessSettings.getIntervalSeconds());
                 modelTurnComplete = true;
                 userReminderScheduler.activate();
                 listener.onConnected();
@@ -1656,10 +1656,12 @@ public final class GeminiLiveSession {
                             continue;
                         }
 
-                        if ("get_live_awareness_schedule".equals(functionName)) {
+                        if ("get_proactive_trigger_status".equals(functionName)) {
                             JSONObject result = new JSONObject();
                             result.put("status", "ok");
-                            result.put("enabled", liveAwarenessSettings != null && liveAwarenessSettings.isEnabled());
+                            result.put("trigger_enabled", liveAwarenessSettings != null && liveAwarenessSettings.isEnabled());
+                            result.put("scheduler_enabled", awarenessScheduler.isEnabled());
+                            result.put("live_awareness_active", true);
                             result.put("interval_seconds", liveAwarenessSettings == null ? 15 : liveAwarenessSettings.getIntervalSeconds());
                             result.put("repeats_automatically", true);
                             result.put("waits_when_conversation_busy", true);
@@ -1667,38 +1669,40 @@ public final class GeminiLiveSession {
                             continue;
                         }
 
-                        if ("set_live_awareness_enabled".equals(functionName)) {
+                        if ("set_proactive_trigger_enabled".equals(functionName)) {
                             JSONObject args = call.optJSONObject("args");
                             JSONObject result = new JSONObject();
                             try {
-                                if (args == null || !args.has("enabled") || liveAwarenessSettings == null) {
-                                    throw new IllegalArgumentException("An enabled boolean is required.");
+                                if (args == null || !args.has("trigger_enabled") || liveAwarenessSettings == null) {
+                                    throw new IllegalArgumentException("A trigger_enabled boolean is required.");
                                 }
-                                Object enabledValue = args.opt("enabled");
+                                Object enabledValue = args.opt("trigger_enabled");
                                 if (!(enabledValue instanceof Boolean)) {
-                                    throw new IllegalArgumentException("The enabled value must be true or false.");
+                                    throw new IllegalArgumentException("The trigger_enabled value must be true or false.");
                                 }
                                 boolean enabled = (Boolean) enabledValue;
                                 if (!liveAwarenessSettings.setEnabled(enabled)) {
-                                    throw new IllegalStateException("Unable to save the Live awareness setting.");
+                                    throw new IllegalStateException("Unable to save the proactive trigger setting.");
                                 }
-                                proactiveAwarenessEnabled = enabled;
+                                proactiveTriggerEnabled = enabled;
                                 awarenessScheduler.setEnabled(enabled);
                                 result.put("status", "saved");
-                                result.put("enabled", enabled);
+                                result.put("trigger_enabled", enabled);
+                                result.put("scheduler_enabled", awarenessScheduler.isEnabled());
+                                result.put("live_awareness_active", true);
                                 result.put("message", enabled
-                                    ? "Proactive Live awareness is now ON."
-                                    : "Proactive Live awareness is now OFF.");
+                                    ? "Proactive trigger is ON. Live Awareness remains ON."
+                                    : "Proactive trigger is OFF. Live Awareness remains ON.");
                             } catch (Exception error) {
                                 result.put("status", "error");
                                 result.put("message", error.getMessage() == null
-                                    ? "Unable to update Live awareness." : error.getMessage());
+                                    ? "Unable to update the proactive trigger." : error.getMessage());
                             }
                             sendPersonalFunctionResponse(callId, functionName, result);
                             continue;
                         }
 
-                        if ("set_live_awareness_interval".equals(functionName)) {
+                        if ("set_proactive_trigger_interval".equals(functionName)) {
                             JSONObject args = call.optJSONObject("args");
                             JSONObject result = new JSONObject();
                             try {
@@ -1712,9 +1716,11 @@ public final class GeminiLiveSession {
                                 awarenessScheduler.setIntervalSeconds(seconds);
                                 result.put("status", "saved");
                                 result.put("seconds", seconds);
-                                result.put("enabled", liveAwarenessSettings.isEnabled());
+                                result.put("trigger_enabled", liveAwarenessSettings.isEnabled());
+                                result.put("scheduler_enabled", awarenessScheduler.isEnabled());
+                                result.put("live_awareness_active", true);
                                 result.put("repeats", true);
-                                result.put("message", "Recurring Live awareness interval saved.");
+                                result.put("message", "Recurring proactive trigger interval saved; Live Awareness remains active.");
                             } catch (Exception error) {
                                 result.put("status", "invalid");
                                 result.put("message", error.getMessage() == null
@@ -2162,7 +2168,7 @@ public final class GeminiLiveSession {
 
     private boolean runProactiveAwarenessCheck() {
         synchronized (awarenessLock) {
-            if (!ready || disconnecting || !proactiveAwarenessEnabled ||
+            if (!ready || disconnecting || !proactiveTriggerEnabled ||
                     !modelTurnComplete || !audioPlaybackIdle ||
                     proactiveCheckInFlight || !liveAwarenessEngine.hasMessages()) return false;
             proactiveCheckInFlight = true;

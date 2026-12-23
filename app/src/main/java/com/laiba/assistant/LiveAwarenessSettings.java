@@ -2,10 +2,10 @@ package com.laiba.assistant;
 
 import android.content.SharedPreferences;
 
-/** Persistent, user-selectable quiet interval for proactive Live awareness. */
+/** Persistent, user-selectable interval and independent ON/OFF state for the proactive trigger. */
 public final class LiveAwarenessSettings {
     private static final String KEY_INTERVAL_SECONDS = "proactive_interval_seconds";
-    private static final String KEY_ENABLED = "proactive_enabled";
+    private static final String KEY_ENABLED = "proactive_trigger_enabled";
     private static final int DEFAULT_SECONDS = 15;
     private static final int MIN_SECONDS = 1;
     private static final int MAX_SECONDS = 86400;
@@ -17,7 +17,7 @@ public final class LiveAwarenessSettings {
     }
 
     public boolean isEnabled() {
-        return preferences.getBoolean(KEY_ENABLED, true);
+        return preferences.getBoolean(KEY_ENABLED, false);
     }
 
     public boolean setEnabled(boolean enabled) {
