@@ -276,19 +276,26 @@ class LaibaQualityGates(unittest.TestCase):
             if element.tag in ("service", "receiver"):
                 self.assertEqual("false", element.attrib.get(ANDROID + "exported"))
 
-    # 31 — debug workflow never requires release signing secrets
-    def test_31_debug_ci_does_not_require_signing_secrets(self):
+    # 31 — debug CI remains available while release signing is isolated to non-PR runs
+    def test_31_debug_ci_keeps_release_signing_separate(self):
         workflow = read(WORKFLOW)
-        self.assertNotIn("LAIBA_STORE_PASSWORD", workflow)
-        self.assertNotIn("LAIBA_KEY_PASSWORD", workflow)
+        signing_condition = "if: ${{ github.event_name != 'pull_request' }}"
         self.assertIn("assembleDebug", workflow)
+        self.assertIn("name: Prepare private signing key", workflow)
+        self.assertIn("name: Build signed release APK", workflow)
+        self.assertGreaterEqual(workflow.count(signing_condition), 2)
+        self.assertIn("LAIBA_KEYSTORE_BASE64: ${{ secrets.LAIBA_KEYSTORE_BASE64 }}", workflow)
+        self.assertIn("LAIBA_STORE_PASSWORD: ${{ secrets.LAIBA_STORE_PASSWORD }}", workflow)
+        self.assertIn("LAIBA_KEY_PASSWORD: ${{ secrets.LAIBA_KEY_PASSWORD }}", workflow)
+        self.assertIn("LAIBA_KEY_ALIAS: laiba-release", workflow)
 
-    # 32 — debug APK and JVM test reports are published
-    def test_32_debug_and_jvm_test_artifacts_are_published(self):
+    # 32 — debug APK, JVM test reports, and signed release APK are published
+    def test_32_debug_jvm_and_signed_release_artifacts_are_published(self):
         workflow = read(WORKFLOW)
-        self.assertEqual(2, workflow.count("uses: actions/upload-artifact@v4"))
+        self.assertEqual(3, workflow.count("uses: actions/upload-artifact@v4"))
         self.assertIn("name: Laiba-debug-testing-apk", workflow)
         self.assertIn("name: Laiba-JVM-Test-Reports", workflow)
+        self.assertIn("name: Laiba-signed-release-apk", workflow)
         self.assertIn("app/build/test-results/testDebugUnitTest/*.xml", workflow)
         self.assertIn("python tools/publish_junit_summary.py", workflow)
         self.assertTrue((ROOT / "tools/publish_junit_summary.py").is_file())
