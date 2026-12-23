@@ -1975,6 +1975,9 @@ public final class GeminiLiveSession {
         if (completed.isEmpty()) return;
 
         if (user) {
+            if (modeManager != null) {
+                modeManager.recordUserUtterance(completed);
+            }
             liveAwarenessEngine.record("USER", completed);
             synchronized (awarenessLock) {
                 // Transcript completion is another reliable confirmation of user speech.
