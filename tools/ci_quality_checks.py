@@ -289,11 +289,11 @@ class LaibaQualityGates(unittest.TestCase):
         self.assertIn("LAIBA_KEY_PASSWORD: ${{ secrets.LAIBA_KEY_PASSWORD }}", workflow)
         self.assertIn("LAIBA_KEY_ALIAS: laiba-release", workflow)
 
-    # 32 — debug APK, JVM test reports, and signed release APK are published
-    def test_32_debug_jvm_and_signed_release_artifacts_are_published(self):
+    # 32 — only JVM test reports and the signed release APK are published
+    def test_32_jvm_and_signed_release_artifacts_are_published(self):
         workflow = read(WORKFLOW)
-        self.assertEqual(3, workflow.count("uses: actions/upload-artifact@v4"))
-        self.assertIn("name: Laiba-debug-testing-apk", workflow)
+        self.assertEqual(2, workflow.count("uses: actions/upload-artifact@v4"))
+        self.assertNotIn("Laiba-debug-testing-apk", workflow)
         self.assertIn("name: Laiba-JVM-Test-Reports", workflow)
         self.assertIn("name: Laiba-signed-release-apk", workflow)
         self.assertIn("app/build/test-results/testDebugUnitTest/*.xml", workflow)
