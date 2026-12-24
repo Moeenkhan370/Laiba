@@ -7,19 +7,13 @@ Laiba is a native Android voice assistant written in Java. The project is active
 - **Default repository branch:** `main`
 - **Android application ID:** `com.laiba.assistant`
 
-## Project ownership, license, and brand use
+## License
 
-Copyright © 2026 Moeen. All rights reserved for the project's original materials.
+Copyright (C) 2026 Moeen.
 
-This repository is publicly viewable, but its original source code and original project materials are not offered under an open-source license. You may not copy, reuse, modify, create derivative works from, publish, redistribute, sell, sublicense, or commercially exploit those materials without the owner's prior express permission.
+This project and its original materials are licensed under the **0BSD License**. You may use, copy, modify, rename, publish, and distribute the project for any purpose, including commercial use, without asking permission or paying a fee. Attribution is not required. You may continue development or create and distribute your own versions.
 
-**Permission is granted by email only.** The only valid way to grant permission is an explicit email sent by the owner from **moeenking91115432@gmail.com**. The email must be sent before the proposed use begins and must specify the material, purpose, scope, and conditions approved. A request is not approval; silence is not approval. Verbal permission, chat messages, messaging apps, social-media messages, letters, documents, and other communication methods do not grant permission under this project notice.
-
-The Laiba name, Laiba Assistant name, logo, Laiba Orb artwork/design, and distinctive project branding may not be used to name, brand, promote, imitate, or suggest official approval or affiliation for another app, product, service, or business without that same prior email permission. This does not prevent truthful, non-misleading references to the project for identification, commentary, or criticism, or uses otherwise permitted by applicable law. This notice does not claim that a trademark is registered.
-
-These restrictions apply only to original materials owned by Moeen. Third-party libraries, dependencies, tools, fonts, and assets retain their own licenses and terms. Public visibility or GitHub's platform features do not grant a separate reuse license from the owner.
-
-See [LICENSE](LICENSE) for the complete terms. For permission requests: **moeenking91115432@gmail.com**.
+See [LICENSE](LICENSE) for the complete license text. Third-party libraries, dependencies, fonts, datasets, and assets remain subject to their own licenses and terms.
 
 ## Current implementation
 
