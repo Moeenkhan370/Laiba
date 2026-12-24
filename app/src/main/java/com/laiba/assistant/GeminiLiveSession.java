@@ -1132,6 +1132,12 @@ public final class GeminiLiveSession {
                         );
                     }
                 }
+
+                // A Gemini tool call is the action boundary. Flush any
+                // accumulated input transcript even when finished=true was
+                // omitted, so mode authorization sees the actual user request.
+                flushTranscription(inputTranscriptBuffer, true);
+
                 JSONArray calls = toolCall.optJSONArray("functionCalls");
                 JSONArray functionResponses = new JSONArray();
 
