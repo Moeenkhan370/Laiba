@@ -56,7 +56,7 @@ public final class AudioOutputManager {
     private volatile boolean running;
     private volatile boolean speaking;
     private volatile AudioTrack track;
-    private Thread writerThread;
+    private volatile Thread writerThread;
     private Listener listener;
 
     public synchronized boolean isRunning() {
@@ -78,6 +78,13 @@ public final class AudioOutputManager {
         if (listener == null) {
             throw new IllegalArgumentException("Listener is required");
         }
+
+        Thread previousThread = writerThread;
+        if (previousThread != null && previousThread.isAlive()) {
+            listener.onError("Speaker is still shutting down. Please try again.");
+            return;
+        }
+        writerThread = null;
 
         this.listener = listener;
         running = true;
@@ -316,13 +323,15 @@ public final class AudioOutputManager {
         }
 
         Thread thread = writerThread;
-        writerThread = null;
 
         if (thread != null && thread != Thread.currentThread()) {
             try {
                 thread.join(800);
             } catch (InterruptedException interrupted) {
                 Thread.currentThread().interrupt();
+            }
+            if (!thread.isAlive() && writerThread == thread) {
+                writerThread = null;
             }
         }
     }
