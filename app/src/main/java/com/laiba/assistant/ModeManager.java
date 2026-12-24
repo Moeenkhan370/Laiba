@@ -247,6 +247,54 @@ public final class ModeManager {
             return true;
         }
 
+        // Additional Asian-language explicit mode-change commands.
+        // Arabic, Persian and Hebrew.
+        if (value.matches("(?s).*(?:بدّل|بدل|غيّر|غير|حوّل|حول).{0,35}(?:الوضع|النمط|وضع).*")
+                || value.matches("(?s).*(?:الوضع|النمط|وضع).{0,35}(?:بدّل|بدل|غيّر|غير|حوّل|حول).*")
+                || value.matches("(?s).*(?:حالت).{0,35}(?:عوض کن|تغییر بده|عوضش کن|ببر به).*")
+                || value.matches("(?s).*(?:عوض کن|تغییر بده|عوضش کن).{0,35}(?:حالت).*")
+                || value.matches("(?s).*(?:מצב).{0,30}(?:החלף|שנה|תעביר).*")) {
+            return true;
+        }
+
+        // Bengali, Punjabi, Nepali and Sinhala.
+        if (value.matches("(?s).*(?:মোড|মুড).{0,30}(?:বদলাও|পরিবর্তন করো|চালু করো|বদলে দাও).*")
+                || value.matches("(?s).*(?:বদলাও|পরিবর্তন করো|চালু করো|বদলে দাও).{0,30}(?:মোড|মুড).*")
+                || value.matches("(?s).*(?:ਮੋਡ).{0,30}(?:ਬਦਲੋ|ਬਦਲ ਦਿਓ|ਚਾਲੂ ਕਰੋ).*")
+                || value.matches("(?s).*(?:बदल्नुहोस्|परिवर्तन गर्नुहोस्).{0,30}(?:मोड).*")
+                || value.matches("(?s).*(?:මාදිලිය).{0,30}(?:මාරු කරන්න|වෙනස් කරන්න).*")
+                || value.matches("(?s).*(?:මාරු කරන්න|වෙනස් කරන්න).{0,30}(?:මාදිලිය).*")) {
+            return true;
+        }
+
+        // Chinese, Japanese and Korean.
+        if (value.matches("(?s).*(?:切换|更改|改变|转换).{0,20}(?:模式).*")
+                || value.matches("(?s).*(?:模式).{0,20}(?:切换|更改|改变|转换).*")
+                || value.matches("(?s).*(?:モード).{0,20}(?:にして|切り替えて|変更して).*")
+                || value.matches("(?s).*(?:切り替えて|変更して).{0,20}(?:モード).*")
+                || value.matches("(?s).*(?:모드).{0,20}(?:로 바꿔|로 변경해|전환해|바꿔 줘).*")
+                || value.matches("(?s).*(?:바꿔|변경해|전환해).{0,20}(?:모드).*")) {
+            return true;
+        }
+
+        // Thai, Vietnamese, Indonesian, Malay and Filipino.
+        if (value.matches("(?s).*(?:เปลี่ยนโหมด|สลับโหมด|เปลี่ยนเป็นโหมด).*")
+                || value.matches("(?s).*(?:chuyển sang chế độ|đổi chế độ|thay đổi chế độ).*")
+                || value.matches("(?s).*(?:ganti|ubah|aktifkan|pindah ke).{0,35}(?:mode|modus).*")
+                || value.matches("(?s).*(?:mode|modus).{0,35}(?:ganti|ubah|aktifkan|pindah).*")
+                || value.matches("(?s).*(?:palitan ang mode|lumipat sa mode|ilagay sa mode).*")) {
+            return true;
+        }
+
+        // Turkish, Azerbaijani, Central Asian and Russian.
+        if (value.matches("(?s).*(?:modu|modunu).{0,35}(?:değiştir|degistir|değiştirin).*")
+                || value.matches("(?s).*(?:moduna geç|moda geç|moduna geçir).*")
+                || value.matches("(?s).*(?:rejim).{0,35}(?:dəyiş|dəyişdir|o'zgartir|almashtir).*")
+                || value.matches("(?s).*(?:переключи|измени|поменяй).{0,30}(?:режим).*")
+                || value.matches("(?s).*(?:режим).{0,30}(?:переключи|измени|поменяй).*")) {
+            return true;
+        }
+
         // Additional common-language imperative forms.
         return value.matches("(?s).*\\b(?:cambia|cambiar|change|changer|wechsel|wechsle|değiştir|degistir)\\b.{0,65}\\b(?:modo|mode|modus|modu)\\b.*")
             || value.matches("(?s).*(?:غيّر|غير|بدّل|بدل).{0,35}(?:الوضع|النمط|وضع).*")
@@ -258,22 +306,44 @@ public final class ModeManager {
         switch (mode) {
             case SERIOUS:
                 return text.matches("(?s).*\\bserious(?: mode)?\\b.*")
-                    || text.contains("سنجیدہ موڈ") || text.contains("سنجیدہ");
+                    || text.contains("سنجیدہ موڈ") || text.contains("سنجیدہ")
+                    || text.contains("गंभीर मोड") || text.contains("গম্ভীর মোড")
+                    || text.contains("الوضع الجاد") || text.contains("حالت جدی")
+                    || text.contains("严肃模式") || text.contains("真面目モード") || text.contains("진지한 모드")
+                    || text.contains("गम्भीर मोड") || text.contains("බරපතළ මාදිලිය");
             case AKADDU:
                 return text.matches("(?s).*\\b(?:akaddu|akkaddu|akadu)(?: mode)?\\b.*")
-                    || text.contains("اکڑو") || text.contains("अकड़ू");
+                    || text.contains("اکڑو") || text.contains("अकड़ू")
+                    || text.contains("অকড়ু মোড") || text.contains("অ্যাটিটিউড মোড")
+                    || text.contains("الوضع المتكبر") || text.contains("傲娇模式") || text.contains("ツンデレモード");
             case COMEDY:
                 return text.matches("(?s).*\\b(?:comedy|comed(y)? mode|funny mode)\\b.*")
-                    || text.contains("کامیڈی") || text.contains("مزاحیہ");
+                    || text.contains("کامیڈی") || text.contains("مزاحیہ")
+                    || text.contains("हास्य मोड") || text.contains("কমেডি মোড")
+                    || text.contains("وضع الكوميديا") || text.contains("حالت کمدی")
+                    || text.contains("喜剧模式") || text.contains("コメディモード") || text.contains("코미디 모드")
+                    || text.contains("हास्य मोड") || text.contains("හාස්‍ය මාදිලිය");
             case GEN_Z_GIRLFRIEND:
                 return text.matches("(?s).*\\b(?:gen ?z girlfriend|girlfriend mode|gen ?z mode)\\b.*")
-                    || text.contains("جین زی") || text.contains("گرل فرینڈ موڈ");
+                    || text.contains("جین زی") || text.contains("گرل فرینڈ موڈ")
+                    || text.contains("गर्लफ्रेंड मोड") || text.contains("প্রেমিকার মোড")
+                    || text.contains("وضع الحبيبة") || text.contains("حالت دوست‌دختر")
+                    || text.contains("女朋友模式") || text.contains("彼女モード") || text.contains("여자친구 모드")
+                    || text.contains("प्रेमिका मोड") || text.contains("පෙම්වතියගේ මාදිලිය");
             case FRIENDS:
                 return text.matches("(?s).*\\b(?:friends mode|friend mode|friends)\\b.*")
-                    || text.contains("دوستوں والا موڈ") || text.contains("فرینڈز موڈ");
+                    || text.contains("دوستوں والا موڈ") || text.contains("فرینڈز موڈ")
+                    || text.contains("दोस्तों वाला मोड") || text.contains("বন্ধুদের মোড")
+                    || text.contains("وضع الأصدقاء") || text.contains("حالت دوستانه")
+                    || text.contains("朋友模式") || text.contains("友達モード") || text.contains("친구 모드")
+                    || text.contains("साथी मोड") || text.contains("මිතුරු මාදිලිය");
             case NOSTALGIA:
                 return text.matches("(?s).*\\b(?:nostalgia|nostalgic mode)\\b.*")
-                    || text.contains("یادوں والا موڈ") || text.contains("ناسٹیلجیا");
+                    || text.contains("یادوں والا موڈ") || text.contains("ناسٹیلجیا")
+                    || text.contains("पुरानी यादों का मोड") || text.contains("স্মৃতির মোড")
+                    || text.contains("وضع الحنين") || text.contains("حالت نوستالژی")
+                    || text.contains("怀旧模式") || text.contains("懐かしモード") || text.contains("향수 모드")
+                    || text.contains("पुरानो सम्झना मोड") || text.contains("මතක මාදිලිය");
             default:
                 return false;
         }

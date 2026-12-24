@@ -1181,52 +1181,32 @@ public final class MemoryAnalyzer {
         if (a.equals(b)) return true;
         if (Math.abs(a.length() - b.length()) > limit) return false;
 
-        // Only distances within the accepted threshold can produce a match.
-        // Keep two rows and evaluate the narrow diagonal band to avoid a
-        // full matrix allocation for every fuzzy token comparison.
-        final int infinity = limit + 1;
-        int[] previous = new int[b.length() + 1];
-        int[] current = new int[b.length() + 1];
+        int[][] distance =
+            new int[a.length() + 1][b.length() + 1];
+
+        for (int i = 0; i <= a.length(); i++) {
+            distance[i][0] = i;
+        }
 
         for (int j = 0; j <= b.length(); j++) {
-            previous[j] = j;
+            distance[0][j] = j;
         }
 
         for (int i = 1; i <= a.length(); i++) {
-            for (int j = 0; j <= b.length(); j++) {
-                current[j] = infinity;
-            }
-
-            if (i <= limit) {
-                current[0] = i;
-            }
-
-            int rowMinimum = current[0];
-            int firstColumn = Math.max(1, i - limit);
-            int lastColumn = Math.min(b.length(), i + limit);
-
-            for (int j = firstColumn; j <= lastColumn; j++) {
+            for (int j = 1; j <= b.length(); j++) {
                 int cost = a.charAt(i - 1) == b.charAt(j - 1) ? 0 : 1;
-                int deletion = previous[j] + 1;
-                int insertion = current[j - 1] + 1;
-                int substitution = previous[j - 1] + cost;
 
-                current[j] = Math.min(
-                    Math.min(deletion, insertion), substitution
+                distance[i][j] = Math.min(
+                    Math.min(
+                        distance[i - 1][j] + 1,
+                        distance[i][j - 1] + 1
+                    ),
+                    distance[i - 1][j - 1] + cost
                 );
-                rowMinimum = Math.min(rowMinimum, current[j]);
             }
-
-            if (rowMinimum > limit) {
-                return false;
-            }
-
-            int[] swap = previous;
-            previous = current;
-            current = swap;
         }
 
-        return previous[b.length()] <= limit;
+        return distance[a.length()][b.length()] <= limit;
     }
 
 

@@ -217,8 +217,7 @@ public final class PersonalMemoryStore {
             return new JSONArray();
         }
 
-        AtomicFile atomicFile = new AtomicFile(personalFile);
-        try (FileInputStream input = atomicFile.openRead();
+        try (FileInputStream input = new FileInputStream(personalFile);
              ByteArrayOutputStream output = new ByteArrayOutputStream()) {
 
             byte[] buffer = new byte[4096];
@@ -275,19 +274,22 @@ public final class PersonalMemoryStore {
         root.put("version", 1);
         root.put("entries", entries);
 
-        AtomicFile atomicFile = new AtomicFile(personalFile);
-        FileOutputStream output = null;
+        File temporary = new File(directory, "personal.json.tmp");
 
-        try {
-            output = atomicFile.startWrite();
+        try (FileOutputStream output = new FileOutputStream(temporary, false)) {
             output.write(root.toString(2).getBytes(StandardCharsets.UTF_8));
-            atomicFile.finishWrite(output);
-            output = null;
-        } catch (Exception error) {
-            if (output != null) {
-                atomicFile.failWrite(output);
+            output.flush();
+            output.getFD().sync();
+        }
+
+        if (!temporary.renameTo(personalFile)) {
+            if (personalFile.exists() && !personalFile.delete()) {
+                throw new IllegalStateException("Cannot replace Personal Folder file.");
             }
-            throw error;
+
+            if (!temporary.renameTo(personalFile)) {
+                throw new IllegalStateException("Cannot save Personal Folder file.");
+            }
         }
     }
 
