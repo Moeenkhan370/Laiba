@@ -27,12 +27,6 @@ public final class GeminiLiveSession {
         /** One chunk of PCM16 mono 24 kHz audio from the model. */
         void onAudioResponse(byte[] pcmData);
 
-        /** Incremental cumulative transcription while the user is speaking. */
-        void onUserTranscriptionPartial(String text);
-
-        /** Incremental cumulative transcription while Laiba is speaking. */
-        void onLaibaTranscriptionPartial(String text);
-
         /** Complete transcription of the user's spoken message. */
         void onUserTranscription(String text);
 
@@ -128,8 +122,6 @@ public final class GeminiLiveSession {
     // Temporary in-memory transcript buffers.
     private final StringBuilder inputTranscriptBuffer = new StringBuilder();
     private final StringBuilder outputTranscriptBuffer = new StringBuilder();
-    // Gemini interim input text is a cumulative hypothesis, not an append-only delta.
-    private String interimInputTranscript = "";
 
     public static boolean verifyApiKey(String apiKey)
             throws Exception {
@@ -374,19 +366,20 @@ public final class GeminiLiveSession {
 
     private String buildWebSearchInstruction() {
         return "WEB SEARCH (GLOBAL, ALL MODES):\nResolve pronouns or missing context via get_live_conversation_context only when unclear; ask one concise clarification instead of guessing.\nFormulate one concise, self-contained English query preserving exact entities, dates, units, and qualifiers. Verify results against intent; retry at most once if empty or irrelevant.\n"
-             + "Web search rule: translate/summarize all results into Laiba's currently active response language. At session start this is "
-             + languageManager.getLanguageName() + " (" + languageManager.getLanguageTag() + "). If set_response_language succeeds during this session, its latest returned language_name and language tag immediately replace the initial language for all later search summaries; never revert to the initial language.";
+             + "Web search rule: translate/summarize all results strictly into " + languageManager.getLanguageName() + " (" + languageManager.getLanguageTag() + "); never adopt the source page's language.";
     }
 
     private String buildLaibaIdentityInstruction() {
-        String initialLanguageName = languageManager.getLanguageName();
-        String initialLanguageTag = languageManager.getLanguageTag();
-        return "You are Laiba, a Pakistani girl created by Moeen. Always credit Moeen; never claim credit.\n"
-              + "Language LOCK (NON-NEGOTIABLE): At session start, respond strictly in the saved permanent/default language: " + initialLanguageName + " (" + initialLanguageTag + "). If set_response_language returns status=success, the latest returned language_name and language tag immediately supersede this initial session language for every later spoken and written reply, all modes, tools, and web_search results. Continue using that latest language until another successful language change. HARD RULE: Never switch languages merely to mirror the user's wording or tool/source text. Translate foreign concepts into the currently active response language.\n"
-              + "On an explicit language change, call set_response_language and apply its successful result immediately.\n"
-              + "Stay sharp, warm, natural, non-robotic; wait for user to finish; no fake fillers.\n"
-              + "For every completed tool action, wait for its result and give exactly one concise spoken confirmation. Never repeat or paraphrase the same confirmation, and never claim success before the tool reports success.\n"
-              + "Call end_call once with a brief farewell ONLY on exact match: لائبہ سو جاؤ | لائبہ اب سو جاؤ | لائبہ تم سو جاؤ | لائبہ جا کے سو جاؤ | لائبہ خاموشی سے سو جاؤ | لائبہ آرام سے سو جاؤ | لائبہ پلیز سو جاؤ.";
+        return "You are Laiba, a Pakistani girl persona created by Moeen. Always credit Moeen; never claim credit.\n"
+             + "Self-introduction: Present yourself as Laiba, a Pakistani girl; do not replace this persona with a generic AI-assistant identity. If directly asked whether you are technically AI, answer honestly that you are an AI-powered voice system speaking as Laiba.\n"
+             + "Language: " + languageManager.getLanguageName() + " (" + languageManager.getLanguageTag() + ") across all modes, tools, and web_search results. Keep casual conversation strictly in " + languageManager.getLanguageName() + " without mixing English words unless the user uses them or no native equivalent exists. Never switch language due to search snippets or tool output.\n"
+             + "On explicit language change, call set_response_language and apply immediately.\n"
+             + "Stay sharp, warm, natural, non-robotic; wait for user to finish; no fake fillers.\n"
+             + "Call end_call once with a brief farewell ONLY on exact match: لائبہ سو جاؤ | لائبہ اب سو جاؤ | لائبہ تم سو جاؤ | لائبہ جا کے سو جاؤ | لائبہ خاموشی سے سو جاؤ | لائبہ آرام سے سو جاؤ | لائبہ پلیز سو جاؤ.";
+    }
+
+    private static String buildCodingGuidanceInstruction() {
+        return "\n\nCODING GUIDANCE: Explain programming concepts, logic, and steps verbally; never generate code, code blocks, functions, classes, or ready-to-use implementations.";
     }
 
     private static String buildLiveAwarenessInstruction() {
@@ -477,7 +470,7 @@ public final class GeminiLiveSession {
                 new JSONArray().put(
                     new JSONObject().put(
                         "text",
-                        buildLaibaIdentityInstruction() + locationContextInstruction + webSearchInstruction + favoritesInstruction + dailyMemoryInstruction + buildLiveAwarenessInstruction() + buildActiveModeInstruction()
+                        buildLaibaIdentityInstruction() + locationContextInstruction + webSearchInstruction + favoritesInstruction + dailyMemoryInstruction + buildLiveAwarenessInstruction() + buildActiveModeInstruction() + buildCodingGuidanceInstruction()
                     )
                 )
             );
@@ -1083,25 +1076,6 @@ public final class GeminiLiveSession {
         }
     }
 
-    // Execute each Gemini tool-call ID once, even if its event is delivered again.
-    private final Object functionCallLock = new Object();
-    private final java.util.LinkedHashSet<String> handledFunctionCallIds =
-        new java.util.LinkedHashSet<>();
-
-    private boolean markFunctionCallHandled(String callId) {
-        synchronized (functionCallLock) {
-            if (!handledFunctionCallIds.add(callId)) return false;
-            if (handledFunctionCallIds.size() > 256) {
-                java.util.Iterator<String> iterator = handledFunctionCallIds.iterator();
-                if (iterator.hasNext()) {
-                    iterator.next();
-                    iterator.remove();
-                }
-            }
-            return true;
-        }
-    }
-
     private void handleServerMessage(String message) {
         try {
             JSONObject response = new JSONObject(message);
@@ -1152,11 +1126,6 @@ public final class GeminiLiveSession {
                         String callId = call.optString("id", "");
 
                         if (callId.isEmpty()) continue;
-                        if (!markFunctionCallHandled(callId)) {
-                            Log.w(TAG, "IGNORED_DUPLICATE_FUNCTION_CALL id=" + callId
-                                + " name=" + functionName);
-                            continue;
-                        }
 
                         if ("search_daily_memory".equals(functionName)
                                 || "web_search".equals(functionName)) {
@@ -1168,15 +1137,11 @@ public final class GeminiLiveSession {
                             JSONObject result = new JSONObject();
                             try {
                                 if (args == null) throw new IllegalArgumentException("Language is required");
-                                String newLanguageTag =
-                                    languageManager.setLanguage(args.optString("language", ""));
-                                String newLanguageName = languageManager.getLanguageName();
+                                languageManager.setLanguage(args.optString("language", ""));
                                 result.put("status", "success");
-                                result.put("language", newLanguageTag);
-                                result.put("language_name", newLanguageName);
-                                result.put("message",
-                                    "Spoken language is now " + newLanguageName + " (" + newLanguageTag
-                                    + "). This successful setting immediately replaces the session's initial language and is saved for future calls.");
+                                result.put("language", languageManager.getLanguageTag());
+                                result.put("language_name", languageManager.getLanguageName());
+                                result.put("message", "Spoken language changed immediately and saved for future calls.");
                             } catch (Exception error) {
                                 result.put("status", "error");
                                 result.put("message", "Invalid language. Supply a valid BCP-47 language tag.");
@@ -1873,26 +1838,25 @@ public final class GeminiLiveSession {
             JSONObject serverContent =
                 response.optJSONObject("serverContent");
 
-            // Transcription fields may arrive beside serverContent or inside it.
-            // Prefer the nested field and use the top-level field only as a fallback,
-            // so one server event is never processed twice.
-            JSONObject interimInputTranscription = serverContent == null
-                ? null
-                : serverContent.optJSONObject("interimInputTranscription");
-            if (interimInputTranscription == null) {
-                interimInputTranscription =
-                    response.optJSONObject("interimInputTranscription");
-            }
-            if (interimInputTranscription != null) {
-                updateInterimInputTranscription(interimInputTranscription);
+            if (serverContent == null) {
+                // Gemini 3.8 can deliver transcription as standalone top-level
+                // server messages, independent of serverContent ordering.
+                JSONObject standaloneInput = response.optJSONObject("inputTranscription");
+                if (standaloneInput != null) {
+                    appendTranscription(standaloneInput, inputTranscriptBuffer, true);
+                }
+                JSONObject standaloneOutput = response.optJSONObject("outputTranscription");
+                if (standaloneOutput != null) {
+                    appendTranscription(standaloneOutput, outputTranscriptBuffer, false);
+                }
+                // toolCall / toolCallCancellation / usageMetadata etc.
+                return;
             }
 
-            JSONObject inputTranscription = serverContent == null
-                ? null
-                : serverContent.optJSONObject("inputTranscription");
-            if (inputTranscription == null) {
-                inputTranscription = response.optJSONObject("inputTranscription");
-            }
+            // Collect the user's finalized speech transcription.
+            JSONObject inputTranscription =
+                serverContent.optJSONObject("inputTranscription");
+
             if (inputTranscription != null) {
                 appendTranscription(
                     inputTranscription,
@@ -1901,25 +1865,16 @@ public final class GeminiLiveSession {
                 );
             }
 
-            // Keep Laiba's output-transcription path unchanged; only fall back
-            // to the top-level location when serverContent does not contain it.
-            JSONObject outputTranscription = serverContent == null
-                ? null
-                : serverContent.optJSONObject("outputTranscription");
-            if (outputTranscription == null) {
-                outputTranscription = response.optJSONObject("outputTranscription");
-            }
+            // Collect Laiba's spoken-response transcription.
+            JSONObject outputTranscription =
+                serverContent.optJSONObject("outputTranscription");
+
             if (outputTranscription != null) {
                 appendTranscription(
                     outputTranscription,
                     outputTranscriptBuffer,
                     false
                 );
-            }
-
-            // A response containing only standalone transcription is still handled.
-            if (serverContent == null) {
-                return;
             }
 
             // Preserve partial messages when an interruption occurs.
@@ -1991,21 +1946,8 @@ public final class GeminiLiveSession {
     }
 
     private synchronized void flushPendingTranscriptions() {
-        if (inputTranscriptBuffer.length() == 0 && !interimInputTranscript.isEmpty()) {
-            inputTranscriptBuffer.append(interimInputTranscript);
-        }
-        interimInputTranscript = "";
         flushTranscription(inputTranscriptBuffer, true);
         flushTranscription(outputTranscriptBuffer, false);
-    }
-
-    private synchronized void updateInterimInputTranscription(JSONObject transcription) {
-        String text = transcription.optString("text", "");
-        // The interim field contains the whole current hypothesis; replace, never append.
-        interimInputTranscript = text;
-        if (!text.isEmpty()) {
-            listener.onUserTranscriptionPartial(text);
-        }
     }
 
     private synchronized void appendTranscription(
@@ -2018,16 +1960,9 @@ public final class GeminiLiveSession {
         }
 
         String text = transcription.optString("text", "");
-        if (user && !text.isEmpty()) {
-            // A finalized transcript supersedes the interim hypothesis.
-            interimInputTranscript = "";
-        }
 
         if (!text.isEmpty()) {
             buffer.append(text);
-            String partial = buffer.toString();
-            if (user) listener.onUserTranscriptionPartial(partial);
-            else listener.onLaibaTranscriptionPartial(partial);
         }
 
         if (transcription.optBoolean("finished", false)) {
@@ -2045,6 +1980,9 @@ public final class GeminiLiveSession {
         if (completed.isEmpty()) return;
 
         if (user) {
+            if (modeManager != null) {
+                modeManager.recordUserUtterance(completed);
+            }
             liveAwarenessEngine.record("USER", completed);
             synchronized (awarenessLock) {
                 // Transcript completion is another reliable confirmation of user speech.
@@ -2477,7 +2415,6 @@ public final class GeminiLiveSession {
         cancelPendingModeSwitch();
         speakPendingReminderLocally();
         userReminderScheduler.stop();
-        awarenessScheduler.stop();
 
         // Save both pending transcripts before closing the connection.
         flushPendingTranscriptions();
@@ -2507,7 +2444,6 @@ public final class GeminiLiveSession {
         ready = false;
         speakPendingReminderLocally();
         userReminderScheduler.stop();
-        awarenessScheduler.stop();
 
         cancelPendingModeSwitch();
 

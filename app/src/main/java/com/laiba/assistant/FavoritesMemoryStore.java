@@ -1,7 +1,6 @@
 package com.laiba.assistant;
 
 import android.util.Log;
-import android.util.AtomicFile;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -500,8 +499,7 @@ public final class FavoritesMemoryStore {
             return new JSONArray();
         }
 
-        AtomicFile atomicFile = new AtomicFile(favoritesFile);
-        try (FileInputStream input = atomicFile.openRead();
+        try (FileInputStream input = new FileInputStream(favoritesFile);
              ByteArrayOutputStream output = new ByteArrayOutputStream()) {
 
             byte[] buffer = new byte[4096];
@@ -549,21 +547,24 @@ public final class FavoritesMemoryStore {
         root.put("lastMessageNumber", lastAssignedMessageNumber);
         root.put("entries", entries);
 
-        AtomicFile atomicFile = new AtomicFile(favoritesFile);
-        FileOutputStream output = null;
+        File temporary = new File(directory, "favorites.json.tmp");
 
-        try {
-            output = atomicFile.startWrite();
+        try (FileOutputStream output = new FileOutputStream(temporary, false)) {
             output.write(
                 root.toString(2).getBytes(StandardCharsets.UTF_8)
             );
-            atomicFile.finishWrite(output);
-            output = null;
-        } catch (Exception error) {
-            if (output != null) {
-                atomicFile.failWrite(output);
+            output.flush();
+            output.getFD().sync();
+        }
+
+        if (!temporary.renameTo(favoritesFile)) {
+            if (favoritesFile.exists() && !favoritesFile.delete()) {
+                throw new IllegalStateException("Cannot replace favorites file");
             }
-            throw error;
+
+            if (!temporary.renameTo(favoritesFile)) {
+                throw new IllegalStateException("Cannot save favorites file");
+            }
         }
     }
 
