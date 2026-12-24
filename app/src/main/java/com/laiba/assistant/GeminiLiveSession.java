@@ -916,7 +916,7 @@ public final class GeminiLiveSession {
             JSONObject awarenessEnabledFunction = new JSONObject();
             awarenessEnabledFunction.put("name", "set_proactive_trigger_enabled");
             awarenessEnabledFunction.put("description",
-                "Enable or disable only the recurring proactive trigger. Live Awareness and transcript/context tracking remain ON. Call only when the user explicitly asks to turn the trigger on or off.");
+                "Enable or disable only the recurring proactive trigger. Live Awareness and transcript/context tracking remain ON. Call only after a direct, unambiguous user command to turn the trigger ON or OFF. Never infer consent from silence, conversation context, call setup, or a general request to continue talking.");
             awarenessEnabledFunction.put("behavior", "NON_BLOCKING");
             JSONObject awarenessEnabledProperty = new JSONObject();
             awarenessEnabledProperty.put("type", "BOOLEAN");
@@ -1123,12 +1123,11 @@ public final class GeminiLiveSession {
                     setupTimeoutTask = null;
                 }
 
-                // Automatically enable the proactive trigger only for this active call.
-                proactiveTriggerEnabled = true;
-                if (liveAwarenessSettings != null && !liveAwarenessSettings.setEnabled(true)) {
-                    Log.w(TAG, "Could not persist active-call proactive trigger state");
-                }
-                awarenessScheduler.start(true, liveAwarenessSettings == null ? 15 : liveAwarenessSettings.getIntervalSeconds());
+                // Start the scheduler disabled. It can be enabled only by an
+                // explicit set_proactive_trigger_enabled(true) user request.
+                proactiveTriggerEnabled = false;
+                awarenessScheduler.start(false,
+                    liveAwarenessSettings == null ? 15 : liveAwarenessSettings.getIntervalSeconds());
                 modelTurnComplete = true;
                 userReminderScheduler.activate();
                 listener.onConnected();
