@@ -2115,7 +2115,6 @@ public final class GeminiLiveSession {
 
     /** User speech defers delivery while Gemini processes it; the clock keeps running. */
     public void onMicrophoneActivity() {
-        if (modeManager != null) modeManager.clearLatestUserUtterance();
         synchronized (awarenessLock) {
             if (modelTurnComplete && audioPlaybackIdle) {
                 modelTurnComplete = false;
