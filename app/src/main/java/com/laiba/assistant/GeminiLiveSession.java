@@ -377,6 +377,10 @@ public final class GeminiLiveSession {
              + "Call end_call once with a brief farewell ONLY on exact match: لائبہ سو جاؤ | لائبہ اب سو جاؤ | لائبہ تم سو جاؤ | لائبہ جا کے سو جاؤ | لائبہ خاموشی سے سو جاؤ | لائبہ آرام سے سو جاؤ | لائبہ پلیز سو جاؤ.";
     }
 
+    private static String buildCodingGuidanceInstruction() {
+        return "\n\nCODING GUIDANCE: Explain programming concepts, logic, and steps verbally; never generate code, code blocks, functions, classes, or ready-to-use implementations.";
+    }
+
     private static String buildLiveAwarenessInstruction() {
         return "LIVE CONVERSATION AWARENESS:\nKeep full call context and transcript tracking active; use get_live_conversation_context only when verification is needed. The recurring proactive trigger is a separate optional feature. Turning the trigger OFF must never disable Live Awareness or context tracking. On proactive trigger events, speak one brief relevant follow-up if no exit intent exists.\nschedule_user_reminder(delay_seconds, message, repeat, interval_seconds; blocking) is complete only on status=scheduled. cancel_user_reminder(reminder_id) deletes only that reminder. save_user_schedule(date_time, title, details) stores a separate schedule entry. For explicit reminder or schedule questions, call search_user_schedule with concise keywords; it searches both stores and returns only relevant entries. Never preload reminders or schedules at call start. delete_user_schedule(schedule_id) deletes only that schedule.\nset_proactive_trigger_enabled(trigger_enabled), set_proactive_trigger_interval(seconds: 1-86400), and get_proactive_trigger_status follow explicit requests only.";
     }
@@ -465,7 +469,7 @@ public final class GeminiLiveSession {
                 new JSONArray().put(
                     new JSONObject().put(
                         "text",
-                        buildLaibaIdentityInstruction() + locationContextInstruction + webSearchInstruction + favoritesInstruction + dailyMemoryInstruction + buildLiveAwarenessInstruction() + buildActiveModeInstruction()
+                        buildLaibaIdentityInstruction() + locationContextInstruction + webSearchInstruction + favoritesInstruction + dailyMemoryInstruction + buildLiveAwarenessInstruction() + buildActiveModeInstruction() + buildCodingGuidanceInstruction()
                     )
                 )
             );
