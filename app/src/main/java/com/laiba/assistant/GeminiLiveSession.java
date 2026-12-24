@@ -1110,11 +1110,13 @@ public final class GeminiLiveSession {
                 return;
             }
 
-            // Gemini Live function calls arrive outside serverContent.
-            // Keep the completed transcript captured by flushTranscription;
-            // do not append partial tool-call metadata over that utterance.
+            // A function call can arrive before inputTranscription.finished.
+            // Finalize the current user utterance before validating a mode request.
+            // The helper preserves an already-completed transcript and merges
+            // duplicate/cumulative tool-call transcription safely.
             JSONObject toolCall = response.optJSONObject("toolCall");
             if (toolCall != null) {
+                flushModeSwitchTranscript(response);
                 JSONArray calls = toolCall.optJSONArray("functionCalls");
                 JSONArray functionResponses = new JSONArray();
 
@@ -1945,6 +1947,51 @@ public final class GeminiLiveSession {
                 );
             }
         }
+    }
+
+    /**
+     * Gemini may deliver a function call before the input transcription's
+     * finished flag. Finalize that utterance at the tool-call boundary so
+     * ModeManager can authorize the actual spoken command.
+     */
+    private synchronized void flushModeSwitchTranscript(JSONObject response) {
+        // Do not replace a complete utterance with partial duplicate metadata.
+        if (modeManager != null && modeManager.hasLatestUserUtterance()) {
+            Log.i(TAG, "TOOL_CALL_TRANSCRIPT_ALREADY_COMPLETE");
+            return;
+        }
+
+        JSONObject toolServerContent = response.optJSONObject("serverContent");
+        JSONObject toolInputTranscription = toolServerContent == null
+            ? null : toolServerContent.optJSONObject("inputTranscription");
+        if (toolInputTranscription == null) {
+            toolInputTranscription = response.optJSONObject("inputTranscription");
+        }
+
+        String toolText = toolInputTranscription == null
+            ? "" : toolInputTranscription.optString("text", "").trim();
+        String bufferedText = inputTranscriptBuffer.toString().trim();
+
+        if (!toolText.isEmpty()) {
+            if (bufferedText.isEmpty()) {
+                inputTranscriptBuffer.append(toolText);
+            } else if (toolText.startsWith(bufferedText)) {
+                // Some tool-call envelopes repeat the complete cumulative transcript.
+                inputTranscriptBuffer.setLength(0);
+                inputTranscriptBuffer.append(toolText);
+            } else if (!bufferedText.startsWith(toolText)
+                    && !bufferedText.endsWith(toolText)
+                    && !bufferedText.contains(toolText)) {
+                // Otherwise treat it as a distinct trailing transcription fragment.
+                inputTranscriptBuffer.append(toolText);
+            }
+        }
+
+        if (inputTranscriptBuffer.length() > 0) {
+            Log.i(TAG, "TOOL_CALL_TRANSCRIPT_FLUSHED chars="
+                + inputTranscriptBuffer.length());
+        }
+        flushTranscription(inputTranscriptBuffer, true);
     }
 
     private synchronized void flushPendingTranscriptions() {

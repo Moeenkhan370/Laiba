@@ -179,6 +179,10 @@ public final class ModeManager {
         latestUserUtterance = text == null ? "" : text.trim();
     }
 
+    public synchronized boolean hasLatestUserUtterance() {
+        return latestUserUtterance != null && !latestUserUtterance.trim().isEmpty();
+    }
+
     /**
      * Consumes the latest user utterance and permits a switch only when it
      * contains both the requested mode and an explicit change command.
@@ -307,7 +311,9 @@ public final class ModeManager {
             case SERIOUS:
                 return text.matches("(?s).*\\bserious(?: mode)?\\b.*")
                     || text.contains("سنجیدہ موڈ") || text.contains("سنجیدہ")
-                    || text.contains("गंभीर मोड") || text.contains("গম্ভীর মোড")
+                    || text.contains("गंभीर मोड") || text.contains("गम्भीर मोड")
+                    || text.contains("सीरियस") || text.contains("सीरियस मोड")
+                    || text.contains("গম্ভীর মোড")
                     || text.contains("الوضع الجاد") || text.contains("حالت جدی")
                     || text.contains("严肃模式") || text.contains("真面目モード") || text.contains("진지한 모드")
                     || text.contains("गम्भीर मोड") || text.contains("බරපතළ මාදිලිය");
@@ -319,6 +325,7 @@ public final class ModeManager {
             case COMEDY:
                 return text.matches("(?s).*\\b(?:comedy|comed(y)? mode|funny mode)\\b.*")
                     || text.contains("کامیڈی") || text.contains("مزاحیہ")
+                    || text.contains("कॉमेडी") || text.contains("कॉमेडी मोड")
                     || text.contains("हास्य मोड") || text.contains("কমেডি মোড")
                     || text.contains("وضع الكوميديا") || text.contains("حالت کمدی")
                     || text.contains("喜剧模式") || text.contains("コメディモード") || text.contains("코미디 모드")
@@ -333,14 +340,16 @@ public final class ModeManager {
             case FRIENDS:
                 return text.matches("(?s).*\\b(?:friends mode|friend mode|friends)\\b.*")
                     || text.contains("دوستوں والا موڈ") || text.contains("فرینڈز موڈ")
-                    || text.contains("दोस्तों वाला मोड") || text.contains("বন্ধুদের মোড")
+                    || text.contains("दोस्तों वाला मोड") || text.contains("फ्रेंड्स")
+                    || text.contains("फ्रेंड्स मोड") || text.contains("বন্ধুদের মোড")
                     || text.contains("وضع الأصدقاء") || text.contains("حالت دوستانه")
                     || text.contains("朋友模式") || text.contains("友達モード") || text.contains("친구 모드")
                     || text.contains("साथी मोड") || text.contains("මිතුරු මාදිලිය");
             case NOSTALGIA:
                 return text.matches("(?s).*\\b(?:nostalgia|nostalgic mode)\\b.*")
                     || text.contains("یادوں والا موڈ") || text.contains("ناسٹیلجیا")
-                    || text.contains("पुरानी यादों का मोड") || text.contains("স্মৃতির মোড")
+                    || text.contains("पुरानी यादों का मोड") || text.contains("नॉस्टैल्जिया")
+                    || text.contains("नॉस्टेल्जिया") || text.contains("স্মৃতির মোড")
                     || text.contains("وضع الحنين") || text.contains("حالت نوستالژی")
                     || text.contains("怀旧模式") || text.contains("懐かしモード") || text.contains("향수 모드")
                     || text.contains("पुरानो सम्झना मोड") || text.contains("මතක මාදිලිය");
