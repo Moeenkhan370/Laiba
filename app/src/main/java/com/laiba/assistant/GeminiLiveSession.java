@@ -491,8 +491,9 @@ public final class GeminiLiveSession {
             modeFunction.put(
                 "description",
                 "Use ONLY when the user clearly requests changing Laiba's conversation mode. " +
-                "Supported modes: SERIOUS, AKADDU, COMEDY, GEN_Z_GIRLFRIEND, FRIENDS, NOSTALGIA. " +
-                "Send the inquiry to the mode manager in Urdu only, regardless of the user's language. " +
+                "The mode argument MUST be exactly one uppercase enum ID: SERIOUS, AKADDU, COMEDY, GEN_Z_GIRLFRIEND, FRIENDS, NOSTALGIA. " +
+                "Never translate, transliterate, or replace the mode ID with Urdu/Hindi text or a display label. " +
+                "Put the user's original spoken request in the request argument; that context may be Urdu or any language. " +
                 "The app independently validates the latest actual user transcript; never invent a mode-switch request. " +
                 "A normal mode switch is temporary by default until a permanent mode is established. " +
                 "Set permanent=true when the user explicitly asks to make the mode permanent, " +
@@ -1169,6 +1170,7 @@ public final class GeminiLiveSession {
                                     "mode", ""
                                 ).trim().toUpperCase(java.util.Locale.ROOT);
 
+                                Log.i(TAG, "MODE_SWITCH_REQUEST mode_id=" + requestedMode);
                                 ModeManager.Mode selectedMode =
                                     ModeManager.Mode.valueOf(requestedMode);
 
@@ -1229,7 +1231,9 @@ public final class GeminiLiveSession {
                                 result.put("status", "error");
                                 result.put(
                                     "message",
-                                    "Unable to change mode. Valid modes are SERIOUS, AKADDU, COMEDY, GEN_Z_GIRLFRIEND, FRIENDS, and NOSTALGIA."
+                                    "Mode switch rejected: " + safeMessage(error)
+                                        + ". The only valid mode IDs are SERIOUS, AKADDU, COMEDY, GEN_Z_GIRLFRIEND, FRIENDS, NOSTALGIA. "
+                                        + "Retry only if the user's spoken request clearly asks for one of these modes; send the exact uppercase ID in mode."
                                 );
                                 sendPersonalFunctionResponse(
                                     callId, functionName, result
