@@ -202,8 +202,10 @@ public final class GeminiLiveSession {
         this.languageManager = new LanguageManager(this.appContext);
         this.userReminderScheduler = new UserReminderScheduler(this.appContext, this::deliverUserReminder);
         this.scheduleStore = new ScheduleStore(this.appContext.getFilesDir());
+        // The recurring trigger is call-scoped: always OFF before a new call.
+        proactiveTriggerEnabled = false;
         if (liveAwarenessSettings != null) {
-            proactiveTriggerEnabled = liveAwarenessSettings.isEnabled();
+            liveAwarenessSettings.setEnabled(false);
         }
     }
 
@@ -1104,7 +1106,12 @@ public final class GeminiLiveSession {
                     setupTimeoutTask = null;
                 }
 
-                awarenessScheduler.start(proactiveTriggerEnabled, liveAwarenessSettings == null ? 15 : liveAwarenessSettings.getIntervalSeconds());
+                // Automatically enable the proactive trigger only for this active call.
+                proactiveTriggerEnabled = true;
+                if (liveAwarenessSettings != null && !liveAwarenessSettings.setEnabled(true)) {
+                    Log.w(TAG, "Could not persist active-call proactive trigger state");
+                }
+                awarenessScheduler.start(true, liveAwarenessSettings == null ? 15 : liveAwarenessSettings.getIntervalSeconds());
                 modelTurnComplete = true;
                 userReminderScheduler.activate();
                 listener.onConnected();
@@ -2464,7 +2471,10 @@ public final class GeminiLiveSession {
 
         disconnecting = true;
         ready = false;
-        
+        proactiveTriggerEnabled = false;
+        awarenessScheduler.stop();
+        if (liveAwarenessSettings != null) liveAwarenessSettings.setEnabled(false);
+
         cancelPendingModeSwitch();
         speakPendingReminderLocally();
         userReminderScheduler.stop();
@@ -2495,6 +2505,9 @@ public final class GeminiLiveSession {
 
     private synchronized void cleanup() {
         ready = false;
+        proactiveTriggerEnabled = false;
+        awarenessScheduler.stop();
+        if (liveAwarenessSettings != null) liveAwarenessSettings.setEnabled(false);
         speakPendingReminderLocally();
         userReminderScheduler.stop();
 
