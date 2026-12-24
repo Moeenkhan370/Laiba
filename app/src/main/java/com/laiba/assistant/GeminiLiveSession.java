@@ -247,6 +247,11 @@ public final class GeminiLiveSession {
                             WebSocket webSocket,
                             Response response) {
 
+                        if (webSocket != socket || disconnecting) {
+                            webSocket.cancel();
+                            return;
+                        }
+
                         Log.i(TAG, "WS_OPEN http=" + response.code());
 
                         Runnable timeoutTask = () -> {
@@ -272,8 +277,7 @@ public final class GeminiLiveSession {
                     public void onMessage(
                             WebSocket webSocket,
                             String text) {
-                        Log.i(TAG, "SERVER_TEXT_RECEIVED chars=" + text.length());
-                        handleServerMessage(text);
+                        handleServerMessage(webSocket, text);
                     }
 
                     @Override
@@ -281,7 +285,8 @@ public final class GeminiLiveSession {
                             WebSocket webSocket,
                             okio.ByteString bytes) {
 
-                        if (bytes == null || bytes.size() == 0) {
+                        if (webSocket != socket || disconnecting ||
+                                bytes == null || bytes.size() == 0) {
                             return;
                         }
 
@@ -298,7 +303,7 @@ public final class GeminiLiveSession {
                                 "SERVER_BINARY_JSON_RECEIVED chars="
                                 + binaryText.length());
 
-                            handleServerMessage(binaryText);
+                            handleServerMessage(webSocket, binaryText);
                             return;
                         }
 
@@ -323,6 +328,10 @@ public final class GeminiLiveSession {
                             WebSocket webSocket,
                             Throwable error,
                             Response response) {
+                        if (webSocket != socket) {
+                            Log.w(TAG, "Ignoring failure from an inactive Gemini socket");
+                            return;
+                        }
                         Log.e(TAG, "WS_FAILURE http=" +
                             (response == null ? "none" : response.code()) +
                             " error=" + safeMessage(error));
@@ -344,6 +353,10 @@ public final class GeminiLiveSession {
                             WebSocket webSocket,
                             int code,
                             String reason) {
+                        if (webSocket != socket) {
+                            Log.w(TAG, "Ignoring close from an inactive Gemini socket");
+                            return;
+                        }
                         Log.w(TAG, "WS_CLOSED code=" + code + " reason=" + reason);
                         flushPendingTranscriptions();
                         ready = false;
@@ -1079,7 +1092,11 @@ public final class GeminiLiveSession {
         }
     }
 
-    private void handleServerMessage(String message) {
+    private void handleServerMessage(WebSocket source, String message) {
+        if (source == null || source != socket || disconnecting) {
+            Log.d(TAG, "Ignoring server message from an inactive Gemini socket");
+            return;
+        }
         try {
             JSONObject response = new JSONObject(message);
 
