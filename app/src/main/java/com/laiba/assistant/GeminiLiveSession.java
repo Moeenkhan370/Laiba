@@ -1110,9 +1110,28 @@ public final class GeminiLiveSession {
                 return;
             }
 
-            // Gemini Live function calls arrive outside serverContent.
+            // When Gemini sends the final user transcript with a tool call,
+            // record it first so mode authorization sees the actual utterance.
             JSONObject toolCall = response.optJSONObject("toolCall");
             if (toolCall != null) {
+                JSONObject toolServerContent = response.optJSONObject("serverContent");
+                if (toolServerContent != null) {
+                    JSONObject toolInputTranscription =
+                        toolServerContent.optJSONObject("inputTranscription");
+                    if (toolInputTranscription != null) {
+                        appendTranscription(
+                            toolInputTranscription, inputTranscriptBuffer, true
+                        );
+                    }
+                } else {
+                    JSONObject toolInputTranscription =
+                        response.optJSONObject("inputTranscription");
+                    if (toolInputTranscription != null) {
+                        appendTranscription(
+                            toolInputTranscription, inputTranscriptBuffer, true
+                        );
+                    }
+                }
                 JSONArray calls = toolCall.optJSONArray("functionCalls");
                 JSONArray functionResponses = new JSONArray();
 
