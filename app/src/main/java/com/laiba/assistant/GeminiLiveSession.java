@@ -379,7 +379,7 @@ public final class GeminiLiveSession {
     }
 
     private static String buildCodingGuidanceInstruction() {
-        return "\n\nCODING GUIDANCE: Explain programming concepts, logic, and steps verbally; never generate code, code blocks, functions, classes, or ready-to-use implementations.";
+        return "\n\nCODING GUIDANCE: Explain programming concepts verbally; do not generate source code or code blocks. This restriction never applies to app tools or function calls.";
     }
 
     private static String buildLiveAwarenessInstruction() {
