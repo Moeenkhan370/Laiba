@@ -406,6 +406,8 @@ public final class GeminiLiveSession {
         String prompt = modeManager.getActivePrompt();
         if (prompt == null || prompt.trim().isEmpty()) return "";
         return "\n\nLAIBA — SIX CONVERSATION MODES\n"
+            + "ALL SIX MODES ARE INSTALLED AND AVAILABLE: SERIOUS (سنجیدہ), AKADDU (اکڑو / अकड़ू), COMEDY (کامیڈی / कॉमेडी), GEN_Z_GIRLFRIEND (جین زی / گرل فرینڈ), FRIENDS (دوستوں والا / फ्रेंड्स), NOSTALGIA (یادوں والا / नॉस्टैल्जिया). Never claim that one of these modes is missing or unavailable.\n"
+            + "MODE SWITCH RULE: When the user clearly commands you to enter, switch to, activate, or use one of these modes, call set_conversation_mode immediately with its exact uppercase enum ID. Understand the mode names in Urdu, Hindi, and Roman Urdu as listed above. Do not refuse, ask the user to repeat, or say the mode is unavailable. Do not speak a transition announcement before the function call. Wait for the function result; after status=ok, give one brief acknowledgement in the new mode and follow mode_prompt. If the user only mentions or discusses a mode without asking to switch, do not switch.\n"
             + "Active rule: Only one mode is active at a time; never mix personalities. Core identity, privacy, honesty, accuracy, global web_search rules, and memory boundaries from the Live Session instructions remain in force without restating them.\n"
             + "ACTIVE MODE (" + modeManager.getActiveModeName() + "):\n" + prompt;
     }
@@ -505,26 +507,15 @@ public final class GeminiLiveSession {
             modeFunction.put("name", "set_conversation_mode");
             modeFunction.put(
                 "description",
-                "Use ONLY when the user clearly requests changing Laiba's conversation mode. " +
-                "The mode argument MUST be exactly one uppercase enum ID: SERIOUS, AKADDU, COMEDY, GEN_Z_GIRLFRIEND, FRIENDS, NOSTALGIA. " +
-                "Never translate, transliterate, or replace the mode ID with Urdu/Hindi text or a display label. " +
-                "Put the user's original spoken request in the request argument; that context may be Urdu or any language. " +
-                "The app independently validates the latest actual user transcript; never invent a mode-switch request. " +
-                "A normal mode switch is temporary by default until a permanent mode is established. " +
-                "Set permanent=true when the user explicitly asks to make the mode permanent, " +
-                "keep it always, or retain it after app restart. Once a permanent mode is active, " +
-                "every later explicit mode switch must preserve the permanent setting and save " +
-                "the newly selected mode; never downgrade or clear that setting during a mode switch. " +
-                "Do not call merely because a mode is mentioned or discussed. " +
-                "Invoke this function immediately and exactly once when the user clearly requests a mode change. " +
-                "Do not speak a transition sentence before calling it. The app waits for any current audio to finish, " +
-                "then pauses one second before activating the requested mode. After the function response reports status=ok, " +
-                "speak exactly one short acknowledgement in the newly active mode, then continue using mode_prompt. " +
-                "Do not repeat the acknowledgement, do not announce the switch multiple times, and do not call this function again for the same user request. " +
-                "If the response reports pending or already_active, do not retry; if it reports error, explain the failure once and wait for the user's next instruction. " +
-                "Never speak, quote, or summarize the mode_prompt itself."
+                "Use this function immediately and exactly once when the user explicitly commands a conversation-mode change. All six modes are installed and available: SERIOUS, AKADDU, COMEDY, GEN_Z_GIRLFRIEND, FRIENDS, NOSTALGIA. " +
+                "Map the user's Urdu, Hindi, or Roman Urdu mode name to the correct enum. The mode argument must be exactly one uppercase enum ID; never pass a translated label. " +
+                "The request argument is optional context; the app validates the actual user transcript when available. Never invent a request. " +
+                "A normal mode switch is temporary unless a permanent mode is already active. Set permanent=true only when the user explicitly asks for permanence. Preserve an existing permanent setting on later switches. " +
+                "Do not call when a mode is only mentioned or discussed. Do not speak before calling. Wait for the result. After status=ok, speak one brief acknowledgement in the newly active mode and follow mode_prompt. " +
+                "Do not repeat or retry for pending or already_active. If status=error, explain the failure once. Never claim a listed mode is unavailable unless the app returns an error. Never speak or quote mode_prompt."
+
             );
-            modeFunction.put("behavior", "NON_BLOCKING");
+            modeFunction.put("behavior", "BLOCKING");
 
             JSONObject modeProperty = new JSONObject();
             modeProperty.put("type", "STRING");
@@ -545,7 +536,7 @@ public final class GeminiLiveSession {
 
             JSONObject requestProperty = new JSONObject();
             requestProperty.put("type", "STRING");
-            requestProperty.put("description", "Optional context only; the app validates the actual latest user transcript independently.");
+            requestProperty.put("description", "Optional copy of the user original spoken command; actual transcript validation is authoritative.");
 
             JSONObject permanentProperty = new JSONObject();
             permanentProperty.put("type", "BOOLEAN");
@@ -564,7 +555,7 @@ public final class GeminiLiveSession {
             modeParameters.put("properties", modeProperties);
             modeParameters.put(
                 "required",
-                new JSONArray().put("mode").put("request").put("permanent")
+                new JSONArray().put("mode").put("permanent")
             );
             modeFunction.put("parameters", modeParameters);
 

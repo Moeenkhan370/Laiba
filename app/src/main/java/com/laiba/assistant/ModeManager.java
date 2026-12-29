@@ -229,10 +229,17 @@ public final class ModeManager {
         }
 
         // Explicitly negative instructions must never authorize a switch.
-        if (value.matches("(?s).*\\b(?:do not|don't|never|dont)\\b.{0,45}\\b(?:switch|change|set|activate|select)\\b.*")
-                || value.matches("(?s).*(?:مت|نہ|نہیں).{0,25}(?:بدل|تبدیل|سوئچ|چلا).*(?:موڈ|mode).*")
-                || value.matches("(?s).*\\b(?:mat|nahin|nahi)\\b.{0,35}\\b(?:mode|mood|badal|tabdeel|switch|change)\\b.*")) {
+        if (value.matches("(?s).*\\b(?:do not|don't|never|dont)\\b.{0,45}\\b(?:switch|change|set|activate|select|go|enter|use|turn on)\\b.*")
+                || value.matches("(?s).*(?:مت|نہ|نہیں).{0,35}(?:بدل|تبدیل|سوئچ|چلا|جاؤ|جائیں|لگا|فعال).{0,30}(?:موڈ|mode).*")
+                || value.matches("(?s).*(?:موڈ|mode).{0,35}(?:مت|نہ|نہیں).{0,25}(?:بدل|تبدیل|سوئچ|چلا|جاؤ|جائیں|لگا|فعال).*")
+                || value.matches("(?s).*\\b(?:mat|nahin|nahi)\\b.{0,35}\\b(?:mode|mood|badal|tabdeel|switch|change|jao|jayein|activate)\\b.*")) {
             return false;
+        }
+
+        // Direct English commands such as "go into Akaddu mode" or "use Comedy mode".
+        if (value.matches("(?s).*\\b(?:go to|go into|enter|use|turn on)\\b.{0,65}\\b(?:mode|mood)\\b.*")
+                || value.matches("(?s).*\\b(?:mode|mood)\\b.{0,65}\\b(?:go to|go into|enter|use|turn on)\\b.*")) {
+            return true;
         }
 
         // English and common spoken command forms.
@@ -248,6 +255,15 @@ public final class ModeManager {
                 || value.matches("(?s).*\\b(?:mode|mood)\\b.{0,45}\\b(?:badal do|badal dein|tabdeel kar do|tabdeel karo|change kar do|laga do|rakh do|mein le jao)\\b.*")
                 || value.matches("(?s).*(?:मोड|मूड).{0,35}(?:बदल दो|बदल दीजिए|कर दो|कर दीजिए|चेंज कर दो).*")
                 || value.matches("(?s).*(?:बदल दो|बदल दीजिए|चेंज कर दो).{0,35}(?:मोड|मूड).*")) {
+            return true;
+        }
+
+        // Direct Urdu, Hindi and Roman Urdu imperatives, including "Akaddu mode mein jao".
+        if (value.matches("(?s).*(?:موڈ|mode).{0,50}(?:میں جاؤ|میں جائیں|میں چلو|میں چلیں|آن کرو|آن کریں|فعال کرو|فعال کریں|چلا دو|چلا دیں).*")
+                || value.matches("(?s).*(?:جاؤ|جائیں|چلو|چلیں|آن کرو|فعال کرو).{0,50}(?:موڈ|mode).*")
+                || value.matches("(?s).*\\b(?:mode|mood)\\b.{0,50}\\b(?:mein jao|mein jaayein|mein chalo|on karo|activate karo|chala do)\\b.*")
+                || value.matches("(?s).*(?:मोड|मूड).{0,45}(?:में जाओ|में जाइए|में चलो|चालू करो|एक्टिवेट करो).*")
+                || value.matches("(?s).*(?:में जाओ|में जाइए|में चलो|चालू करो).{0,45}(?:मोड|मूड).*")) {
             return true;
         }
 
