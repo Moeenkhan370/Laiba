@@ -1196,6 +1196,23 @@ public final class GeminiLiveSession {
                                 ModeManager.Mode selectedMode =
                                     ModeManager.Mode.valueOf(requestedMode);
 
+                                synchronized (modeSwitchLock) {
+                                    if (pendingModeSwitch != null
+                                            && pendingModeSwitch.mode == selectedMode) {
+                                        JSONObject duplicateResult = new JSONObject();
+                                        duplicateResult.put("status", "pending");
+                                        duplicateResult.put("active_mode", modeManager.getActiveModeName());
+                                        duplicateResult.put("message", "This exact mode switch is already pending. Do not repeat it.");
+                                        sendPersonalFunctionResponse(callId, functionName, duplicateResult);
+                                        continue;
+                                    }
+                                    if (pendingModeSwitch != null) {
+                                        throw new IllegalStateException(
+                                            "A different conversation mode switch is already pending"
+                                        );
+                                    }
+                                }
+
                                 String requestContext = args.optString("request", "").trim();
                                 if (!modeManager.consumeExplicitModeSwitchRequest(selectedMode, requestContext)) {
                                     throw new IllegalArgumentException(
@@ -1221,14 +1238,6 @@ public final class GeminiLiveSession {
 
                                 synchronized (modeSwitchLock) {
                                     if (pendingModeSwitch != null) {
-                                        if (pendingModeSwitch.mode == selectedMode) {
-                                            JSONObject duplicateResult = new JSONObject();
-                                            duplicateResult.put("status", "pending");
-                                            duplicateResult.put("active_mode", modeManager.getActiveModeName());
-                                            duplicateResult.put("message", "This exact mode switch is already pending. Do not repeat it.");
-                                            sendPersonalFunctionResponse(callId, functionName, duplicateResult);
-                                            continue;
-                                        }
                                         throw new IllegalStateException(
                                             "A different conversation mode switch is already pending"
                                         );
