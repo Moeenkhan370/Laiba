@@ -200,18 +200,29 @@ public final class ModeManager {
             Mode target, String fallbackUtterance) {
         String utterance = latestUserUtterance;
         latestUserUtterance = "";
-        if (utterance.isEmpty() && fallbackUtterance != null) {
-            utterance = fallbackUtterance.trim();
-        }
+        String fallback = fallbackUtterance == null ? "" : fallbackUtterance.trim();
 
-        if (target == null || utterance.isEmpty()) {
+        if (target == null) {
             return false;
         }
 
-        String value = utterance.toLowerCase(java.util.Locale.ROOT)
-            .replaceAll("[\\p{Punct}]+", " ")
-            .replaceAll("\\s+", " ")
-            .trim();
+        // A tool call can race ahead of Gemini's final transcription event.
+        // If the captured transcript is only the beginning of the exact
+        // request supplied with the tool call, validate the fuller phrase.
+        String actualValue = normalizeModeRequest(utterance);
+        String fallbackValue = normalizeModeRequest(fallback);
+        if (actualValue.isEmpty()) {
+            utterance = fallback;
+        } else if (fallbackValue.startsWith(actualValue)
+                && actualValue.length() >= 4) {
+            utterance = fallback;
+        }
+
+        if (utterance.isEmpty()) {
+            return false;
+        }
+
+        String value = normalizeModeRequest(utterance);
 
         if (!mentionsMode(value, target)) {
             return false;
@@ -304,6 +315,13 @@ public final class ModeManager {
             || value.matches("(?s).*(?:غيّر|غير|بدّل|بدل).{0,35}(?:الوضع|النمط|وضع).*")
             || value.matches("(?s).*(?:切换|更改|改变).{0,20}(?:模式).*")
             || value.matches("(?s).*(?:মোড).{0,25}(?:বদলাও|পরিবর্তন করো).*");
+    }
+
+    private String normalizeModeRequest(String utterance) {
+        return utterance == null ? "" : utterance.toLowerCase(java.util.Locale.ROOT)
+            .replaceAll("[\\p{Punct}]+", " ")
+            .replaceAll("\\s+", " ")
+            .trim();
     }
 
     private boolean mentionsMode(String text, Mode mode) {
