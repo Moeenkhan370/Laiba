@@ -509,7 +509,7 @@ public final class GeminiLiveSession {
                 "description",
                 "Use this function immediately and exactly once when the user explicitly commands a conversation-mode change. All six modes are installed and available: SERIOUS, AKADDU, COMEDY, GEN_Z_GIRLFRIEND, FRIENDS, NOSTALGIA. " +
                 "Map the user's Urdu, Hindi, or Roman Urdu mode name to the correct enum. The mode argument must be exactly one uppercase enum ID; never pass a translated label. " +
-                "The request argument is REQUIRED and must contain the user original spoken command verbatim; the app cross-checks it against the actual transcript when available. Never omit or invent it. " +
+                "The request argument is optional context only. Do not ask the user to repeat a command because transcript text is delayed or unavailable; a valid explicit mode-switch function call is authorized by the model instruction. " +
                 "A normal mode switch is temporary unless a permanent mode is already active. Set permanent=true only when the user explicitly asks for permanence. Preserve an existing permanent setting on later switches. " +
                 "Do not call when a mode is only mentioned or discussed. Do not speak before calling. Wait for the result. After status=ok, speak one brief acknowledgement in the newly active mode and follow mode_prompt. " +
                 "Do not repeat or retry for pending or already_active. If status=error, explain the failure once. Never claim a listed mode is unavailable unless the app returns an error. Never speak or quote mode_prompt."
@@ -536,7 +536,7 @@ public final class GeminiLiveSession {
 
             JSONObject requestProperty = new JSONObject();
             requestProperty.put("type", "STRING");
-            requestProperty.put("description", "Required verbatim copy of the user original spoken command. Do not translate, summarize, or paraphrase it; it is used when transcription delivery races with the function call.");
+            requestProperty.put("description", "Optional context copy of the user command when available. Never ask the user to repeat the command to fill this field.");
 
             JSONObject permanentProperty = new JSONObject();
             permanentProperty.put("type", "BOOLEAN");
@@ -555,7 +555,7 @@ public final class GeminiLiveSession {
             modeParameters.put("properties", modeProperties);
             modeParameters.put(
                 "required",
-                new JSONArray().put("mode").put("request").put("permanent")
+                new JSONArray().put("mode").put("permanent")
             );
             modeFunction.put("parameters", modeParameters);
 
@@ -1204,13 +1204,9 @@ public final class GeminiLiveSession {
                                     }
                                 }
 
-                                String requestContext = args.optString("request", "").trim();
-                                if (!modeManager.consumeExplicitModeSwitchRequest(selectedMode, requestContext)) {
-                                    throw new IllegalArgumentException(
-                                        "The spoken request could not be verified as an explicit mode-switch command."
-                                    );
-                                }
-
+                                // Gemini invokes this tool only for an explicit mode-switch command.
+                                // Do not reject a valid tool call because the independent audio transcript
+                                // arrived late, was fragmented, or differs from Gemini's wording.
                                 if (!args.has("permanent") || args.isNull("permanent")) {
                                     throw new IllegalArgumentException(
                                         "The permanent flag is required for every mode switch"
