@@ -516,14 +516,13 @@ public final class GeminiLiveSession {
                 "every later explicit mode switch must preserve the permanent setting and save " +
                 "the newly selected mode; never downgrade or clear that setting during a mode switch. " +
                 "Do not call merely because a mode is mentioned or discussed. " +
-                "Before invoking this function, first speak one brief, natural transition sentence " +
-                "in the currently active mode's own style. The old mode must remain active while " +
-                "that sentence is spoken; do not use the target mode's style for the transition. " +
-                "Create the sentence naturally for the active mode; never use a fixed per-mode script. " +
-                "Invoke this function only after producing the spoken transition sentence. The app " +
-                "will wait for its audio playback to finish, then pause for one additional second " +
-                "before activating the requested mode. After the function response, continue using the returned mode_prompt. " +
-                "Acknowledge the new mode once in its style, drop the previous mode habits, and never speak or quote the prompt itself."
+                "Invoke this function immediately and exactly once when the user clearly requests a mode change. " +
+                "Do not speak a transition sentence before calling it. The app waits for any current audio to finish, " +
+                "then pauses one second before activating the requested mode. After the function response reports status=ok, " +
+                "speak exactly one short acknowledgement in the newly active mode, then continue using mode_prompt. " +
+                "Do not repeat the acknowledgement, do not announce the switch multiple times, and do not call this function again for the same user request. " +
+                "If the response reports pending or already_active, do not retry; if it reports error, explain the failure once and wait for the user's next instruction. " +
+                "Never speak, quote, or summarize the mode_prompt itself."
             );
             modeFunction.put("behavior", "NON_BLOCKING");
 
@@ -1200,7 +1199,7 @@ public final class GeminiLiveSession {
                                 String requestContext = args.optString("request", "").trim();
                                 if (!modeManager.consumeExplicitModeSwitchRequest(selectedMode, requestContext)) {
                                     throw new IllegalArgumentException(
-                                        "No explicit mode-switch command was found in the latest user utterance. Keep the current mode active."
+                                        "The spoken request could not be verified as an explicit mode-switch command."
                                     );
                                 }
 
@@ -1222,9 +1221,27 @@ public final class GeminiLiveSession {
 
                                 synchronized (modeSwitchLock) {
                                     if (pendingModeSwitch != null) {
+                                        if (pendingModeSwitch.mode == selectedMode) {
+                                            JSONObject duplicateResult = new JSONObject();
+                                            duplicateResult.put("status", "pending");
+                                            duplicateResult.put("active_mode", modeManager.getActiveModeName());
+                                            duplicateResult.put("message", "This exact mode switch is already pending. Do not repeat it.");
+                                            sendPersonalFunctionResponse(callId, functionName, duplicateResult);
+                                            continue;
+                                        }
                                         throw new IllegalStateException(
-                                            "A conversation mode switch is already pending"
+                                            "A different conversation mode switch is already pending"
                                         );
+                                    }
+
+                                    if (modeManager.getActiveMode() == selectedMode) {
+                                        JSONObject alreadyActive = new JSONObject();
+                                        alreadyActive.put("status", "already_active");
+                                        alreadyActive.put("active_mode", modeManager.getActiveModeName());
+                                        alreadyActive.put("permanent", modeManager.isPermanentMode());
+                                        alreadyActive.put("message", "The requested mode is already active. Do not retry the switch.");
+                                        sendPersonalFunctionResponse(callId, functionName, alreadyActive);
+                                        continue;
                                     }
 
                                     pendingModeSwitch = new PendingModeSwitch(
@@ -1256,7 +1273,7 @@ public final class GeminiLiveSession {
                                     "message",
                                     "Mode switch rejected: " + safeMessage(error)
                                         + ". The only valid mode IDs are SERIOUS, AKADDU, COMEDY, GEN_Z_GIRLFRIEND, FRIENDS, NOSTALGIA. "
-                                        + "Retry only if the user's spoken request clearly asks for one of these modes; send the exact uppercase ID in mode."
+                                        + "Do not retry automatically. Keep the current mode active and explain the failure once."
                                 );
                                 sendPersonalFunctionResponse(
                                     callId, functionName, result
@@ -2115,6 +2132,11 @@ public final class GeminiLiveSession {
 
     /** User speech defers delivery while Gemini processes it; the clock keeps running. */
     public void onMicrophoneActivity() {
+        // A new utterance begins: discard any previous turn's authorization
+        // before the new transcript or its tool call can arrive.
+        if (modeManager != null) {
+            modeManager.clearLatestUserUtterance();
+        }
         synchronized (awarenessLock) {
             if (modelTurnComplete && audioPlaybackIdle) {
                 modelTurnComplete = false;
@@ -2273,7 +2295,7 @@ public final class GeminiLiveSession {
             result.put("mode_prompt", modeManager.getActivePrompt());
             result.put(
                 "instruction",
-                "The transition sentence has finished and the one-second pause is complete. The requested mode is now active. First, speak one brief, natural activation acknowledgement in the newly activated mode's own personality and style, clearly confirming that this mode is now active. Do not use the previous mode's style for this acknowledgement. Then continue using the supplied mode_prompt from this point onward. Never speak, quote, or summarize the prompt itself."
+                "The requested mode is now active. Speak exactly one brief, natural acknowledgement in this mode, then continue using mode_prompt. Do not repeat the acknowledgement or call the mode-switch function again for this request. Never speak or quote the prompt."
             );
 
             Log.i(
