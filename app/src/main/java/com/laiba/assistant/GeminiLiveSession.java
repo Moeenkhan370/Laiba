@@ -2132,13 +2132,13 @@ public final class GeminiLiveSession {
 
     /** User speech defers delivery while Gemini processes it; the clock keeps running. */
     public void onMicrophoneActivity() {
-        // A new utterance begins: discard any previous turn's authorization
-        // before the new transcript or its tool call can arrive.
-        if (modeManager != null) {
-            modeManager.clearLatestUserUtterance();
-        }
         synchronized (awarenessLock) {
             if (modelTurnComplete && audioPlaybackIdle) {
+                // Clear the previous turn's authorization only once, when a
+                // genuinely new user turn begins, not on every audio frame.
+                if (modeManager != null) {
+                    modeManager.clearLatestUserUtterance();
+                }
                 modelTurnComplete = false;
                 proactiveCheckInFlight = false;
                 proactiveResponseActive = false;
