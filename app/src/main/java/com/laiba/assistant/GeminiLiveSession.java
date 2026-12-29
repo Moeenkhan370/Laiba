@@ -564,7 +564,7 @@ public final class GeminiLiveSession {
             modeParameters.put("properties", modeProperties);
             modeParameters.put(
                 "required",
-                new JSONArray().put("mode").put("permanent")
+                new JSONArray().put("mode").put("request").put("permanent")
             );
             modeFunction.put("parameters", modeParameters);
 
